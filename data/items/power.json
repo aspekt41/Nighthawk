@@ -21,6 +21,18 @@
       "material": "ceramic",
       "volume_ml": 50,
       "solid_percent": 60
+    },
+    {
+      "id": "makeshift_cell",
+      "name": "makeshift cell",
+      "description": "Battery paste packed between foil and taped shut: a lumpy cell that fits ship tools and holds a fifth of a proper one. It comes empty; charge it in your stasis chamber.",
+      "glyph": "&",
+      "material": "aluminium_alloy",
+      "volume_ml": 200,
+      "solid_percent": 70,
+      "cell": {
+        "capacity_kj": 60
+      }
     }
   ]
 }

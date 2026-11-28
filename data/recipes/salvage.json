@@ -21,6 +21,10 @@
           "item": "scrap",
           "material": "polyester",
           "count": [0, 1]
+        },
+        {
+          "item": "salvaged_circuitry",
+          "count": [0, 1]
         }
       ]
     },
@@ -50,6 +54,10 @@
           "item": "scrap",
           "material": "copper",
           "count": 1
+        },
+        {
+          "item": "salvaged_circuitry",
+          "count": 1
         }
       ]
     },
@@ -72,6 +80,10 @@
         {
           "item": "scrap",
           "material": "polyester",
+          "count": [0, 1]
+        },
+        {
+          "item": "salvaged_circuitry",
           "count": [0, 1]
         }
       ]
@@ -101,6 +113,10 @@
         {
           "item": "scrap",
           "material": "copper",
+          "count": 1
+        },
+        {
+          "item": "salvaged_circuitry",
           "count": 1
         },
         {
@@ -224,6 +240,30 @@
           "item": "scrap",
           "material": "steel",
           "count": 5
+        }
+      ]
+    },
+    {
+      "id": "dismantle_emergency_light",
+      "action": "dismantle",
+      "from": "emergency_light",
+      "to": "bulkhead",
+      "seconds": 120,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "battery_paste",
+          "count": 1
+        },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": 1
+        },
+        {
+          "item": "scrap",
+          "material": "copper",
+          "count": 1
         }
       ]
     }

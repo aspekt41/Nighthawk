@@ -18,6 +18,24 @@
       "material": "cotton_fabric",
       "volume_ml": 50,
       "solid_percent": 30
+    },
+    {
+      "id": "salvaged_circuitry",
+      "name": "salvaged circuitry",
+      "description": "A handful of chips and boards prised out of a dead machine.",
+      "glyph": ":",
+      "material": "copper",
+      "volume_ml": 50,
+      "solid_percent": 40
+    },
+    {
+      "id": "battery_paste",
+      "name": "battery paste",
+      "description": "The caustic paste from a cracked backup battery, scraped into a pouch. There's still a little chemistry in it.",
+      "glyph": ";",
+      "material": "battery_chemicals",
+      "volume_ml": 50,
+      "solid_percent": 80
     }
   ]
 }

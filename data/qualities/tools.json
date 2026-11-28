@@ -25,6 +25,21 @@
       "id": "WRENCH",
       "name": "turning bolts",
       "description": "Gripping and turning bolts and nuts: what it takes to unbolt anything fixed to the deck."
+    },
+    {
+      "id": "SAW",
+      "name": "sawing",
+      "description": "Cutting metal with a toothed blade: slower work than a laser, but it needs no power."
+    },
+    {
+      "id": "SOLDER",
+      "name": "soldering",
+      "description": "Joining wires and fitting parts to circuit boards with melted solder."
+    },
+    {
+      "id": "WELD",
+      "name": "welding",
+      "description": "Fusing metal with an electric arc: sealing hull damage for good, and one day building."
     }
   ]
 }

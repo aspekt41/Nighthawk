@@ -9,9 +9,7 @@
       "material": "aluminium_alloy",
       "volume_ml": 800,
       "solid_percent": 50,
-      "qualities": {
-        "LASER": 1
-      },
+      "qualities": { "LASER": 1 },
       "power": {
         "watts": 1000,
         "cell": "power_cell"
@@ -39,9 +37,7 @@
       "material": "steel",
       "volume_ml": 120,
       "solid_percent": 50,
-      "qualities": {
-        "SCREW": 1
-      }
+      "qualities": { "SCREW": 1 }
     },
     {
       "id": "shiv",
@@ -51,9 +47,7 @@
       "material": "steel",
       "volume_ml": 80,
       "solid_percent": 100,
-      "qualities": {
-        "CUT": 1
-      }
+      "qualities": { "CUT": 1 }
     },
     {
       "id": "makeshift_hammer",
@@ -63,9 +57,7 @@
       "material": "steel",
       "volume_ml": 250,
       "solid_percent": 60,
-      "qualities": {
-        "HAMMER": 1
-      }
+      "qualities": { "HAMMER": 1 }
     },
     {
       "id": "pry_bar",
@@ -75,9 +67,7 @@
       "material": "steel",
       "volume_ml": 250,
       "solid_percent": 80,
-      "qualities": {
-        "PRY": 1
-      }
+      "qualities": { "PRY": 1 }
     },
     {
       "id": "wrench",
@@ -87,8 +77,68 @@
       "material": "steel",
       "volume_ml": 150,
       "solid_percent": 70,
-      "qualities": {
-        "WRENCH": 1
+      "qualities": { "WRENCH": 1 }
+    },
+    {
+      "id": "knife",
+      "name": "knife",
+      "description": "A blade ground from hammered plate, its tang lashed with cord. It holds an edge far better than a shiv.",
+      "glyph": "/",
+      "material": "steel",
+      "volume_ml": 150,
+      "solid_percent": 60,
+      "qualities": { "CUT": 2 }
+    },
+    {
+      "id": "hacksaw",
+      "name": "hacksaw",
+      "description": "A bow of bent pipe holding a toothed strip of scrap, tensioned with bolts. Slow, but it cuts metal without a watt of power.",
+      "glyph": "(",
+      "material": "steel",
+      "volume_ml": 600,
+      "solid_percent": 30,
+      "qualities": { "SAW": 2 }
+    },
+    {
+      "id": "soldering_iron",
+      "name": "soldering iron",
+      "description": "A scrap-metal tip wound with a heating coil, on a rag-wrapped grip. It runs on a power cell.",
+      "glyph": "!",
+      "material": "steel",
+      "volume_ml": 200,
+      "solid_percent": 40,
+      "qualities": { "SOLDER": 1 },
+      "power": {
+        "watts": 20,
+        "cell": "power_cell"
+      }
+    },
+    {
+      "id": "welding_torch",
+      "name": "welding torch",
+      "description": "A hand-built arc welder: a pipe nozzle, a lens for a visor and a salvaged circuit board to drive the arc. It drinks a power cell fast.",
+      "glyph": "(",
+      "material": "steel",
+      "volume_ml": 900,
+      "solid_percent": 40,
+      "qualities": { "WELD": 1 },
+      "power": {
+        "watts": 800,
+        "cell": "power_cell"
+      }
+    },
+    {
+      "id": "work_lamp",
+      "name": "work lamp",
+      "description": "A lens, a coil of cable and a bolted frame: a lamp to set down and light a room by. It runs on a power cell, and sips it.",
+      "glyph": "!",
+      "material": "steel",
+      "volume_ml": 900,
+      "solid_percent": 30,
+      "light": 6,
+      "power": {
+        "watts": 10,
+        "cell": "power_cell"
       }
     }
   ]

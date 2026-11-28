@@ -863,7 +863,8 @@ fn worked_by(m: &Material, action: &str) -> String {
         .iter()
         .map(|(quality, level)| format!("{quality} {level}"))
         .collect();
-    each.join(", ")
+    // Any one of them will do: "LASER 1/SAW 2".
+    each.join("/")
 }
 
 /// The air at a looked-at tile: its pressure and temperature, or that
@@ -2567,6 +2568,12 @@ mod tests {
         let steel = world.materials().iter().find(|m| m.id == "steel").unwrap();
         let mut material = steel.clone();
         assert_eq!(worked_by(&material, "cut"), "LASER 2");
+        let aluminium = world.materials().iter().find(|m| m.id == "aluminium_alloy");
+        assert_eq!(
+            worked_by(aluminium.unwrap(), "cut"),
+            "LASER 1/SAW 2",
+            "either will do"
+        );
         material.worked_by.clear();
         assert_eq!(worked_by(&material, "cut"), "nothing");
         let texts: Vec<String> = material_lines(&world, &material)
@@ -3208,13 +3215,13 @@ mod tests {
     fn under_the_list_the_crafting_screen_says_what_the_chosen_craft_makes() {
         let world = with_scrap();
         let texts = crafting_texts(&world, 0);
-        assert_eq!(texts[7], "", "after the four crafts and their reasons");
-        assert_eq!(texts[8], "Makes shiv, of the material used.");
-        assert_eq!(texts[9], "It has CUT 1.");
-        assert!(texts[10].starts_with("A shard of scrap"));
+        assert_eq!(texts[9], "", "after the five crafts and their reasons");
+        assert_eq!(texts[10], "Makes shiv, of the material used.");
+        assert_eq!(texts[11], "It has CUT 1.");
+        assert!(texts[12].starts_with("A shard of scrap"));
         let rags = crafting_texts(&world, 1);
-        assert_eq!(rags[8], "Makes 2 × rag, of the material used.");
-        assert_eq!(rags[9], "Needs a tool with CUT 1.");
+        assert_eq!(rags[10], "Makes 2 × rag, of the material used.");
+        assert_eq!(rags[11], "Needs a tool with CUT 1.");
     }
 
     /// A small lit room on the real content: you wear a jumpsuit and deck

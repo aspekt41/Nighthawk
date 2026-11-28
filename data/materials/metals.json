@@ -30,7 +30,8 @@
       "hardness": 107,
       "worked_by": {
         "cut": {
-          "LASER": 1
+          "LASER": 1,
+          "SAW": 2
         }
       },
       "tags": ["metal", "rigid", "ductile"]

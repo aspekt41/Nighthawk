@@ -56,7 +56,7 @@ rather than accepting a skipped step.
    `NIGHTHAWK_WRITE_SCHEMAS=1 cargo test -p nighthawk-sim --test schemas`.
    Never give Rust code knowledge of a particular piece of content (an id
    like `"door"` or `"weld"`): `tests/new_content.rs` fails if non-test
-   code mentions welding, and the same rule holds for everything else.
+   code mentions riveting, and the same rule holds for everything else.
 2. **The sim is deterministic (D22).** Randomness only via `GameRng`
    (`crates/nighthawk-sim/src/rng.rs`): add a new `Stream` variant with a
    new number for each new system; never renumber or reuse one; never use

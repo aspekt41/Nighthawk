@@ -58,6 +58,37 @@
           "tag": "metal"
         }
       ]
+    },
+    {
+      "id": "weld_hull_crack",
+      "action": "weld",
+      "from": "hull_crack",
+      "to": "hull_plating",
+      "seconds": 30,
+      "needs": { "WELD": 1 },
+      "uses": [
+        {
+          "item": "scrap",
+          "count": 1,
+          "tag": "metal"
+        }
+      ],
+      "material": "from_used"
+    },
+    {
+      "id": "weld_hull_breach",
+      "action": "weld",
+      "from": "hull_breach",
+      "to": "hull_plating",
+      "seconds": 90,
+      "needs": { "WELD": 1 },
+      "uses": [
+        {
+          "item": "metal_plate",
+          "count": 1
+        }
+      ],
+      "material": "from_used"
     }
   ]
 }

@@ -595,7 +595,7 @@ fn only_metal_patches_the_hull_or_mends_a_door() {
 }
 
 #[test]
-fn dismantling_your_own_stasis_chamber_gives_steel_glass_padding_copper_and_its_cell() {
+fn dismantling_your_own_stasis_chamber_gives_steel_glass_padding_copper_circuitry_and_its_cell() {
     let mut world = common::start_world(1);
     fetch_the_gear(&mut world); // the screwdriver too
     world.apply(Command::Move(Dir::East));
@@ -621,7 +621,7 @@ fn dismantling_your_own_stasis_chamber_gives_steel_glass_padding_copper_and_its_
         made_of,
         ["steel", "glass", "polyester", "copper", "aluminium_alloy"]
     );
-    assert_eq!(world.items_at(yours).count(), 10);
+    assert_eq!(world.items_at(yours).count(), 11);
     let cell = world.items_at(yours).last().unwrap();
     assert_eq!(world.item_types()[usize::from(cell.kind)].id, "power_cell");
     assert_eq!(cell.charge_j, 0, "the emergency cell, drained");
@@ -637,8 +637,9 @@ fn craft_number(world: &World, id: &str) -> u16 {
 fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
     let mut world = common::start_world(1);
     assert!(world.known_crafts().is_empty(), "you know nothing at first");
-    // Pick up the four steel scraps at (9, 9): four crafts come to mind,
-    // the shiv and rags, and wire and plate (which need a hammer).
+    // Pick up the four steel scraps at (9, 9): five crafts come to mind,
+    // the shiv and rags, and wire, plate and fasteners (which need a
+    // hammer).
     world.apply(Command::Move(Dir::SouthWest));
     world.apply(Command::Interact {
         at: Pos::new(9, 9, 0),
@@ -649,7 +650,8 @@ fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
         craft_number(&world, "wire"),
         craft_number(&world, "metal_plate"),
     );
-    assert_eq!(world.known_crafts(), [shiv, rags, wire, plate]);
+    let fasteners = craft_number(&world, "fasteners");
+    assert_eq!(world.known_crafts(), [shiv, rags, wire, plate, fasteners]);
     let before = world.seconds();
     world.apply(Command::Craft(shiv));
     assert_eq!(world.seconds() - before, 300, "five minutes");
@@ -754,4 +756,32 @@ fn two_scraps_repair_the_cut_side_room_door() {
         "a repaired door keeps its own material"
     );
     assert!(!world.map().get(door).unwrap().is_walkable(), "shut");
+}
+
+#[test]
+fn every_shipped_item_can_be_had_on_the_ship() {
+    // Lying about, inside furniture, worn at the start (and whatever is in
+    // their pockets and slots), given by salvage, or made by a craft:
+    // an item nothing provides is probably a typo or a forgotten source.
+    let world = common::start_world(1);
+    let mut placed: Vec<&nighthawk_sim::Item> = world.worn().iter().collect();
+    placed.extend(world.floor_items().iter().map(|f| &f.item));
+    placed.extend(world.furniture().iter().flat_map(|p| p.contents.iter()));
+    let mut had: HashSet<String> = HashSet::new();
+    while let Some(item) = placed.pop() {
+        had.insert(world.item_types()[usize::from(item.kind)].id.clone());
+        placed.extend(item.pockets.iter().flatten());
+        placed.extend(item.cell.as_deref());
+    }
+    let content = world.content();
+    had.extend(
+        content
+            .recipes()
+            .iter()
+            .flat_map(|r| r.gives.iter().map(|g| g.item.clone())),
+    );
+    had.extend(content.crafts().iter().map(|c| c.makes.clone()));
+    for kind in world.item_types() {
+        assert!(had.contains(&kind.id), "nothing provides a {}", kind.id);
+    }
 }

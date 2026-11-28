@@ -52,8 +52,10 @@ What tools can do (decision D9). A tool has a quality at a level from 1 to
 level, never for a particular tool, so there can be many ways to get one.
 Materials and items may only name qualities listed here. There may be none
 at all. Shipped: `LASER` (the laser cutter), `SCREW` (the screwdriver),
-`CUT` (the shiv), `HAMMER` (a makeshift hammer), `PRY` (a pry bar) and
-`WRENCH` (a wrench); the last three are made, not found (decision D60).
+`CUT` (the shiv, and at 2 the knife), `HAMMER` (a makeshift hammer),
+`PRY` (a pry bar), `WRENCH` (a wrench), `SAW` (a hacksaw), `SOLDER` (a
+soldering iron) and `WELD` (a welding torch); all but the first two are
+made, not found (decisions D60, D70).
 
 ```json
 {
@@ -96,7 +98,7 @@ usually following a recipe (below). The menu lists actions in file order.
 | `clear_line` | Optional. Something solid on the straight line to the tile blocks it (a laser). |
 | `on_own_tile` | Optional. It can be done to the tile you stand on (picking up). Otherwise you're told to step out first. |
 | `clear_of_items` | Optional. Items lying on the tile block it (they'd end up inside a repair). |
-| `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` to cut). A material that lists none can't have it done at all. |
+| `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` or `SAW 2` to cut). A material that lists none can't have it done at all. |
 | `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) |
 | `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe. |
 | `done` | Only for recipe actions, and required: the log line when it's done. `{was}` is the structure's name before, `{now}` after: "You cut through the {was}." |
@@ -135,7 +137,7 @@ Each material has real physical properties, in whole numbers:
 | `specific_heat` | J/(kg·K) |
 | `thermal_conductivity` | **mW**/(m·K), thousandths of a W/(m·K), so insulators like cotton (40) aren't rounded to zero. Steel is 45000. |
 | `hardness` | Vickers hardness (HV); 0 for soft things like fabric. |
-| `worked_by` | Optional. For each action with `tool_from_material`, the tool qualities that can do it to this material and the level each needs (1 to 10); any one is enough. `{ "cut": { "LASER": 2 } }`: cutting it needs `LASER 2`. Leave an action out and nothing can do it to this material. Actions must be from `actions/`, qualities from `qualities/`. |
+| `worked_by` | Optional. For each action with `tool_from_material`, the tool qualities that can do it to this material and the level each needs (1 to 10); any one is enough. `{ "cut": { "LASER": 2 } }`: cutting it needs `LASER 2`; aluminium alloy's `{ "cut": { "LASER": 1, "SAW": 2 } }` lets a laser cutter or a hacksaw cut it. Leave an action out and nothing can do it to this material. Actions must be from `actions/`, qualities from `qualities/`. |
 | `tags` | Optional. What kind of stuff it is, like `["metal"]`. A recipe can ask for items of a material with a tag (`"tag"` in `uses`): hull patches take metal scrap, so Scrap (Bone) won't do. Shipped tags: `metal` (steel, aluminium, nanocarbon, copper), `rigid` (the metals, glass and bone: anything that holds an edge), `ductile` (copper and aluminium, soft enough to draw into wire), `fabric` (cotton, polyester), `plastic` (polyester), `organic` (bone), `glass`. |
 
 Mistakes are reported precisely: a duplicate id, or a level out of range.
@@ -409,41 +411,43 @@ because the `open` action is `on_bump`; `c` closes it; and it can be cut
 open, needing `LASER 2`, because the `cut` action takes its level from the
 material, steel.
 
-### A new tool, verb and recipe: welding
+### A new tool, verb and recipe: riveting
 
 What the proof test `crates/nighthawk-sim/tests/new_content.rs` adds: one
 entry in each of four folders. A quality, what a tool can do (in
 `qualities/`):
 
 ```json
-{ "id": "WELD", "name": "welding", "description": "Joining metal with heat." }
+{ "id": "RIVET", "name": "riveting", "description": "Joining plates with rivets." }
 ```
 
 A tool that does it (in `items/`):
 
 ```json
-{ "id": "welding_torch", "name": "welding torch", "description": "A small gas torch.",
+{ "id": "rivet_gun", "name": "rivet gun", "description": "A pneumatic rivet gun.",
   "glyph": "!", "material": "steel", "volume_ml": 300, "solid_percent": 50,
-  "qualities": { "WELD": 1 } }
+  "qualities": { "RIVET": 1 } }
 ```
 
 The verb, with its key and rules (in `actions/`):
 
 ```json
-{ "id": "weld", "name": "Weld", "key": "w", "reach": 1, "clear_of_items": true,
-  "done": "You weld the {was} shut." }
+{ "id": "rivet", "name": "Rivet", "key": "z", "reach": 1, "clear_of_items": true,
+  "done": "You rivet the {was} shut." }
 ```
 
 And what it does to what (in `recipes/`):
 
 ```json
-{ "id": "weld_hull_crack", "action": "weld", "from": "hull_crack", "to": "hull_plating",
-  "seconds": 90, "needs": { "WELD": 1 }, "uses": [ { "item": "scrap", "count": 1 } ],
+{ "id": "rivet_hull_crack", "action": "rivet", "from": "hull_crack", "to": "hull_plating",
+  "seconds": 90, "needs": { "RIVET": 1 }, "uses": [ { "item": "scrap", "count": 1 } ],
   "material": "from_used" }
 ```
 
-The interact menu then offers `w  Weld: 1 scrap` on every hull crack,
-greyed with "needs WELD 1" until you carry the torch.
+The interact menu then offers `z  Rivet: 1 scrap` on every hull crack,
+greyed with "needs RIVET 1" until you carry the rivet gun. The shipped
+`weld` action (`data/actions/basic.json`, `data/recipes/repairs.json`)
+is built the same way.
 
 ### A new kind of tile
 

@@ -34,6 +34,17 @@
         }
       },
       "tags": ["rigid"]
+    },
+    {
+      "id": "battery_chemicals",
+      "name": "Battery Chemicals",
+      "description": "A paste of metal oxides and electrolyte from inside a cell. Caustic, and good for nothing but making cells.",
+      "colour": "green",
+      "density": 2500,
+      "specific_heat": 1000,
+      "thermal_conductivity": 1000,
+      "hardness": 10,
+      "tags": ["chemical"]
     }
   ]
 }

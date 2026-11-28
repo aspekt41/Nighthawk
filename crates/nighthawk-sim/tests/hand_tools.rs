@@ -116,6 +116,9 @@ fn rags_become_cordage_and_cordage_and_scrap_a_hammer() {
             "cordage",
             "wire",
             "metal_plate",
+            "fasteners",
+            "sealant_tape",
+            "glass_lens",
             "makeshift_hammer",
             "sling_pack"
         ],
