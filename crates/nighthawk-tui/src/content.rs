@@ -227,6 +227,35 @@ mod tests {
     }
 
     #[test]
+    fn a_worn_data_defined_lamp_can_be_switched_unloaded_and_reloaded() {
+        use crate::app::{App, Screen};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let dir = data_dir_with_content();
+        let headlamp = r#"{ "items": [{ "id":"headlamp","name":"headlamp","description":"Test lamp",
+            "glyph":"!","material":"steel","volume_ml":100,"solid_percent":50,"light":2,
+            "wear":{"slot":"head","pockets":[]},"power":{"watts":10,"cell":"power_cell"} }] }"#;
+        fs::write(dir.path().join("items/headlamp.json"), headlamp).unwrap();
+        let content = load_content(dir.path()).unwrap();
+        let map = parse_map(
+            r#"{ "id":"lamp","name":"Lamp",
+            "player_wears":[{"item":"headlamp","charge_percent":100},{"item":"jumpsuit"}],
+            "legend":{"@":"deck_plating"},"decks":[{"rows":["@"]}] }"#,
+            &content,
+        )
+        .unwrap();
+        let mut app = App::new(map, None, Some(1), || 1);
+        for c in "iaura".chars() {
+            app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        let Screen::Playing(world) = &app.screen else {
+            panic!("game closed")
+        };
+        let lamp = &world.worn()[0];
+        assert!(lamp.on);
+        assert_eq!(world.charge(lamp), Some((299_980, 300_000)));
+    }
+
+    #[test]
     fn broken_map_file_names_the_file_in_the_error() {
         let dir = data_dir_with_content();
         fs::create_dir(dir.path().join("maps")).unwrap();

@@ -22,7 +22,7 @@ const SEED: u64 = 0x4e49_4748_5448_4157; // "NIGHTHAW" in ASCII
 const TURNS: usize = 500;
 
 /// The stored fingerprints. See "If this test fails" above.
-const EXPECTED_STATE_HASH: u64 = 0x3fa2_de31_20f2_f64c;
+const EXPECTED_STATE_HASH: u64 = 0x935a_5b36_c017_e0e4;
 const EXPECTED_AMBIENT_COUNT: usize = 74;
 
 fn start_world() -> World {

@@ -435,8 +435,7 @@ impl App {
             (InvEntry::Worn(i), InventoryAction::Dress) => {
                 self.apply(Command::Dress(Dress::TakeOff(i)));
             }
-            // A canister goes into the sealed suit you're wearing (D67).
-            (InvEntry::Worn(i), InventoryAction::Power(act)) if self.is_worn_suit(i) => {
+            (InvEntry::Worn(i), InventoryAction::Power(act)) if self.worn_has_slot(i) => {
                 self.apply(Command::Power {
                     item: Gear::Worn(i),
                     act,
@@ -450,14 +449,17 @@ impl App {
         self.keep_highlight_on_list();
     }
 
-    /// Whether worn item number `i` is a sealed suit, which takes a
-    /// canister while you wear it.
-    fn is_worn_suit(&self, i: usize) -> bool {
+    /// Equipment with a cell or canister slot can be operated while worn.
+    fn worn_has_slot(&self, i: usize) -> bool {
         let Screen::Playing(world) = &self.screen else {
             return false;
         };
         let worn = world.worn().get(i);
-        worn.is_some_and(|w| world.item_types()[usize::from(w.kind)].air().is_some())
+        worn.is_some_and(|w| {
+            world.item_types()[usize::from(w.kind)]
+                .slot_takes()
+                .is_some()
+        })
     }
 
     /// Does `action` to the carried item at `path`. `on_inventory` handles

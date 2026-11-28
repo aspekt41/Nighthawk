@@ -19,7 +19,7 @@ use crate::map::Tile;
 use crate::pos::Pos;
 use crate::power;
 use crate::quality::Levels;
-use crate::recipe::Use;
+
 use crate::world::World;
 
 /// Why an action can't be done right now.
@@ -329,27 +329,7 @@ fn needs(world: &World, quality: &str, level: u8) -> Blocked {
 /// carry enough of.
 fn missing(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
     let recipe = world.recipe_for(&action.id, at)?;
-    missing_items(world, &recipe.uses)
-}
-
-/// `Missing` for the first of `uses` that the player doesn't have enough
-/// of at hand, in their pockets or in furniture within reach (counting
-/// only items of the tagged material, for a use with a tag). Recipes and
-/// crafts share it.
-pub(crate) fn missing_items(world: &World, uses: &[Use]) -> Option<Blocked> {
-    let tags = world.content().material_tags();
-    uses.iter().find_map(|used| {
-        let item = world.item_type_index(&used.item)?;
-        let tag = used.tag.as_deref();
-        let have = world.count_at_hand(item, tag);
-        let tag = tag.and_then(|t| tags.iter().position(|&known| known == t));
-        (have < used.count).then_some(Blocked::Missing {
-            item,
-            need: used.count,
-            have,
-            tag: tag.and_then(|i| u16::try_from(i).ok()),
-        })
-    })
+    world.ingredients(&recipe.uses).err()
 }
 
 #[cfg(test)]

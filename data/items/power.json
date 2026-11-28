@@ -31,7 +31,8 @@
       "volume_ml": 200,
       "solid_percent": 70,
       "cell": {
-        "capacity_kj": 60
+        "capacity_kj": 60,
+        "fits": "power_cell"
       }
     }
   ]

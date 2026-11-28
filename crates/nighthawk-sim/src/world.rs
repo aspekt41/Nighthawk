@@ -10,6 +10,7 @@ use crate::content::Content;
 use crate::craft::{Craft, CraftMaterial};
 use crate::furniture::{Furnishings, FurnitureType, Piece};
 use crate::hash::Fnv64;
+use crate::ingredients::{self, Stock};
 use crate::interact::{self, Blocked};
 use crate::item::{self, FloorItem, Item, ItemContext, ItemPath, ItemRef, ItemType};
 use crate::light::Light;
@@ -575,6 +576,11 @@ impl World {
         self.content.furniture().get(usize::from(piece.kind))
     }
 
+    /// A free place to stand, including furniture covering the tile.
+    fn can_stand_at(&self, p: Pos) -> bool {
+        self.map.get(p).is_some_and(Tile::is_walkable) && !self.furniture_in_the_way(p)
+    }
+
     /// Whether furniture at `p` is in the way of walking there.
     fn furniture_in_the_way(&self, p: Pos) -> bool {
         self.furniture_kind_at(p).is_some_and(|k| !k.walkable)
@@ -843,9 +849,7 @@ impl World {
         let piece = self.furniture.pieces().iter().find(revives)?;
         let kind = &kinds[usize::from(piece.kind)];
         let around = piece.tiles(kind).flat_map(|t| Dir::ALL.map(|d| t.step(d)));
-        let mut free = around.filter(|&p| {
-            self.map.get(p).is_some_and(Tile::is_walkable) && !self.furniture_in_the_way(p)
-        });
+        let mut free = around.filter(|&p| self.can_stand_at(p));
         free.next().map(|p| (p, piece.kind))
     }
 
@@ -959,7 +963,7 @@ impl World {
             return Some(Blocked::NotKnown);
         }
         interact::short_of(self, &craft.needs, self.craft_seconds(craft))
-            .or_else(|| interact::missing_items(self, &craft.uses))
+            .or_else(|| self.ingredients(&craft.uses).err())
     }
 
     /// The furniture within reach that speeds crafts up the most, if any
@@ -1001,6 +1005,7 @@ impl World {
         let craft = self.content.crafts()[usize::from(number)].clone();
         // Worked out before time passes: the workbench is beside you now.
         let seconds = self.craft_seconds(&craft);
+        let ingredients = self.ingredients(&craft.uses).expect("craft was checked");
         let mut events = Vec::new();
         self.pass_time(u64::from(seconds), &mut events);
         if !self.is_conscious() {
@@ -1008,7 +1013,7 @@ impl World {
         }
         let tools: Vec<(String, u8)> = craft.needs.clone().into_iter().collect();
         self.draw_power(&tools, seconds);
-        let used = self.use_items(&craft.uses);
+        let used = self.use_items(ingredients);
         let made = self.make(&craft, &used);
         let ctx = ItemContext {
             types: self.content.item_types(),
@@ -1122,6 +1127,7 @@ impl World {
         // Which tools do the work, worked out before it changes anything.
         let rule = &self.content.actions()[usize::from(action)];
         let tools = interact::tools_used(self, at, rule);
+        let ingredients = self.ingredients(&recipe.uses).expect("recipe was checked");
         // An airlock door whose partner is open cycles first (D69).
         let mut events = self.cycle_airlock(at, action);
         if !self.is_conscious() {
@@ -1132,7 +1138,7 @@ impl World {
             return events;
         }
         self.draw_power(&tools, recipe.seconds);
-        let used = self.use_items(&recipe.uses);
+        let used = self.use_items(ingredients);
         // The done line comes after everything heard while working, so
         // it's what the log ends on (then anything that fell).
         match &recipe.to {
@@ -1143,7 +1149,12 @@ impl World {
             None => events.extend(self.take_away(at, action)),
         }
         let given = self.roll_gives(&recipe);
-        events.extend(self.drop_at(at, given));
+        let drop = if self.can_stand_at(at) {
+            at
+        } else {
+            self.player
+        };
+        events.extend(self.drop_at(drop, given));
         events
     }
 
@@ -1233,27 +1244,45 @@ impl World {
         events
     }
 
-    /// Takes the items `uses` lists from the player's pockets first, then
-    /// from furniture within reach: of each kind it names, only those of a
-    /// material with the tag it asks for.
-    fn use_items(&mut self, uses: &[Use]) -> Vec<Item> {
-        let nearby: Vec<usize> = self.pieces_in_reach().iter().map(|&(n, _)| n).collect();
+    /// Resolve the ingredients before work begins, while the same lockers
+    /// that were available in the preview are still within reach.
+    pub(crate) fn ingredients(&self, uses: &[Use]) -> Result<Vec<(Stock, usize)>, Blocked> {
+        if uses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stock: Vec<_> = self
+            .carried()
+            .into_iter()
+            .map(|(_, item)| Stock {
+                piece: None,
+                item: item.id(),
+            })
+            .collect();
+        for (piece, _) in self.pieces_in_reach() {
+            let pile = &self.furniture.pieces()[piece].contents;
+            stock.extend(pile.iter().map(|item| Stock {
+                piece: Some(piece),
+                item: item.id(),
+            }));
+        }
+        ingredients::plan(&self.content, uses, &stock)
+    }
+
+    /// Consume the reserved kinds and materials from their original sources.
+    fn use_items(&mut self, plan: Vec<(Stock, usize)>) -> Vec<Item> {
         let mut used = Vec::new();
-        for needed in uses {
-            let kind = self
-                .item_type_index(&needed.item)
-                .expect("recipes name real items");
-            let count = usize::try_from(needed.count).unwrap_or(usize::MAX);
-            let wanted = wanted_items(self.content.materials(), kind, needed.tag.as_deref());
-            // `&wanted` lends the test out, so it can be used again below.
-            let mut taken = item::take_matching(&mut self.worn, count, &wanted);
-            for &number in &nearby {
-                let piece = self.furniture.number_mut(number);
-                let pile = piece
-                    .map(|p| &mut p.contents)
-                    .expect("pieces in reach exist");
-                taken.extend(item::take_from_pile(pile, count - taken.len(), &wanted));
-            }
+        for (stock, count) in plan {
+            let wanted = |item: &Item| item.id() == stock.item;
+            let taken = match stock.piece {
+                None => item::take_matching(&mut self.worn, count, wanted),
+                Some(piece) => {
+                    let pile = self
+                        .furniture
+                        .number_mut(piece)
+                        .expect("reserved locker exists");
+                    item::take_from_pile(&mut pile.contents, count, wanted)
+                }
+            };
             used.extend(taken);
         }
         used
@@ -1545,20 +1574,20 @@ impl World {
         }
     }
 
-    /// The item `gear` names and the item type number of what its slot
-    /// takes (a cell or a canister), if it's there and has a slot.
-    fn powered_at(&self, gear: Gear) -> Result<(&Item, u16), Blocked> {
+    /// The gear and its type, if it has a cell or canister slot.
+    fn powered_at(&self, gear: Gear) -> Result<(&Item, &ItemType), Blocked> {
         let item = self.gear(gear).ok_or(Blocked::NotPossible)?;
         let kind = &self.item_types()[usize::from(item.kind)];
-        let takes = kind.slot_takes().and_then(|id| self.item_type_index(id));
-        takes.map(|takes| (item, takes)).ok_or(Blocked::NotPossible)
+        kind.slot_takes()
+            .map(|_| (item, kind))
+            .ok_or(Blocked::NotPossible)
     }
 
     /// Loads the fullest carried cell (or canister) that `gear` takes into
     /// it, if it's fuller than the one there; the old one goes into a
     /// pocket, or falls at your feet. Returns the events and the time.
     fn reload(&mut self, mut gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
-        let (item, takes) = self.powered_at(gear)?;
+        let (item, kind) = self.powered_at(gear)?;
         let types = self.content.item_types();
         let now = item.cell.as_ref().map(|c| c.fill(types));
         // `rev` then `max_by_key`: the first of the fullest, since
@@ -1566,7 +1595,7 @@ impl World {
         let fullest = self
             .carried()
             .into_iter()
-            .filter(|(_, c)| c.kind == takes)
+            .filter(|(_, c)| kind.accepts(&types[usize::from(c.kind)]))
             .rev()
             .max_by_key(|(_, c)| c.fill(types))
             .filter(|(_, c)| now.is_none_or(|was| c.fill(types) > was))
@@ -1770,29 +1799,16 @@ impl World {
     fn run_power(&mut self, events: &mut Vec<Event>) {
         let types = self.content.item_types();
         let kinds = self.content.furniture();
-        // Two passes over what you wear: first what's in the pockets, then
-        // the worn things themselves, since Rust won't lend out both at
-        // once to change.
-        let pocketed = self
-            .worn
-            .iter_mut()
-            .flat_map(|w| w.pockets.iter_mut().flatten());
-        for item in pocketed {
-            if power::burn_one_second(item, types) {
-                events.push(Event::WentOut(item.id()));
-            }
-        }
         for item in &mut self.worn {
-            if power::burn_one_second(item, types) {
-                events.push(Event::WentOut(item.id()));
-            }
+            power::tick_lights(item, types, &mut |id| events.push(Event::WentOut(id)));
         }
+        let mut off_screen = |_| {};
         for lying in &mut self.floor_items {
-            power::burn_one_second(&mut lying.item, types);
+            power::tick_lights(&mut lying.item, types, &mut off_screen);
         }
         for piece in self.furniture.pieces_mut() {
             for item in &mut piece.contents {
-                power::burn_one_second(item, types);
+                power::tick_lights(item, types, &mut off_screen);
             }
             let watts = kinds
                 .get(usize::from(piece.kind))
@@ -1894,7 +1910,7 @@ impl World {
     fn climb(&mut self, way: Vertical) -> Vec<Event> {
         let target = self.player.climb(way);
         let on_stairs = self.map.get(self.player).and_then(|t| t.climb) == Some(way);
-        if !on_stairs || !self.map.get(target).is_some_and(Tile::is_walkable) {
+        if !on_stairs || !self.can_stand_at(target) {
             return vec![Event::NoStairs { way }];
         }
         self.player = target;
@@ -2573,6 +2589,27 @@ mod tests {
                 way: Vertical::Up
             }]
         );
+    }
+
+    #[test]
+    fn solid_furniture_blocks_a_ladder_landing_without_spending_time() {
+        let mut world = on_stairs_up();
+        let before = world.seconds();
+        let landing = world.player().climb(Vertical::Up);
+        let piece = Piece {
+            kind: world.content.furniture_index("crate").unwrap(),
+            at: landing,
+            material: 0,
+            turned: false,
+            contents: Vec::new(),
+        };
+        world.furniture = Furnishings::new(vec![piece], &world.map, world.content.furniture());
+        assert_eq!(
+            world.apply(Command::Climb(Vertical::Up)),
+            vec![Event::NoStairs { way: Vertical::Up }]
+        );
+        assert_eq!(world.player(), Pos::new(3, 1, 0));
+        assert_eq!(world.seconds(), before);
     }
 
     #[test]
@@ -5154,6 +5191,41 @@ mod tests {
         world.apply(Command::Wait);
         let inside = &world.furniture_at(CABINET).unwrap().contents[0];
         assert_eq!(world.charge(inside), Some((4950, 10_000)));
+    }
+
+    #[test]
+    fn a_lamp_in_a_discarded_suit_keeps_drawing_power() {
+        let mut world = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        power(&mut world, 0, PowerAct::Switch);
+        world.apply(Command::Dress(Dress::TakeOff(0)));
+        let charge = |w: &World| w.charge(&w.floor_items()[0].item.pockets[0][0]).unwrap().0;
+        let before = charge(&world);
+        world.apply(Command::Wait);
+        assert_eq!(before - charge(&world), 50);
+    }
+
+    #[test]
+    fn overlapping_ingredients_reserve_distinct_items_and_can_reassign_a_match() {
+        let mut world = power_world(|_| vec![]);
+        let uses = ["metal", "hard"].map(|tag| Use {
+            item: "scrap".into(),
+            count: 1,
+            tag: Some(tag.into()),
+        });
+        pocket(&mut world, 2, 1);
+        assert!(matches!(
+            world.ingredients(&uses),
+            Err(Blocked::Missing {
+                have: 0,
+                need: 1,
+                ..
+            })
+        ));
+        world.worn[0].pockets[0].insert(0, Item::new(2, 0, world.content.item_types()));
+        let plan = world.ingredients(&uses).unwrap();
+        let used = world.use_items(plan);
+        assert_eq!(used.iter().map(|i| i.material).collect::<Vec<_>>(), [0, 1]);
+        assert!(world.carried().is_empty());
     }
 
     #[test]

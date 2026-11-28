@@ -1150,7 +1150,7 @@ fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> 
             frame.render_widget(inventory_panel(world, inventory, area.height), area);
         }
         (None, None, Some(selected), _) => {
-            frame.render_widget(crafting_panel(world, selected), area)
+            frame.render_widget(crafting_panel(world, selected, area), area)
         }
         (None, None, None, Some(selected)) => {
             frame.render_widget(wear_panel(world, selected), area)
@@ -1164,17 +1164,18 @@ fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> 
 /// long it takes, greyed with the reason if you can't make it now; then
 /// what the highlighted one makes. It takes the map's place, like the
 /// inventory, and its title names the workbench you're at, if any.
-fn crafting_panel(world: &World, selected: usize) -> Paragraph<'static> {
+fn crafting_panel(world: &World, selected: usize, area: Rect) -> Paragraph<'static> {
     let title = match world.workbench() {
         Some(bench) => format!(" Crafting at the {} ", bench.name),
         None => " Crafting ".into(),
     };
-    Paragraph::new(crafting_lines(world, selected))
+    let block = Block::bordered().title(title);
+    Paragraph::new(crafting_lines(world, selected, block.inner(area)))
         .wrap(Wrap { trim: false })
-        .block(Block::bordered().title(title))
+        .block(block)
 }
 
-fn crafting_lines(world: &World, selected: usize) -> Vec<Line<'static>> {
+fn crafting_lines(world: &World, selected: usize, area: Rect) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::DarkGray);
     let known = world.known_crafts();
     let mut lines = Vec::new();
@@ -1184,18 +1185,61 @@ fn crafting_lines(world: &World, selected: usize) -> Vec<Line<'static>> {
             Line::styled("Pick things up, and ideas will come.", dim),
         ]);
     }
-    for (i, &number) in known.iter().enumerate() {
-        lines.extend(craft_lines(world, number, i == selected));
-    }
+    let mut details = Vec::new();
     if let Some(&number) = known.get(selected) {
-        lines.push(Line::raw(""));
-        lines.extend(made_lines(world, number));
+        details.push(Line::raw(""));
+        details.extend(made_lines(world, number));
     }
-    lines.extend([
+    details.extend([
         Line::raw(""),
         Line::styled("j/k choose   Enter make   Esc close", dim),
     ]);
+    if selected < known.len() {
+        let entries: Vec<_> = known
+            .iter()
+            .enumerate()
+            .map(|(i, &number)| craft_lines(world, number, i == selected))
+            .collect();
+        lines.extend(visible_crafts(entries, selected, &details, area));
+    }
+    lines.extend(details);
     lines
+}
+
+/// Reserve the wrapped detail and key rows. Keep the selection even on
+/// terminals too small to show an entire recipe.
+fn visible_crafts(
+    entries: Vec<Vec<Line<'static>>>,
+    selected: usize,
+    details: &[Line<'static>],
+    area: Rect,
+) -> Vec<Line<'static>> {
+    let height = |lines: &[Line<'static>]| {
+        Paragraph::new(lines.to_vec())
+            .wrap(Wrap { trim: false })
+            .line_count(area.width)
+    };
+    let mut room =
+        usize::from(area.height).saturating_sub(height(details) + height(&entries[selected]));
+    let mut fits = |entry: &&Vec<Line<'static>>| {
+        let Some(left) = room.checked_sub(height(entry)) else {
+            return false;
+        };
+        room = left;
+        true
+    };
+    let before = entries[..selected]
+        .iter()
+        .rev()
+        .take_while(&mut fits)
+        .count();
+    let after = entries[selected + 1..].iter().take_while(fits).count();
+    entries
+        .into_iter()
+        .skip(selected - before)
+        .take(before + 1 + after)
+        .flatten()
+        .collect()
 }
 
 /// One known craft: "shiv  1 rigid scrap  5 min", yellow if you can make
@@ -1589,7 +1633,7 @@ fn item_facts(world: &World, item: &Item) -> Vec<String> {
         ));
     }
     if kind.canister.is_some() || kind.air().is_some() {
-        facts.extend(refill_fact(world));
+        facts.extend(refill_fact(world, kind.canister.is_some()));
     }
     facts.extend(kind.wear.as_ref().map(wear_fact));
     facts
@@ -1597,7 +1641,7 @@ fn item_facts(world: &World, item: &Item) -> Vec<String> {
 
 /// Where a canister refills (D69): "Its canister refills beside a stasis
 /// chamber." `None` if nothing on this ship refills one.
-fn refill_fact(world: &World) -> Option<String> {
+fn refill_fact(world: &World, loose: bool) -> Option<String> {
     let refillers: Vec<&str> = world
         .content()
         .furniture()
@@ -1609,7 +1653,11 @@ fn refill_fact(world: &World) -> Option<String> {
     let names = rest
         .iter()
         .fold(format!("a {first}"), |all, n| format!("{all} or a {n}"));
-    Some(format!("Its canister refills beside {names}."))
+    Some(if loose {
+        format!("Put it inside {names} to refill it.")
+    } else {
+        format!("Its canister refills beside {names} while you wear it, or inside with the suit.")
+    })
 }
 
 /// What a sealed suit breathes from (D67): "Sealed, it breathes 36 ml of
@@ -1661,25 +1709,22 @@ fn action_keys(world: &World, entry: InvEntry, item: &Item) -> Vec<String> {
     match entry {
         InvEntry::Worn(_) => {
             keys.push("W take it off".to_string());
-            if kind.air().is_some() {
-                keys.push("r load a canister   u take it out".into());
-            }
         }
         InvEntry::Carried(_) => {
             keys.push("d drop it   p put it in a locker   i move it".into());
             if kind.wear.is_some() {
                 keys.push("W put it on".into());
             }
-            if kind.power.is_some() {
-                keys.push("r load a cell   u take the cell out".into());
-            }
-            if kind.air().is_some() {
-                keys.push("r load a canister   u take it out".into());
-            }
-            if kind.light > 0 && kind.power.is_some() {
-                keys.push("a switch it on or off".into());
-            }
         }
+    }
+    if kind.power.is_some() {
+        keys.push("r load a cell   u take the cell out".into());
+    }
+    if kind.air().is_some() {
+        keys.push("r load a canister   u take it out".into());
+    }
+    if kind.light > 0 && kind.power.is_some() {
+        keys.push("a switch it on or off".into());
     }
     keys.push("Esc back to the list".into());
     keys
@@ -2724,9 +2769,21 @@ mod tests {
         let air = "Sealed, it breathes 36 ml of oxygen a second from its canister: \
                    8.0 of 8.0 L, 3:42 left.";
         assert!(said.contains(&air.to_string()), "{said:?}");
-        let refill = "Its canister refills beside a stasis chamber.".to_string();
+        let refill = "Its canister refills beside a stasis chamber while you wear it, or inside with the suit.".to_string();
         assert!(said.contains(&refill), "{said:?}");
         assert!(said.contains(&"r load a canister   u take it out".to_string()));
+    }
+
+    #[test]
+    fn a_loose_canister_says_to_put_it_inside_the_chamber() {
+        let world = suited();
+        let canister = world.worn()[1].cell.as_deref().unwrap();
+        let facts = item_facts(&world, canister);
+        assert!(
+            facts
+                .iter()
+                .any(|fact| fact == "Put it inside a stasis chamber to refill it.")
+        );
     }
 
     #[test]
@@ -3211,7 +3268,7 @@ mod tests {
     }
 
     fn crafting_texts(world: &World, selected: usize) -> Vec<String> {
-        crafting_lines(world, selected)
+        crafting_lines(world, selected, Rect::new(0, 0, 120, 100))
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -3235,7 +3292,7 @@ mod tests {
             "You don't know how to make anything yet."
         );
         let world = with_scrap();
-        let lines = crafting_lines(&world, 0);
+        let lines = crafting_lines(&world, 0, Rect::new(0, 0, 120, 100));
         let texts = crafting_texts(&world, 0);
         assert_eq!(texts[0], "shiv  1 rigid scrap  5 min");
         assert_eq!(lines[0].style.fg, Some(Color::Yellow), "can be made");
@@ -3428,6 +3485,27 @@ mod tests {
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains(" Wear ") && screen.contains("Enter put on or take off"));
         assert!(!screen.contains(" Stasis bay "), "no map while it's open");
+    }
+
+    #[test]
+    fn the_last_craft_and_its_details_fit_even_with_wrapped_costs() {
+        let entries: Vec<_> = (1..=25)
+            .map(|n| {
+                vec![Line::raw(format!(
+                    "Recipe {n}  two metal plates, six scraps, one lens, two rolls of tape"
+                ))]
+            })
+            .collect();
+        let details = vec![Line::raw("Makes the final tool.")];
+        let screen = draw_screen(80, 24, |f| {
+            let area = Rect::new(0, 0, 48, 14);
+            let mut lines = visible_crafts(entries, 24, &details, area);
+            lines.extend(details);
+            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+        });
+        assert!(screen.contains("Recipe 25"));
+        assert!(screen.contains("Makes the final tool."));
+        assert!(!screen.contains("Recipe 1 "));
     }
 
     #[test]

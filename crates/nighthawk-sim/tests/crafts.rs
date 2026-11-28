@@ -24,6 +24,7 @@ fn workshop(top: &str, middle: &str, stock: &str) -> World {
              "legend": {{ "H": "hull_plating", "#": "bulkhead", ".": "deck_plating",
                  "@": "deck_plating", "D": "door", "X": "hull_breach", "E": "emergency_light",
                  "W": {{ "structure": "deck_plating", "furniture": "workbench" }},
+                 "P": {{ "structure": "deck_plating", "furniture": "your_stasis_chamber" }},
                  "L": {{ "structure": "deck_plating", "furniture": "locker",
                          "contents": [ {stock} ] }} }},
              "decks": [ {{ "name": "Workshop", "rows": {rows:?} }} ] }}"##
@@ -146,6 +147,30 @@ fn a_hand_lamp_and_a_spare_oxygen_canister_are_made_of_the_pipe_and_empty() {
 }
 
 #[test]
+fn a_makeshift_cell_fits_a_hand_lamp_and_survives_reloading_the_game() {
+    let stock = r#"{ "item": "hand_lamp" }, { "item": "battery_paste" }, { "item": "wire", "count": 2 }, { "item": "sealant_tape" }"#;
+    let mut world = workshop("H#.PP.#H", "H#L@..#H", stock);
+    take_out(&mut world, LOCKER);
+    craft(&mut world, "makeshift_cell");
+    let chamber = Pos::new(3, 2, 0);
+    world.apply(Command::Store {
+        item: carried(&world, "makeshift_cell"),
+        into: nighthawk_sim::Place::Furniture(chamber),
+    });
+    for _ in 0..120 {
+        world.apply(Command::Wait);
+    }
+    take_out(&mut world, chamber);
+    for act in [PowerAct::Reload, PowerAct::Switch] {
+        let item = Gear::Carried(carried(&world, "hand_lamp"));
+        world.apply(Command::Power { item, act });
+    }
+    let world = nighthawk_sim::load_from_str(&nighthawk_sim::save_to_string(&world)).unwrap();
+    let lamp = world.carried().into_iter().find(|(_, i)| i.on).unwrap().1;
+    assert_eq!(world.charge(lamp), Some((59_980, 60_000)));
+}
+
+#[test]
 fn a_hacksaw_cuts_an_aluminium_door_with_no_power() {
     // SAW 2 does what LASER 1 does to a door, with no cell to run down (D70).
     let door = Pos::new(4, 3, 0);
@@ -210,8 +235,9 @@ fn an_emergency_light_comes_apart_into_battery_paste_glass_and_copper() {
         action: action(&world, "dismantle"),
     });
     assert_eq!(world.structure_at(light).unwrap().id, "bulkhead");
+    let world = nighthawk_sim::load_from_str(&nighthawk_sim::save_to_string(&world)).unwrap();
     let given: Vec<&str> = world
-        .items_at(light)
+        .items_at(world.player())
         .map(|item| world.item_types()[usize::from(item.kind)].id.as_str())
         .collect();
     assert_eq!(given, ["battery_paste", "scrap", "scrap"]);

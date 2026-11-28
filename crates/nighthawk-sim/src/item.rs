@@ -114,6 +114,15 @@ impl ItemType {
         cell.or(self.air().map(|a| a.canister.as_str()))
     }
 
+    /// Whether this slot accepts the candidate, including explicitly compatible cells.
+    pub fn accepts(&self, candidate: &ItemType) -> bool {
+        let Some(slot) = self.slot_takes() else {
+            return false;
+        };
+        candidate.id == slot
+            || candidate.cell.as_ref().and_then(|c| c.fits.as_deref()) == Some(slot)
+    }
+
     fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.name).str(&self.description);
         h.u64(u64::from(self.glyph))
@@ -469,9 +478,11 @@ fn check_power(item: &Item, kind: &ItemType, ctx: ItemContext) -> Result<(), Str
     let Some(cell) = item.cell.as_deref() else {
         return Ok(());
     };
-    let takes = kind.slot_takes();
-    let cell_id = ctx.types.get(usize::from(cell.kind)).map(|t| t.id.as_str());
-    if takes.is_none() || takes != cell_id {
+    if !ctx
+        .types
+        .get(usize::from(cell.kind))
+        .is_some_and(|candidate| kind.accepts(candidate))
+    {
         return Err(format!("a {} has a cell it can't take", kind.id));
     }
     check_item(cell, ctx)
@@ -632,6 +643,11 @@ fn check_power_type(item: &ItemType, list: &[ItemType]) -> Result<(), ItemError>
         .is_some_and(|c| !(1..=MAX_CELL_KJ).contains(&c.capacity_kj))
     {
         return problem("is a cell that must hold 1 to 4000 kJ");
+    }
+    if let Some(slot) = item.cell.as_ref().and_then(|c| c.fits.as_ref())
+        && !list.iter().any(|t| t.id == *slot && t.cell.is_some())
+    {
+        return problem("names a compatible slot whose standard item is not a cell");
     }
     let Some(power) = &item.power else {
         return Ok(());
@@ -881,6 +897,10 @@ pub(crate) mod tests {
                 r#"item "cell" is a cell that must hold 1 to 4000 kJ"#
             );
         }
+        assert!(
+            error(cell, r#""cell": { "capacity_kj": 10, "fits": "scrap" }"#)
+                .contains("standard item is not a cell")
+        );
         let torch_power = "\"power\": { \"watts\": 10, \"cell\": \"cell\" }";
         assert_eq!(
             error(

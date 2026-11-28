@@ -48,6 +48,13 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "fits": {
+          "description": "An additional cell slot this replacement fits, named by its standard cell.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

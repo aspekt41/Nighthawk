@@ -28,6 +28,7 @@ mod fov;
 mod furniture;
 mod hash;
 mod heat;
+mod ingredients;
 mod interact;
 mod item;
 mod light;

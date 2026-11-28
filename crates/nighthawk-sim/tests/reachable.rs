@@ -86,8 +86,11 @@ fn levels(world: &World, had: &Had) -> Levels {
     let mut best = Levels::new();
     let kinds = world.item_types().iter();
     let usable = kinds.filter(|k| had.has_item(&k.id)).filter(|k| {
-        let cell = k.power.as_ref().map(|p| p.cell.as_str());
-        cell.is_none_or(|cell| had.has_item(cell))
+        k.power.is_none()
+            || world
+                .item_types()
+                .iter()
+                .any(|candidate| k.accepts(candidate) && had.has_item(&candidate.id))
     });
     for (quality, &level) in usable.flat_map(|k| &k.qualities) {
         let entry = best.entry(quality.clone()).or_insert(0);

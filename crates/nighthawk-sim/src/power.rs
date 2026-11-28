@@ -15,7 +15,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hash::Fnv64;
-use crate::item::{Item, ItemType};
+use crate::item::{Item, ItemRef, ItemType};
 
 /// The most a cell can hold, in kilojoules: about a big power-tool pack.
 /// Content is checked against it, which also keeps every charge in
@@ -29,6 +29,9 @@ pub struct CellType {
     /// How much energy it holds when full, in kilojoules (1 to
     /// [`MAX_CELL_KJ`]).
     pub capacity_kj: u32,
+    /// An additional cell slot this replacement fits, named by its standard cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fits: Option<String>,
 }
 
 impl CellType {
@@ -52,6 +55,9 @@ pub struct Power {
 /// stands for "none", which no real size could be.
 pub(crate) fn hash_power(cell: Option<&CellType>, power: Option<&Power>, h: &mut Fnv64) {
     h.u64(cell.map_or(u64::MAX, |c| u64::from(c.capacity_kj)));
+    if let Some(fits) = cell.and_then(|c| c.fits.as_deref()) {
+        h.str(fits);
+    }
     match power {
         Some(p) => h.u64(u64::from(p.watts)).str(&p.cell),
         None => h.u64(u64::MAX),
@@ -143,6 +149,16 @@ pub(crate) fn burn_one_second(item: &mut Item, types: &[ItemType]) -> bool {
         item.on = false;
     }
     flat
+}
+
+/// Tick lights in pockets even when their container is taken off or stored.
+pub(crate) fn tick_lights(item: &mut Item, types: &[ItemType], went_out: &mut impl FnMut(ItemRef)) {
+    for inside in item.pockets.iter_mut().flatten() {
+        tick_lights(inside, types, went_out);
+    }
+    if burn_one_second(item, types) {
+        went_out(item.id());
+    }
 }
 
 /// One second of a charger putting `watts` into the first cell among
@@ -271,7 +287,10 @@ mod tests {
             hash_power(cell, power, &mut h);
             h.finish()
         };
-        let cell = CellType { capacity_kj: 10 };
+        let cell = CellType {
+            capacity_kj: 10,
+            fits: None,
+        };
         let power = Power {
             watts: 5,
             cell: "cell".into(),
