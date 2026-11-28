@@ -19,7 +19,10 @@ JSON in `data/`. Design history and every decision are in `docs/`.
    the owner, then record the new decision there.
 2. Find the current milestone step in
    [`docs/scoping/02-scope-and-roadmap.md`](docs/scoping/02-scope-and-roadmap.md)
-   (the M0–M6 table).
+   (the M0–M6 table). Starting M3? Read
+   [`docs/scoping/04-m3-handoff.md`](docs/scoping/04-m3-handoff.md) first:
+   where M2 left the game, a proposed plan and the questions to ask the
+   owner before the first step.
 3. Run `git status` and `scripts/check.sh` so you start from a known-good state.
 
 ## Commands
