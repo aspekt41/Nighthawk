@@ -11,8 +11,10 @@ use nighthawk_sim::{
 };
 use ratatui::crossterm::event::KeyEvent;
 
+use crate::help::{self, HelpContext, HelpView};
 use crate::keys::{
-    self, BlackoutAction, CursorAction, GameAction, InventoryAction, ListAction, TitleAction,
+    self, BlackoutAction, CursorAction, GameAction, HelpAction, InventoryAction, ListAction,
+    TitleAction,
 };
 use crate::saves::SaveSlot;
 use crate::text;
@@ -81,6 +83,10 @@ pub struct App {
     /// While you're blacked out, which option of the box is highlighted
     /// (see [`ui::blackout_options`]).
     pub blackout: usize,
+    /// While the help screen is open (`?`), its tab and scroll, and where
+    /// you opened it from. What was open underneath stays open, for when
+    /// the help closes.
+    pub help: Option<HelpView>,
 }
 
 impl App {
@@ -107,6 +113,7 @@ impl App {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         };
         match seed {
             Some(seed) => app.start_new_game(seed),
@@ -144,8 +151,70 @@ impl App {
         // order: the blacked-out box first, since it takes every key.
         self.on_blackout_key(key)
             || self.on_question_key(key)
+            || self.on_help_key(key)
             || self.on_list_screen_key(key)
             || self.on_cursor_key(key)
+    }
+
+    /// A key for the help screen, if it's open, or `?` to open it in a
+    /// game (decision D72). Returns whether the help took the key.
+    fn on_help_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(help) = self.help {
+            if let Some(action) = keys::help_action(key) {
+                self.on_help(help, action);
+            }
+            return true;
+        }
+        let playing = matches!(self.screen, Screen::Playing(_));
+        if !(playing && keys::is_help(key)) {
+            return false;
+        }
+        self.help = Some(HelpView::new(self.help_context()));
+        true
+    }
+
+    /// Where you are, for the help's Keys tab: the screen or cursor
+    /// that's open, else playing.
+    fn help_context(&self) -> HelpContext {
+        let cursor = self.cursor.map(|c| c.mode);
+        if self.inventory.is_some() {
+            HelpContext::Inventory
+        } else if self.crafting.is_some() {
+            HelpContext::Crafting
+        } else if self.wearing.is_some() {
+            HelpContext::Wearing
+        } else if cursor == Some(CursorMode::Look) {
+            HelpContext::Looking
+        } else if cursor == Some(CursorMode::Interact) {
+            HelpContext::Interacting
+        } else {
+            HelpContext::Playing
+        }
+    }
+
+    /// Changes the help's tab or scroll, or closes it, back to whatever
+    /// was open before. A new tab starts at its top; scrolling stops at
+    /// the tab's last line.
+    fn on_help(&mut self, help: HelpView, action: HelpAction) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let last = help::last_scroll(world, help);
+        let tab = |tab| {
+            Some(HelpView {
+                tab,
+                scroll: 0,
+                ..help
+            })
+        };
+        let scroll = |scroll: u16| Some(HelpView { scroll, ..help });
+        self.help = match action {
+            HelpAction::Close => None,
+            // With two tabs, the one before is the one after.
+            HelpAction::NextTab | HelpAction::PreviousTab => tab(help.tab.next()),
+            HelpAction::Up => scroll(help.scroll.saturating_sub(1)),
+            HelpAction::Down => scroll((help.scroll + 1).min(last)),
+        };
     }
 
     /// While you're blacked out, the box asking to wake up or quit takes
@@ -613,6 +682,7 @@ impl App {
     }
 
     fn show_title(&mut self, message: Option<String>) {
+        self.help = None;
         self.cursor = None;
         self.inventory = None;
         self.crafting = None;
@@ -1891,5 +1961,87 @@ mod tests {
         assert_eq!(app.inventory, None);
         app.on_inventory(InventoryAction::Down); // no game: ignored
         assert_eq!(app.inventory, None);
+    }
+
+    // --- Help -----------------------------------------------------------------
+
+    #[test]
+    fn question_mark_opens_the_help_on_the_keys_for_where_you_are() {
+        let (mut app, _dir) = new_app(Some(7));
+        let (seconds, at) = (world(&app).seconds(), world(&app).player());
+        press_all(&mut app, "?");
+        assert_eq!(app.help, Some(HelpView::new(HelpContext::Playing)));
+        // While it's up it takes the keys: a movement key doesn't move you.
+        press_all(&mut app, "k");
+        assert_eq!((world(&app).seconds(), world(&app).player()), (seconds, at));
+        press_all(&mut app, "?");
+        assert_eq!(app.help, None, "? closes it again");
+        // From the inventory, it's the inventory's keys; closing the help
+        // goes back to it.
+        press_all(&mut app, "i?");
+        assert_eq!(app.help.map(|h| h.context), Some(HelpContext::Inventory));
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.help, None);
+        assert!(app.inventory.is_some(), "the inventory is still open");
+    }
+
+    #[test]
+    fn each_screen_and_cursor_has_its_own_help() {
+        let (mut app, _dir) = new_app(Some(7));
+        let screens = [
+            ("C", HelpContext::Crafting),
+            ("W", HelpContext::Wearing),
+            ("V", HelpContext::Looking),
+            ("e", HelpContext::Interacting),
+        ];
+        for (open, context) in screens {
+            press_all(&mut app, open);
+            press_all(&mut app, "?");
+            assert_eq!(app.help.map(|h| h.context), Some(context), "{open}");
+            app.handle_key(key(KeyCode::Esc)); // the help
+            app.handle_key(key(KeyCode::Esc)); // the screen or cursor
+        }
+        assert_eq!((app.help, app.crafting, app.cursor), (None, None, None));
+    }
+
+    #[test]
+    fn tab_switches_the_help_tab_and_scrolling_stops_at_the_end() {
+        use crate::help::HelpTab;
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "?");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.help.map(|h| h.tab), Some(HelpTab::Ingredients));
+        app.handle_key(key(KeyCode::BackTab));
+        let keys = app.help.unwrap();
+        assert_eq!(keys.tab, HelpTab::Keys);
+        let last = help::last_scroll(world(&app), keys);
+        for _ in 0..last + 5 {
+            press_all(&mut app, "j");
+        }
+        assert_eq!(app.help.map(|h| h.scroll), Some(last));
+        press_all(&mut app, "k");
+        assert_eq!(app.help.map(|h| h.scroll), Some(last - 1));
+        press_all(&mut app, "l");
+        assert_eq!(
+            app.help.map(|h| h.scroll),
+            Some(0),
+            "a new tab starts at the top"
+        );
+        press_all(&mut app, "x"); // not a help key, and not the cut action either
+        assert!(app.help.is_some());
+        app.on_help(keys, HelpAction::Close);
+        assert_eq!(app.help, None);
+    }
+
+    #[test]
+    fn the_help_closes_with_the_game_and_the_title_menu_has_none() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "?");
+        app.on_game(ToTitle);
+        assert_eq!(app.help, None);
+        press_all(&mut app, "?");
+        assert_eq!(app.help, None, "only in a game");
+        app.on_help(HelpView::new(HelpContext::Playing), HelpAction::Down);
+        assert_eq!(app.help, None, "no game: ignored");
     }
 }

@@ -66,18 +66,40 @@ pub enum InventoryAction {
     Close,
 }
 
-/// The inventory's letter keys. A table, not a long `match`, keeps
-/// `inventory_action` simple however many there are.
-const INVENTORY_KEYS: &[(char, InventoryAction)] = &[
-    ('q', InventoryAction::Close),
-    ('d', InventoryAction::Drop),
-    ('p', InventoryAction::PutAway),
-    ('r', InventoryAction::Power(PowerAct::Reload)),
-    ('u', InventoryAction::Power(PowerAct::Unload)),
-    ('a', InventoryAction::Power(PowerAct::Switch)),
-    ('e', InventoryAction::Examine),
-    ('i', InventoryAction::MovePocket),
-    ('W', InventoryAction::Dress),
+/// The inventory's letter keys, each with what it does for the help
+/// screen (decision D72). A table, not a long `match`, keeps
+/// `inventory_action` simple however many there are, and the help can't
+/// miss one.
+pub(crate) const INVENTORY_KEYS: &[(char, InventoryAction, &str)] = &[
+    ('e', InventoryAction::Examine, "look closer at it"),
+    ('d', InventoryAction::Drop, "drop it"),
+    (
+        'p',
+        InventoryAction::PutAway,
+        "put it in a locker beside you",
+    ),
+    (
+        'i',
+        InventoryAction::MovePocket,
+        "move it to another pocket",
+    ),
+    ('W', InventoryAction::Dress, "put it on or take it off"),
+    (
+        'r',
+        InventoryAction::Power(PowerAct::Reload),
+        "load a cell (or a canister) into it",
+    ),
+    (
+        'u',
+        InventoryAction::Power(PowerAct::Unload),
+        "take its cell (or canister) out",
+    ),
+    (
+        'a',
+        InventoryAction::Power(PowerAct::Switch),
+        "switch a lamp on or off",
+    ),
+    ('q', InventoryAction::Close, "close"),
 ];
 
 /// The action for a key pressed on the inventory screen: up and down
@@ -93,8 +115,8 @@ pub fn inventory_action(key: KeyEvent) -> Option<InventoryAction> {
     }
     let letter = INVENTORY_KEYS
         .iter()
-        .find(|&&(c, _)| key.code == KeyCode::Char(c))
-        .map(|&(_, action)| action);
+        .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
+        .map(|&(_, action, _)| action);
     letter.or(match direction(key) {
         Some(Dir::North) => Some(InventoryAction::Up),
         Some(Dir::South) => Some(InventoryAction::Down),
@@ -212,7 +234,9 @@ pub fn check_action_keys(actions: &[Action]) -> Result<(), String> {
             Some("a movement key")
         } else if CURSOR_STOP_KEYS.contains(&key) {
             Some("a key that puts the cursor away")
-        } else if action.shortcut && GAME_KEYS.iter().any(|&(c, _)| c == key) {
+        } else if key == HELP_KEY {
+            Some("the help key")
+        } else if action.shortcut && GAME_KEYS.iter().any(|&(c, _, _)| c == key) {
             Some("already used while playing")
         } else {
             None
@@ -273,21 +297,38 @@ const KEYMAP: &[(KeyCode, Command)] = &[
     (KeyCode::Char('<'), Command::Climb(Vertical::Down)),
 ];
 
-/// The keys that aren't moves, while playing. `S` saves, `q` saves and
-/// returns to the menu, `Q` returns without saving. The saving keys are
-/// capitals so they're hard to hit by accident. A table, like `KEYMAP`, so
-/// adding a key is one line.
-const GAME_KEYS: &[(char, GameAction)] = &[
-    ('q', GameAction::ToTitle),
-    ('Q', GameAction::ToTitleWithoutSaving),
-    ('S', GameAction::Save),
-    ('a', GameAction::ToggleOverlay(Overlay::Air)),
-    ('t', GameAction::ToggleOverlay(Overlay::Heat)),
-    ('V', GameAction::Look),
-    ('e', GameAction::Interact),
-    ('i', GameAction::Inventory),
-    ('C', GameAction::Crafting),
-    ('W', GameAction::Wear),
+/// The keys that aren't moves, while playing, each with what it does for
+/// the help screen (decision D72). `S` saves, `q` saves and returns to the
+/// menu, `Q` returns without saving. The saving keys are capitals so
+/// they're hard to hit by accident. A table, like `KEYMAP`, so adding a
+/// key is one line, and the help lists it.
+pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
+    (
+        'e',
+        GameAction::Interact,
+        "interact: open, cut, repair, take out...",
+    ),
+    ('V', GameAction::Look, "look at any tile"),
+    ('i', GameAction::Inventory, "inventory"),
+    ('C', GameAction::Crafting, "craft"),
+    ('W', GameAction::Wear, "wear: put on and take off"),
+    (
+        'a',
+        GameAction::ToggleOverlay(Overlay::Air),
+        "show or hide the air overlay",
+    ),
+    (
+        't',
+        GameAction::ToggleOverlay(Overlay::Heat),
+        "show or hide the heat overlay",
+    ),
+    ('S', GameAction::Save, "save"),
+    ('q', GameAction::ToTitle, "save and return to the menu"),
+    (
+        'Q',
+        GameAction::ToTitleWithoutSaving,
+        "return to the menu without saving",
+    ),
 ];
 
 /// The action for a key pressed while playing, if any: the game's own
@@ -302,8 +343,8 @@ pub fn game_action(key: KeyEvent, actions: &[Action]) -> Option<GameAction> {
     }
     let other = GAME_KEYS
         .iter()
-        .find(|&&(c, _)| key.code == KeyCode::Char(c))
-        .map(|&(_, action)| action);
+        .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
+        .map(|&(_, action, _)| action);
     let shortcut = || {
         action_for(key.code, actions)
             .filter(|&n| actions[usize::from(n)].shortcut)
@@ -337,7 +378,45 @@ pub fn title_action(key: KeyEvent) -> Option<TitleAction> {
 }
 
 /// The keys (besides Esc) that put the look or interact cursor away.
-const CURSOR_STOP_KEYS: [char; 3] = ['V', 'e', 'q'];
+pub(crate) const CURSOR_STOP_KEYS: [char; 3] = ['V', 'e', 'q'];
+
+/// The key that opens the help screen (decision D72), wherever you are in
+/// a game: playing, looking, or on the inventory, crafting or wear screen.
+pub(crate) const HELP_KEY: char = '?';
+
+/// Whether `key` is a press of [`HELP_KEY`].
+pub fn is_help(key: KeyEvent) -> bool {
+    is_press(key) && key.code == KeyCode::Char(HELP_KEY)
+}
+
+/// Something the player wants on the help screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpAction {
+    /// Go to the next tab (or the one before).
+    NextTab,
+    PreviousTab,
+    /// Scroll the tab up or down a line.
+    Up,
+    Down,
+    Close,
+}
+
+/// The action for a key pressed on the help screen: Tab or a right
+/// movement key goes to the next tab, Shift-Tab or a left one to the one
+/// before; up and down scroll; Esc, `q` or `?` close.
+pub fn help_action(key: KeyEvent) -> Option<HelpAction> {
+    if !is_press(key) {
+        return None;
+    }
+    match (key.code, direction(key)) {
+        (KeyCode::Esc | KeyCode::Char('q' | HELP_KEY), _) => Some(HelpAction::Close),
+        (KeyCode::Tab, _) | (_, Some(Dir::East)) => Some(HelpAction::NextTab),
+        (KeyCode::BackTab, _) | (_, Some(Dir::West)) => Some(HelpAction::PreviousTab),
+        (_, Some(Dir::North)) => Some(HelpAction::Up),
+        (_, Some(Dir::South)) => Some(HelpAction::Down),
+        _ => None,
+    }
+}
 
 /// The action for a key pressed while the cursor is up: a movement key
 /// moves it; Esc, `V`, `e` or `q` put it away; an action's key (from
@@ -582,6 +661,29 @@ mod tests {
                 .unwrap_err()
                 .contains("already used while playing")
         );
+        assert!(with_key('?', false).unwrap_err().contains("the help key"));
+    }
+
+    #[test]
+    fn on_the_help_screen_tab_or_left_and_right_change_tabs_and_up_and_down_scroll() {
+        let cases = [
+            (KeyCode::Tab, Some(HelpAction::NextTab)),
+            (KeyCode::Char('l'), Some(HelpAction::NextTab)),
+            (KeyCode::BackTab, Some(HelpAction::PreviousTab)),
+            (KeyCode::Left, Some(HelpAction::PreviousTab)),
+            (KeyCode::Char('k'), Some(HelpAction::Up)),
+            (KeyCode::Down, Some(HelpAction::Down)),
+            (KeyCode::Esc, Some(HelpAction::Close)),
+            (KeyCode::Char('q'), Some(HelpAction::Close)),
+            (KeyCode::Char('?'), Some(HelpAction::Close)),
+            (KeyCode::Char('x'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(help_action(press(code)), action, "{code:?}");
+        }
+        assert_eq!(help_action(release(KeyCode::Esc)), None);
+        assert!(is_help(press(KeyCode::Char('?'))));
+        assert!(!is_help(release(KeyCode::Char('?'))) && !is_help(press(KeyCode::Char('/'))));
     }
 
     #[test]

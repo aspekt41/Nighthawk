@@ -299,6 +299,13 @@ pub enum Event {
     Cycled {
         at: Pos,
     },
+    /// Carrying an item of type number `item` for the first time taught
+    /// the player `crafts` new crafts: its last ingredient they hadn't had
+    /// (D56, D72). The log says so and points to the crafting screen.
+    Inspired {
+        item: u16,
+        crafts: usize,
+    },
     /// A sealed suit the player wears has started feeding them from its
     /// canister: the air around them can't be breathed (D67).
     SuitSealed,
@@ -777,7 +784,7 @@ impl World {
             return Vec::new();
         };
         events.extend(self.newly_fed(&fed_before));
-        self.remember_carried();
+        events.extend(self.remember_carried());
         self.refresh_view();
         events
     }
@@ -892,17 +899,27 @@ impl World {
 
     /// Adds every kind of item the player wears or carries now to the
     /// kinds they've ever carried. Done after every command, since that's
-    /// the only way anything comes into your pockets.
-    fn remember_carried(&mut self) {
+    /// the only way anything comes into your pockets. Returns an
+    /// `Inspired` event for each new kind that taught them crafts.
+    fn remember_carried(&mut self) -> Vec<Event> {
         let carried = self.carried().into_iter().map(|(_, item)| item.kind);
         let now: Vec<u16> = self.worn.iter().map(|i| i.kind).chain(carried).collect();
-        for kind in now {
-            // `binary_search` on a sorted list finds a value, or says where
-            // it would go (`Err(place)`), which keeps the list in order.
-            if let Err(place) = self.carried_kinds.binary_search(&kind) {
-                self.carried_kinds.insert(place, kind);
-            }
-        }
+        now.into_iter()
+            .filter_map(|kind| self.remember_kind(kind))
+            .collect()
+    }
+
+    /// Adds item type number `kind` to the kinds ever carried, if it's
+    /// new, with an `Inspired` event if that taught any crafts.
+    fn remember_kind(&mut self, kind: u16) -> Option<Event> {
+        // `binary_search` on a sorted list finds a value, or says where it
+        // would go (`Err(place)`), which keeps the list in order. `.err()?`
+        // stops here if it's already there.
+        let place = self.carried_kinds.binary_search(&kind).err()?;
+        let known = self.known_crafts().len();
+        self.carried_kinds.insert(place, kind);
+        let crafts = self.known_crafts().len() - known;
+        (crafts > 0).then_some(Event::Inspired { item: kind, crafts })
     }
 
     /// Whether the player has ever worn or carried an item of type number
@@ -3331,7 +3348,12 @@ mod tests {
             },
             from: cabinet,
         };
-        assert_eq!(without_ambient(events), vec![took; 3]);
+        // Scrap is all the cutter craft uses: having it teaches you that.
+        let inspired = Event::Inspired {
+            item: u16::try_from(scrap).unwrap(),
+            crafts: 1,
+        };
+        assert_eq!(without_ambient(events), vec![took, took, took, inspired]);
         assert_eq!(world.seconds(), 3 * PICK_UP_SECONDS);
         assert!(world.furniture_at(CABINET).unwrap().contents.is_empty());
         assert_eq!(carried(&world), 3);
@@ -3579,12 +3601,19 @@ mod tests {
             kind: CUTTER,
             material: 1,
         };
+        let inspired = Event::Inspired {
+            item: CUTTER,
+            crafts: 1,
+        };
         assert_eq!(
             events,
-            [Event::Crafted {
-                craft: CRAFT_CUTTER,
-                item: made
-            }],
+            [
+                Event::Crafted {
+                    craft: CRAFT_CUTTER,
+                    item: made
+                },
+                inspired
+            ],
             "made of the first scrap used: the carried one"
         );
         let cabinet = world.furniture_at(Pos::new(3, 1, 0)).unwrap();
@@ -4870,6 +4899,7 @@ mod tests {
     fn power_world(make: impl Fn(&World) -> Vec<Item>) -> World {
         let mut world = cutting_world(1);
         world.worn[0].pockets[0] = make(&world);
+        world.remember_carried();
         world
     }
 
@@ -5048,6 +5078,7 @@ mod tests {
             let scraps = vec![Item::new(SCRAP, 0, world.item_types()); fill];
             world.worn[0].pockets[pocket].extend(scraps);
         }
+        world.remember_carried();
         let events = power(&mut world, 0, PowerAct::Unload);
         let cell = ItemRef {
             kind: CELL,
@@ -5334,6 +5365,35 @@ mod tests {
         assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
     }
 
+    /// The `Inspired` events among `events`, as (item kind, crafts).
+    fn inspired(events: &[Event]) -> Vec<(u16, usize)> {
+        let each = events.iter().filter_map(|e| match *e {
+            Event::Inspired { item, crafts } => Some((item, crafts)),
+            _ => None,
+        });
+        each.collect()
+    }
+
+    #[test]
+    fn a_new_kind_of_item_says_how_many_crafts_it_taught() {
+        // A cutter on its own teaches nothing: the lamps also use scrap.
+        let mut world = cabinet_room(&["#*###", "#@c.#", "#####"], r#"[ { "item": "cutter" } ]"#);
+        let events = world.apply(Command::Interact {
+            at: CABINET,
+            action: TAKE_OUT,
+        });
+        assert!(world.has_carried(CUTTER));
+        assert_eq!(inspired(&events), []);
+        // Scrap is the last thing both crafts lacked: one event for both,
+        // at the end of whatever command brought it.
+        let scrap = Item::new(SCRAP, 0, world.item_types());
+        world.worn[0].pockets[1].push(scrap.clone());
+        assert_eq!(inspired(&world.apply(Command::Wait)), [(SCRAP, 2)]);
+        // More of a kind you've had before teaches nothing new.
+        world.worn[0].pockets[1].push(scrap);
+        assert_eq!(inspired(&world.apply(Command::Wait)), []);
+    }
+
     #[test]
     fn crafting_takes_its_time_uses_its_items_and_makes_it_of_what_was_used() {
         // The first scrap is hard alloy, the second steel.
@@ -5343,12 +5403,20 @@ mod tests {
             kind: 1,
             material: 1,
         };
+        // The cutter is the last thing the lamps craft needed (D72).
+        let inspired = Event::Inspired {
+            item: cutter.kind,
+            crafts: 1,
+        };
         assert_eq!(
             events,
-            vec![Event::Crafted {
-                craft: CRAFT_CUTTER,
-                item: cutter
-            }]
+            vec![
+                Event::Crafted {
+                    craft: CRAFT_CUTTER,
+                    item: cutter
+                },
+                inspired
+            ]
         );
         assert_eq!(world.seconds(), 60);
         assert_eq!(world.carried_count(2), 0, "both scraps used");

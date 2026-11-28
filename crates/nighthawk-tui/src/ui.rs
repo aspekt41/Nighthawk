@@ -26,6 +26,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 
 use crate::app::{App, Screen};
+use crate::help::{self, HelpView};
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
 
@@ -87,6 +88,9 @@ pub struct View {
     pub wearing: Option<usize>,
     /// The highlighted option of the box shown while blacked out.
     pub blackout: usize,
+    /// The help screen, while it's open (`?`): it's shown over any of the
+    /// others.
+    pub help: Option<HelpView>,
 }
 
 /// Draws whichever screen the app is on.
@@ -101,6 +105,7 @@ pub fn render(app: &App, frame: &mut Frame) {
         crafting: app.crafting,
         wearing: app.wearing,
         blackout: app.blackout,
+        help: app.help,
     };
     match &app.screen {
         Screen::Title(menu) => render_title(menu, frame),
@@ -205,15 +210,8 @@ fn render_game(world: &World, log_lines: &[String], view: View, frame: &mut Fram
         overlay: view.overlay,
         cursor: view.cursor.map(|c| c.at),
     };
-    // The inventory, crafting or wear screen, if open, takes the map's place.
-    match (view.inventory, view.crafting, view.wearing) {
-        (Some(inventory), _, _) => {
-            let panel = inventory_panel(world, inventory, map_area.height);
-            frame.render_widget(panel, map_area);
-        }
-        (None, Some(selected), _) => frame.render_widget(crafting_panel(world, selected), map_area),
-        (None, None, Some(selected)) => frame.render_widget(wear_panel(world, selected), map_area),
-        (None, None, None) => frame.render_widget(map_view, map_inner),
+    if !screen_over_map(world, view, map_area, frame) {
+        frame.render_widget(map_view, map_inner);
     }
 
     let log_lines_shown = log_area.height.saturating_sub(2);
@@ -623,7 +621,7 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
         Line::styled(format!("climb < >{}", shortcut_hints(world)), dim),
         Line::styled("look V  use e  items i", dim),
         Line::styled("wear W  craft C  air a", dim),
-        Line::styled("heat t  save S  menu q", dim),
+        Line::styled("heat t  menu q  help ?", dim),
     ]);
     lines
 }
@@ -1064,15 +1062,11 @@ fn uses(world: &World, at: Pos, action: &str) -> String {
 }
 
 /// Some items a recipe or craft uses: "2 metal scrap".
-fn use_text(world: &World, used: &Use) -> String {
+pub(crate) fn use_text(world: &World, used: &Use) -> String {
     let tag = used.tag.as_ref().map_or(String::new(), |t| format!("{t} "));
     format!("{} {tag}{}", used.count, item_name(world, &used.item))
 }
 
-/// The crafting screen: every craft you know, with what it uses and how
-/// long it takes, greyed with the reason if you can't make it now; then
-/// what the highlighted one makes. It takes the map's place, like the
-/// inventory.
 /// The wear screen's lines, as what choosing each does: what you wear (to
 /// take off), then what you could put on, carried or within reach. The
 /// app and the screen both use it, so they always agree.
@@ -1147,7 +1141,29 @@ fn slot_of(world: &World, item: &Item) -> String {
         .map_or_else(String::new, |w| w.slot.clone())
 }
 
-/// The crafting screen, titled with the workbench you're at, if any.
+/// Draws the help, inventory, crafting or wear screen in the map's place,
+/// if one is open (the help over the others), and says whether one was.
+fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
+    match (view.help, view.inventory, view.crafting, view.wearing) {
+        (Some(help), ..) => help::render_help(world, help, area, frame),
+        (None, Some(inventory), ..) => {
+            frame.render_widget(inventory_panel(world, inventory, area.height), area);
+        }
+        (None, None, Some(selected), _) => {
+            frame.render_widget(crafting_panel(world, selected), area)
+        }
+        (None, None, None, Some(selected)) => {
+            frame.render_widget(wear_panel(world, selected), area)
+        }
+        (None, None, None, None) => return false,
+    }
+    true
+}
+
+/// The crafting screen: every craft you know, with what it uses and how
+/// long it takes, greyed with the reason if you can't make it now; then
+/// what the highlighted one makes. It takes the map's place, like the
+/// inventory, and its title names the workbench you're at, if any.
 fn crafting_panel(world: &World, selected: usize) -> Paragraph<'static> {
     let title = match world.workbench() {
         Some(bench) => format!(" Crafting at the {} ", bench.name),
@@ -1264,7 +1280,7 @@ fn levels_text(levels: &Levels) -> String {
 
 /// "shiv", or "2 × rag": the name of the item type with id `id`, after
 /// how many if more than one.
-fn made_name(world: &World, id: &str, count: u32) -> String {
+pub(crate) fn made_name(world: &World, id: &str, count: u32) -> String {
     let name = item_name(world, id);
     match count {
         1 => name,
@@ -1284,7 +1300,7 @@ fn duration(seconds: u32) -> String {
 
 /// The display name of the item type with id `id` ("scrap" → "metal
 /// scrap"), or the id itself if there's no such type.
-fn item_name(world: &World, id: &str) -> String {
+pub(crate) fn item_name(world: &World, id: &str) -> String {
     world
         .item_type_index(id)
         .and_then(|k| world.item_types().get(usize::from(k)))
@@ -2330,6 +2346,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         };
         let bay = draw_screen(80, 24, |f| render_game(&world, &[], heat, f));
         assert!(bay.contains("[heat overlay]"));
@@ -2374,6 +2391,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         }
     }
 
@@ -2617,6 +2635,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains("[looking]"));
@@ -2880,6 +2899,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         };
         let log = ["You need a tool with LASER 1 for that.".to_string()];
         let screen = draw_screen(80, 24, |f| render_game(&world, &log, view, f));
@@ -3143,6 +3163,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         };
         // Only 12 rows: the shoes, last of 4 lines, sit 14 lines down.
         let shoes = draw_screen(80, 18, |f| {
@@ -3294,6 +3315,7 @@ mod tests {
             crafting: Some(0),
             wearing: None,
             blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains(" Crafting at the workbench "));
@@ -3372,6 +3394,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout,
+            help: None,
         };
         let world = blacked_out(true);
         assert_eq!(
@@ -3400,6 +3423,7 @@ mod tests {
             crafting: None,
             wearing: Some(0),
             blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains(" Wear ") && screen.contains("Enter put on or take off"));
@@ -3416,6 +3440,7 @@ mod tests {
             crafting: Some(0),
             wearing: None,
             blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains(" Crafting ") && screen.contains("Enter make"));
@@ -3442,6 +3467,7 @@ mod tests {
             crafting: None,
             wearing: None,
             blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains(" Inventory "));

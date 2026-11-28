@@ -34,8 +34,9 @@ pub fn describe_in(world: &World, event: Event) -> Option<String> {
 }
 
 /// Log lines for putting things on and taking them off (decision D61),
-/// and for coming to after blacking out (D63). `world`, if given, names
-/// the item or the furniture. `None` for any other event.
+/// for coming to after blacking out (D63), and for new ideas for crafts
+/// (D72). `world`, if given, names the item or the furniture. `None` for
+/// any other event.
 fn dress_text(world: Option<&World>, event: Event) -> Option<String> {
     let name = |id| world.map_or_else(|| "item".into(), |w| item_name(w, id));
     match event {
@@ -43,7 +44,18 @@ fn dress_text(world: Option<&World>, event: Event) -> Option<String> {
         Event::TookOff(item) => Some(format!("You take off the {}.", name(item))),
         Event::CannotDress(blocked) => Some(cannot_dress_text(world, blocked)),
         Event::WokeUp { beside } => Some(woke_text(world, beside)),
+        Event::Inspired { item, crafts } => Some(inspired_text(world, item, crafts)),
         _ => None,
+    }
+}
+
+/// "The scrap gives you ideas for 5 new crafts. Press C to see them.":
+/// carrying a new kind of item taught you crafts (decision D72).
+fn inspired_text(world: Option<&World>, item: u16, crafts: usize) -> String {
+    let name = item_type_name(world, item);
+    match crafts {
+        1 => format!("The {name} gives you an idea for a new craft. Press C to see it."),
+        _ => format!("The {name} gives you ideas for {crafts} new crafts. Press C to see them."),
     }
 }
 
@@ -1091,6 +1103,28 @@ mod tests {
             describe(woke)
                 .unwrap()
                 .starts_with("You come to beside the pod")
+        );
+    }
+
+    #[test]
+    fn new_ideas_name_the_item_count_the_crafts_and_point_to_the_crafting_screen() {
+        let world = real_world();
+        let scrap = world.item_type_index("scrap").unwrap();
+        let five = Event::Inspired {
+            item: scrap,
+            crafts: 5,
+        };
+        assert_eq!(
+            describe_in(&world, five).as_deref(),
+            Some("The scrap gives you ideas for 5 new crafts. Press C to see them.")
+        );
+        let one = Event::Inspired {
+            item: scrap,
+            crafts: 1,
+        };
+        assert_eq!(
+            describe(one).as_deref(),
+            Some("The item gives you an idea for a new craft. Press C to see it.")
         );
     }
 
