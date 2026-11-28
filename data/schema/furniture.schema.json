@@ -76,6 +76,13 @@
           ],
           "default": null
         },
+        "crafting_speed_percent": {
+          "description": "If it's a workbench, how fast crafts go while it's within reach,\nas a percentage of their normal speed (decision D71): 200 makes\nthem twice as fast, so they take half the time. From 101 to 1000.\nOptional: it doesn't help.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
         "description": {
           "description": "A sentence or two for look mode.",
           "type": "string"

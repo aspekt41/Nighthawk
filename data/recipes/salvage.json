@@ -230,6 +230,41 @@
       ]
     },
     {
+      "id": "smash_workbench",
+      "action": "smash",
+      "furniture": "workbench",
+      "seconds": 90,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [2, 4]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_workbench",
+      "action": "dismantle",
+      "furniture": "workbench",
+      "seconds": 300,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": 6
+        },
+        {
+          "item": "fasteners",
+          "count": 4
+        },
+        {
+          "item": "glass_lens",
+          "count": 1
+        }
+      ]
+    },
+    {
       "id": "dismantle_locker",
       "action": "dismantle",
       "furniture": "locker",

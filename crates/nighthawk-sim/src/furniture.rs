@@ -79,7 +79,16 @@ pub struct FurnitureType {
     /// beside it. Optional: it refills nothing.
     #[serde(default)]
     pub refills_ml_per_s: u32,
+    /// If it's a workbench, how fast crafts go while it's within reach,
+    /// as a percentage of their normal speed (decision D71): 200 makes
+    /// them twice as fast, so they take half the time. From 101 to 1000.
+    /// Optional: it doesn't help.
+    #[serde(default)]
+    pub crafting_speed_percent: u32,
 }
+
+/// The most a workbench may speed crafts up, as a percentage: ten times.
+pub const MAX_CRAFTING_SPEED_PERCENT: u32 = 1000;
 
 /// The default size: one tile. Serde's `default = "..."` names a function.
 fn one_tile() -> [u8; 2] {
@@ -106,7 +115,8 @@ impl FurnitureType {
             .u64(u64::from(self.holds_ml))
             .u64(u64::from(self.charges_w))
             .u8(u8::from(self.revives))
-            .u64(u64::from(self.refills_ml_per_s));
+            .u64(u64::from(self.refills_ml_per_s))
+            .u64(u64::from(self.crafting_speed_percent));
     }
 }
 
@@ -163,6 +173,11 @@ pub enum FurnitureError {
     ChargerHoldsNothing {
         furniture: String,
     },
+    /// A workbench that wouldn't speed crafts up, or speeds them up more
+    /// than [`MAX_CRAFTING_SPEED_PERCENT`].
+    BadCraftingSpeed {
+        furniture: String,
+    },
 }
 
 impl fmt::Display for FurnitureError {
@@ -189,6 +204,11 @@ impl fmt::Display for FurnitureError {
             FurnitureError::ChargerHoldsNothing { furniture } => write!(
                 f,
                 "furniture {furniture:?} charges cells, so it needs a holds_ml to put them in"
+            ),
+            FurnitureError::BadCraftingSpeed { furniture } => write!(
+                f,
+                "furniture {furniture:?} needs a crafting_speed_percent from 101 to \
+                 {MAX_CRAFTING_SPEED_PERCENT}, or none"
             ),
         }
     }
@@ -251,7 +271,19 @@ fn check_one(kind: &FurnitureType, materials: &Materials) -> Result<(), Furnitur
             furniture: kind.id.clone(),
         });
     }
-    Ok(())
+    check_crafting_speed(kind)
+}
+
+/// A workbench must speed crafts up (0 means it isn't one), and by no
+/// more than ten times.
+fn check_crafting_speed(kind: &FurnitureType) -> Result<(), FurnitureError> {
+    let speed = kind.crafting_speed_percent;
+    if speed == 0 || (101..=MAX_CRAFTING_SPEED_PERCENT).contains(&speed) {
+        return Ok(());
+    }
+    Err(FurnitureError::BadCraftingSpeed {
+        furniture: kind.id.clone(),
+    })
 }
 
 /// A piece of furniture in the world.
@@ -456,7 +488,8 @@ pub(crate) mod tests {
     use crate::material::tests::test_materials;
 
     /// Test furniture, all steel: a one-tile `"crate"` in the way, a
-    /// `"bench"` two tiles across, a `"stool"` you can walk through, a
+    /// `"bench"` two tiles across that makes crafts within reach twice as
+    /// fast, a `"stool"` you can walk through, a
     /// `"cabinet"` that hides what's behind it and holds a litre, a
     /// `"dock"` that holds a litre, charges cells in it at 100 W and
     /// refills oxygen canisters at 100 ml a second, and a
@@ -466,7 +499,8 @@ pub(crate) mod tests {
             { "id": "crate", "name": "crate", "description": "A crate.",
               "glyph": "&", "material": "steel" },
             { "id": "bench", "name": "bench", "description": "A bench.",
-              "glyph": "=", "material": "steel", "size": [2, 1] },
+              "glyph": "=", "material": "steel", "size": [2, 1],
+              "crafting_speed_percent": 200 },
             { "id": "stool", "name": "stool", "description": "A stool.",
               "glyph": "h", "material": "steel", "walkable": true },
             { "id": "cabinet", "name": "cabinet", "description": "A cabinet.",
@@ -504,6 +538,8 @@ pub(crate) mod tests {
         assert!(!crate_.walkable && !crate_.blocks_sight && crate_.colour.is_none());
         assert!(all.list()[2].walkable && all.list()[3].blocks_sight);
         assert_eq!((crate_.holds_ml, all.list()[3].holds_ml), (0, 1000));
+        assert_eq!(crate_.crafting_speed_percent, 0, "not a workbench");
+        assert_eq!(all.list()[1].crafting_speed_percent, 200);
     }
 
     #[test]
@@ -571,6 +607,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_workbench_must_speed_crafts_up_but_not_beyond_ten_times() {
+        for speed in ["100", "1001"] {
+            let odd = test_furniture_json().replace(
+                "\"crafting_speed_percent\": 200",
+                &format!("\"crafting_speed_percent\": {speed}"),
+            );
+            assert_eq!(
+                error_of(&odd),
+                "furniture \"bench\" needs a crafting_speed_percent from 101 to 1000, or none"
+            );
+        }
+        for speed in ["101", "1000"] {
+            let fine = test_furniture_json().replace("200", speed);
+            let files = [ContentFile::new("benches.json", fine)];
+            assert!(
+                parse_furniture(&files, &test_materials()).is_ok(),
+                "{speed}"
+            );
+        }
+    }
+
+    #[test]
     fn everything_about_furniture_is_part_of_the_hash() {
         let hash = |kinds: &FurnitureTypes| {
             let mut h = Fnv64::new();
@@ -578,7 +636,8 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_furniture();
-        let changes: [fn(&mut FurnitureType); 13] = [
+        let changes: [fn(&mut FurnitureType); 14] = [
+            |f| f.crafting_speed_percent = 300,
             |f| f.refills_ml_per_s = 5,
             |f| f.revives = true,
             |f| f.holds_ml = 5,

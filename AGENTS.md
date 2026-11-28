@@ -225,7 +225,8 @@ precise error and exits with code 1 before entering raw mode.
   material, 60 s; craft 1 makes 2 `"lamp"`s from a scrap and a cutter
   with LASER 1, 30 s), and puts the player on
   `"floor"` if the legend doesn't say what `@` is. Test furniture: a
-  `"crate"` in the way, a `"bench"` two tiles across, a walkable `"stool"`,
+  `"crate"` in the way, a `"bench"` two tiles across that makes crafts
+  within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"`,
   a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
   1 L, charges cells in it at 100 W and refills canisters at 100 ml a
   second, and a `"pod"` two tiles across

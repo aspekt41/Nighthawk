@@ -42,7 +42,8 @@
     "A": "airlock_door",
     "Q": "emergency_generator_blown",
     "l": "circuit_light",
-    "R": "power_readout"
+    "R": "power_readout",
+    "W": { "structure": "deck_plating", "furniture": "workbench" }
   },
   "player_wears": [ { "item": "jumpsuit" }, { "item": "deck_shoes" } ],
   "intro": [
@@ -59,7 +60,7 @@
         "H######.......b...y..............>...H",
         "H######..............................H",
         "H######G.............................H",
-        "H.....#........R#....................H",
+        "H.WW..#........R#....................H",
         "H.....#....PP..E#....................H",
         "H.....+...@................#E........H",
         "H.....#....................##########H",

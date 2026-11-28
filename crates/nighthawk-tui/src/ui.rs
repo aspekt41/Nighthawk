@@ -1147,10 +1147,15 @@ fn slot_of(world: &World, item: &Item) -> String {
         .map_or_else(String::new, |w| w.slot.clone())
 }
 
+/// The crafting screen, titled with the workbench you're at, if any.
 fn crafting_panel(world: &World, selected: usize) -> Paragraph<'static> {
+    let title = match world.workbench() {
+        Some(bench) => format!(" Crafting at the {} ", bench.name),
+        None => " Crafting ".into(),
+    };
     Paragraph::new(crafting_lines(world, selected))
         .wrap(Wrap { trim: false })
-        .block(Block::bordered().title(" Crafting "))
+        .block(Block::bordered().title(title))
 }
 
 fn crafting_lines(world: &World, selected: usize) -> Vec<Line<'static>> {
@@ -1194,7 +1199,7 @@ fn craft_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'static>> {
         "{}  {}  {}",
         made_name(world, &craft.makes, craft.count),
         uses.join(", "),
-        duration(craft.seconds)
+        duration(world.craft_seconds(craft))
     );
     let mut lines = vec![Line::styled(label, style)];
     if let Some(blocked) = blocked {
@@ -1220,6 +1225,17 @@ fn made_lines(world: &World, number: u16) -> Vec<Line<'static>> {
         lines.push(Line::raw(format!(
             "Needs a tool with {}.",
             levels_text(&craft.needs)
+        )));
+    }
+    let here = world.craft_seconds(craft);
+    if let Some(bench) = world.workbench()
+        && here < craft.seconds
+    {
+        lines.push(Line::raw(format!(
+            "At the {} it takes {}, not {}.",
+            bench.name,
+            duration(here),
+            duration(craft.seconds)
         )));
     }
     let kind = world
@@ -3239,6 +3255,55 @@ mod tests {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let content = crate::content::load_content(&data).unwrap();
         World::new(parse_map(&json, &content).unwrap(), 1)
+    }
+
+    /// A small lit room on the real content with a workbench (`WW`): you
+    /// stand beside it in a jumpsuit, carrying the four steel scraps that
+    /// lay at your feet.
+    fn at_the_workbench() -> World {
+        let rows = ["###E###", "#.WW..#", "#..@..#", "#######"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "E": "emergency_light",
+                     "W": {{ "structure": "deck_plating", "furniture": "workbench" }},
+                     "@": {{ "structure": "deck_plating",
+                             "items": [ {{ "item": "scrap", "count": 4 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(parse_map(&json, &content).unwrap(), 1);
+        world.apply(Command::Interact {
+            at: world.player(),
+            action: number(&world, "pick_up"),
+        });
+        world
+    }
+
+    #[test]
+    fn at_a_workbench_the_crafting_screen_shows_the_shorter_times() {
+        let world = at_the_workbench();
+        let texts = crafting_texts(&world, 0);
+        assert_eq!(texts[0], "shiv  1 rigid scrap  2 min 30 s", "half of 5 min");
+        assert!(texts.contains(&"At the workbench it takes 2 min 30 s, not 5 min.".into()));
+        let view = View {
+            overlay: None,
+            cursor: None,
+            inventory: None,
+            crafting: Some(0),
+            wearing: None,
+            blackout: 0,
+        };
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        assert!(screen.contains(" Crafting at the workbench "));
+        // Away from it, the usual times and title.
+        let away = with_scrap();
+        assert!(
+            !crafting_texts(&away, 0)
+                .iter()
+                .any(|t| t.starts_with("At the"))
+        );
     }
 
     fn wear_texts(world: &World, selected: usize) -> Vec<String> {

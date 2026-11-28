@@ -11,8 +11,9 @@ use nighthawk_sim::{Blocked, Command, Gear, Pos, PowerAct, World, blocked};
 /// A workshop on the real content, with `middle` as its middle row
 /// (the room) and `top` as the row above: you stand at `@` in a jumpsuit
 /// and a sling pack, beside a locker `L` holding `stock` (JSON item
-/// entries). `D` is a door, `X` a hull breach, `E` an emergency light and
-/// `#` a bulkhead. The room is walled in bulkheads inside the hull `H`,
+/// entries). `D` is a door, `X` a hull breach, `E` an emergency light,
+/// `WW` a workbench and `#` a bulkhead. The room is walled in bulkheads
+/// inside the hull `H`,
 /// so no heat leaks out of it to space over the hours of crafting (D34):
 /// a room against the hull this small would freeze.
 fn workshop(top: &str, middle: &str, stock: &str) -> World {
@@ -22,6 +23,7 @@ fn workshop(top: &str, middle: &str, stock: &str) -> World {
              "player_wears": [ {{ "item": "jumpsuit" }}, {{ "item": "sling_pack" }} ],
              "legend": {{ "H": "hull_plating", "#": "bulkhead", ".": "deck_plating",
                  "@": "deck_plating", "D": "door", "X": "hull_breach", "E": "emergency_light",
+                 "W": {{ "structure": "deck_plating", "furniture": "workbench" }},
                  "L": {{ "structure": "deck_plating", "furniture": "locker",
                          "contents": [ {stock} ] }} }},
              "decks": [ {{ "name": "Workshop", "rows": {rows:?} }} ] }}"##
@@ -188,6 +190,29 @@ fn an_emergency_light_comes_apart_into_battery_paste_glass_and_copper() {
         .map(|item| world.item_types()[usize::from(item.kind)].id.as_str())
         .collect();
     assert_eq!(given, ["battery_paste", "scrap", "scrap"]);
+}
+
+#[test]
+fn at_the_workbench_a_circuit_board_takes_half_the_time_and_half_the_power() {
+    // Decision D71: the workbench makes crafts within reach twice as fast,
+    // and the soldering iron works only for the shorter time.
+    let stock = r#"{ "item": "soldering_iron", "charge_percent": 100 },
+        { "item": "salvaged_circuitry", "count": 2 },
+        { "item": "wire", "material": "copper" }"#;
+    let mut world = workshop("H#.WW.#H", "H#L@..#H", stock);
+    assert_eq!(world.workbench().map(|b| b.id.as_str()), Some("workbench"));
+    take_out(&mut world, LOCKER);
+    let before = world.seconds();
+    craft(&mut world, "circuit_board");
+    assert_eq!(world.seconds() - before, 300, "10 min at half");
+    let iron = world.item_type_index("soldering_iron").unwrap();
+    let (_, iron) = world
+        .carried()
+        .into_iter()
+        .find(|(_, item)| item.kind == iron)
+        .unwrap();
+    let left = iron.cell.as_ref().unwrap().charge_j;
+    assert_eq!(left, 300_000 - 20 * 300, "20 W for 5 minutes");
 }
 
 #[test]

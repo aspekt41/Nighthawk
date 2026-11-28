@@ -539,9 +539,9 @@ fn every_kind_of_furniture_can_be_smashed_or_dismantled_with_a_tool() {
                 .unwrap_or_else(|| panic!("no {action} recipe for {}", furniture.id))
         };
         assert!(recipe("smash").needs.is_empty(), "smashing needs no tool");
-        // Bunks and lockers are bolted to the deck; the rest are screwed
-        // together.
-        let bolted = ["bunk", "locker"].contains(&furniture.id.as_str());
+        // Bunks, lockers and the workbench are bolted to the deck; the
+        // rest are screwed together.
+        let bolted = ["bunk", "locker", "workbench"].contains(&furniture.id.as_str());
         let tool = if bolted { "WRENCH" } else { "SCREW" };
         let needs: Vec<(&str, u8)> = recipe("dismantle")
             .needs

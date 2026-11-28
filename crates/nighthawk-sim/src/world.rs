@@ -941,8 +941,34 @@ impl World {
         if !self.knows(craft) {
             return Some(Blocked::NotKnown);
         }
-        interact::short_of(self, &craft.needs, craft.seconds)
+        interact::short_of(self, &craft.needs, self.craft_seconds(craft))
             .or_else(|| interact::missing_items(self, &craft.uses))
+    }
+
+    /// The furniture within reach that speeds crafts up the most, if any
+    /// does: a workbench (decision D71).
+    pub fn workbench(&self) -> Option<&FurnitureType> {
+        let kinds = self.content.furniture();
+        let pieces = self.furniture.pieces();
+        self.pieces_in_reach()
+            .into_iter()
+            .filter_map(|(number, _)| kinds.get(usize::from(pieces[number].kind)))
+            .filter(|kind| kind.crafting_speed_percent > 0)
+            .max_by_key(|kind| kind.crafting_speed_percent)
+    }
+
+    /// How long `craft` takes here, in seconds: its own time, or less at a
+    /// workbench, which divides it by its speed (200% halves it), rounded
+    /// up. Its tools work, and draw power, only for this long.
+    pub fn craft_seconds(&self, craft: &Craft) -> u32 {
+        let Some(bench) = self.workbench() else {
+            return craft.seconds;
+        };
+        let speed = u64::from(bench.crafting_speed_percent);
+        // u64, so a long craft times 100 can't overflow; the result is
+        // never more than the craft's own time, so it fits back in a u32.
+        let seconds = (u64::from(craft.seconds) * 100).div_ceil(speed);
+        u32::try_from(seconds).unwrap_or(craft.seconds)
     }
 
     /// Makes something by craft number `number`, if nothing blocks it: the
@@ -956,13 +982,15 @@ impl World {
             }];
         }
         let craft = self.content.crafts()[usize::from(number)].clone();
+        // Worked out before time passes: the workbench is beside you now.
+        let seconds = self.craft_seconds(&craft);
         let mut events = Vec::new();
-        self.pass_time(u64::from(craft.seconds), &mut events);
+        self.pass_time(u64::from(seconds), &mut events);
         if !self.is_conscious() {
             return events;
         }
         let tools: Vec<(String, u8)> = craft.needs.clone().into_iter().collect();
-        self.draw_power(&tools, craft.seconds);
+        self.draw_power(&tools, seconds);
         let used = self.use_items(&craft.uses);
         let made = self.make(&craft, &used);
         let ctx = ItemContext {
@@ -5343,6 +5371,47 @@ mod tests {
         };
         assert_eq!(events, vec![made; 2], "two, of the lamp's own steel");
         assert_eq!((world.carried_count(1), world.carried_count(3)), (0, 2));
+    }
+
+    /// A dark room drawn by `rows` with the test `"bench"` (`BB`), which
+    /// makes crafts within reach twice as fast; you're at `@` in a suit
+    /// with two steel scraps.
+    fn bench_world(rows: &[&str]) -> World {
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "legend": {{ "#": "wall", ".": "floor",
+                      "B": {{ "structure": "floor", "furniture": "bench" }} }},
+                  "player_wears": [ {{ "item": "suit" }} ],
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).unwrap(), TEST_SEED);
+        for _ in 0..2 {
+            let scrap = Item::new(2, 0, world.item_types());
+            world.worn[0].pockets[0].push(scrap);
+        }
+        world.remember_carried();
+        world
+    }
+
+    #[test]
+    fn a_workbench_within_reach_halves_a_crafts_time() {
+        // The bench is diagonally beside you.
+        let mut world = bench_world(&["#####", "#.BB#", "#@..#", "#####"]);
+        assert_eq!(world.workbench().map(|b| b.id.as_str()), Some("bench"));
+        let cutter = world.content().crafts()[usize::from(CRAFT_CUTTER)].clone();
+        assert_eq!((cutter.seconds, world.craft_seconds(&cutter)), (60, 30));
+        let quick = Craft {
+            seconds: 1,
+            ..cutter.clone()
+        };
+        assert_eq!(world.craft_seconds(&quick), 1, "rounded up, not to 0");
+        craft(&mut world, CRAFT_CUTTER);
+        assert_eq!(world.seconds(), 30);
+        assert_eq!(world.carried_count(1), 1, "the cutter, made");
+        // Two tiles away, it's out of reach.
+        let far = bench_world(&["######", "#..BB#", "#@...#", "######"]);
+        assert_eq!(far.workbench(), None);
+        assert_eq!(far.craft_seconds(&cutter), 60);
     }
 
     #[test]
