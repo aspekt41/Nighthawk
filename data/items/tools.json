@@ -18,7 +18,7 @@
     {
       "id": "hand_lamp",
       "name": "hand lamp",
-      "description": "A rubber-cased hand lamp on a wrist loop, with a slot for a power cell. Switched on, it lights a few metres around you, drawing 20 watts.",
+      "description": "A hand lamp on a wrist loop: a lens at one end of its tube and a slot for a power cell at the other. Switched on, it lights a few metres around you, drawing 20 watts.",
       "glyph": "!",
       "material": "aluminium_alloy",
       "volume_ml": 400,

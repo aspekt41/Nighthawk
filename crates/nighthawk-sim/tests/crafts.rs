@@ -121,6 +121,31 @@ fn every_new_craft_can_be_made_in_turn_from_salvage_and_hand_tools() {
 }
 
 #[test]
+fn a_hand_lamp_and_a_spare_oxygen_canister_are_made_of_the_pipe_and_empty() {
+    // M2.12 (decision D73): both from parts made earlier, with a
+    // screwdriver.
+    let stock = r#"{ "item": "metal_pipe", "material": "aluminium_alloy", "count": 2 },
+        { "item": "glass_lens" }, { "item": "insulated_cable" },
+        { "item": "fasteners", "count": 2 }, { "item": "sealant_tape" },
+        { "item": "screwdriver" }"#;
+    let mut world = workshop("H######H", "H#L@..#H", stock);
+    take_out(&mut world, LOCKER);
+    craft(&mut world, "hand_lamp");
+    craft(&mut world, "oxygen_canister");
+    let materials = world.content().materials();
+    let aluminium = materials.iter().position(|m| m.id == "aluminium_alloy");
+    let made = |id: &str| {
+        let kind = world.item_type_index(id).unwrap();
+        let found = world.carried().into_iter().find(|(_, i)| i.kind == kind);
+        found.unwrap_or_else(|| panic!("no {id}")).1
+    };
+    let lamp = made("hand_lamp");
+    assert_eq!(usize::from(lamp.material), aluminium.unwrap(), "the pipe's");
+    assert!(lamp.cell.is_none(), "it comes without a cell");
+    assert_eq!(made("oxygen_canister").o2_ml, 0, "it comes empty");
+}
+
+#[test]
 fn a_hacksaw_cuts_an_aluminium_door_with_no_power() {
     // SAW 2 does what LASER 1 does to a door, with no cell to run down (D70).
     let door = Pos::new(4, 3, 0);

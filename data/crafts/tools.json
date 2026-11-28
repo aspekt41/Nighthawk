@@ -154,6 +154,30 @@
           "count": 1
         }
       ]
+    },
+    {
+      "id": "hand_lamp",
+      "makes": "hand_lamp",
+      "material": "from_used",
+      "seconds": 600,
+      "uses": [
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "glass_lens", "count": 1 },
+        { "item": "insulated_cable", "count": 1 }
+      ],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "oxygen_canister",
+      "makes": "oxygen_canister",
+      "material": "from_used",
+      "seconds": 1200,
+      "uses": [
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "sealant_tape", "count": 1 }
+      ],
+      "needs": { "SCREW": 1 }
     }
   ]
 }
