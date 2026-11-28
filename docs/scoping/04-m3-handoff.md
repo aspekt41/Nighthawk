@@ -29,14 +29,13 @@ should be corrected.
 4. Run `scripts/check.sh`. At the end of M2 it passes with 824 tests,
    about 99.5% line coverage and no function over cyclomatic complexity
    10.
-5. Agree the first M3 step with the owner (section 4) and record the
-   plan as decision D74, as D52 did for M2.
+5. The plan is agreed and recorded as D74. Start with M3.1.
 
 Facts you'll need along the way:
 
-- **Next decision number:** D74. Add each new row at the end of the
+- **Next decision number:** D75. Add each new row at the end of the
   table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D73 now).
+  why, areas), and update the range in `CONTRIBUTING.md` (D1–D74 now).
 - **Save layout version:** 30 (also reads version 29) (`SAVE_VERSION` in
   `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
   (a new field on a content type or on `World`), bump it, update the two
@@ -107,11 +106,13 @@ Earlier decisions already point at M3:
 - Research 02, section 4: power, air and heat can share one per-tile
   grid engine.
 
-## 4. A proposed plan (not decided)
+## 4. The first proposal (superseded by D74)
 
-This is a starting point for the owner to change and approve. Once
-agreed, record it as D74. Each step is one commit with its tests and
-docs, as in M2.
+**The owner agreed a wider plan on 2026-11-28, recorded as D74:** M3
+also brings hunger, thirst, sleep pressure and a hydroponic grow bay,
+in nine steps (M3.1–M3.9), and the exit test adds growing, harvesting
+and eating food. Follow D74 and the roadmap. The proposal below is kept
+for its notes on how each power step might be built.
 
 1. **M3.1: construction.** A build screen (perhaps `B`, a list like the
    crafting screen) of things you can build from content. Choose one,
@@ -144,7 +145,7 @@ docs, as in M2.
    draining). Do it as a test in `tests/` and as a playtest at 80×24 with
    `agent-tools/play.py`.
 
-## 5. Questions for the owner
+## 5. Questions for the owner (answered in D74)
 
 - **Hunger, thirst and fatigue.** D14 puts them in the MVP, and the
   budget lists food, but no milestone covers them. Do they belong in M3,

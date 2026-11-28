@@ -12,7 +12,7 @@ graphics. The background is in [`docs/`](docs/):
 
 | Read this | When |
 |---|---|
-| [Decision log](docs/scoping/03-decisions.md) | **Before any design or architecture work.** Every decision so far (D1–D73) with its reasoning. |
+| [Decision log](docs/scoping/03-decisions.md) | **Before any design or architecture work.** Every decision so far (D1–D74) with its reasoning. |
 | [Scope and roadmap](docs/scoping/02-scope-and-roadmap.md) | To find the next step (milestones M0–M6) and what is out of scope |
 | [M3 handoff](docs/scoping/04-m3-handoff.md) | **Before starting M3.** Where the game stands after M2, what M3 must deliver, a proposed plan and the owner's open questions |
 | [Tech stack research](docs/research/03-terminal-tech-stack.md) | Before adding a library or touching terminal handling |
