@@ -29,14 +29,15 @@ should be corrected.
 4. Run `scripts/check.sh`. At the end of M2 it passes with 824 tests,
    about 99.5% line coverage and no function over cyclomatic complexity
    10.
-5. The plan is agreed and recorded as D74. Start with M3.1.
+5. The plan is agreed and recorded as D74. M3.1 (construction, D75) is
+   done; carry on from the roadmap.
 
 Facts you'll need along the way:
 
-- **Next decision number:** D75. Add each new row at the end of the
+- **Next decision number:** D76. Add each new row at the end of the
   table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D74 now).
-- **Save layout version:** 30 (also reads version 29) (`SAVE_VERSION` in
+  why, areas), and update the range in `CONTRIBUTING.md` (D1–D75 now).
+- **Save layout version:** 31 (also reads versions 29 and 30) (`SAVE_VERSION` in
   `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
   (a new field on a content type or on `World`), bump it, update the two
   version tests in `save.rs` (the "version N" asserts and the old-save

@@ -43,6 +43,9 @@ enum Asking {
     /// Which container to put the carried item at `.0` in, when more than
     /// one is within reach.
     PutAway(ItemPath),
+    /// Where to build construction number `.0`, chosen on the build
+    /// screen (decision D75).
+    Build(u16),
 }
 
 pub struct App {
@@ -77,6 +80,9 @@ pub struct App {
     /// While the crafting screen is open (`C`), which of the crafts you
     /// know is highlighted.
     pub crafting: Option<usize>,
+    /// While the build screen is open (`B`), which of the constructions
+    /// you know is highlighted.
+    pub building: Option<usize>,
     /// While the wear screen is open (`W`), which line is highlighted
     /// (see [`ui::wear_entries`]).
     pub wearing: Option<usize>,
@@ -111,6 +117,7 @@ impl App {
             inventory: None,
             inventory_mode: InventoryMode::List,
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -181,6 +188,8 @@ impl App {
             HelpContext::Inventory
         } else if self.crafting.is_some() {
             HelpContext::Crafting
+        } else if self.building.is_some() {
+            HelpContext::Building
         } else if self.wearing.is_some() {
             HelpContext::Wearing
         } else if cursor == Some(CursorMode::Look) {
@@ -236,13 +245,18 @@ impl App {
         true
     }
 
-    /// A key for the inventory, crafting or wear screen, whichever is open.
+    /// A key for the inventory, crafting, build or wear screen, whichever
+    /// is open.
     fn on_list_screen_key(&mut self, key: KeyEvent) -> bool {
         if self.inventory.is_some() {
             self.on_inventory_key(key);
         } else if self.crafting.is_some() {
             if let Some(action) = keys::crafting_action(key) {
                 self.on_crafting(action);
+            }
+        } else if self.building.is_some() {
+            if let Some(action) = keys::building_action(key) {
+                self.on_building(action);
             }
         } else if self.wearing.is_some() {
             if let Some(action) = keys::wear_action(key) {
@@ -306,6 +320,7 @@ impl App {
             | GameAction::Interact
             | GameAction::Inventory
             | GameAction::Crafting
+            | GameAction::Building
             | GameAction::Wear => self.change_view(action),
             GameAction::BeginShortcut(action) => {
                 let name = match &self.screen {
@@ -336,6 +351,7 @@ impl App {
                 self.inventory_mode = InventoryMode::List;
             }
             GameAction::Crafting => self.crafting = Some(0),
+            GameAction::Building => self.building = Some(0),
             _ => self.wearing = Some(0),
         }
     }
@@ -388,6 +404,51 @@ impl App {
                 None => self.push_log("You don't know how to make anything yet.".into()),
             },
         }
+    }
+
+    /// Moves the build screen's highlight, closes it, or chooses the
+    /// highlighted construction. Choosing one that can't be built anywhere
+    /// says why; otherwise the screen closes, so the map shows, and the
+    /// game asks which way to build it.
+    fn on_building(&mut self, action: ListAction) {
+        let (Screen::Playing(world), Some(selected)) = (&self.screen, self.building) else {
+            return;
+        };
+        let known = world.known_constructions();
+        let last = known.len().saturating_sub(1);
+        match action {
+            ListAction::Close => self.building = None,
+            ListAction::Up => self.building = Some(selected.saturating_sub(1)),
+            ListAction::Down => self.building = Some((selected + 1).min(last)),
+            ListAction::Choose => match known.get(selected) {
+                Some(&number) => self.begin_building(number),
+                None => self.push_log("You don't know how to build anything yet.".into()),
+            },
+        }
+    }
+
+    /// Asks which way to build construction number `number`, unless
+    /// something stops it wherever it goes; then the log says what.
+    fn begin_building(&mut self, number: u16) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let event = world
+            .build_blocked(number)
+            .map(|blocked| nighthawk_sim::Event::CannotBuild {
+                construction: number,
+                blocked,
+            });
+        if let Some(line) = event.and_then(|e| text::describe_in(world, e)) {
+            self.push_log(line);
+            return;
+        }
+        let name = text::construction_name(world, number);
+        self.building = None;
+        self.asking_direction = Some(Asking::Build(number));
+        self.push_log(format!(
+            "Build the {name} which way? (a direction key; anything else cancels)"
+        ));
     }
 
     /// A key on the inventory screen: for the pocket chooser while it's
@@ -640,6 +701,7 @@ impl App {
         match asking {
             Asking::Action(action) => self.apply(Command::Interact { at, action }),
             Asking::PutAway(item) => self.put_away(item, at),
+            Asking::Build(construction) => self.apply(Command::Build { construction, at }),
         }
     }
 
@@ -688,6 +750,7 @@ impl App {
         self.cursor = None;
         self.inventory = None;
         self.crafting = None;
+        self.building = None;
         self.wearing = None;
         self.inventory_mode = InventoryMode::List;
         let can_continue = self.slot.as_ref().is_some_and(SaveSlot::exists);
@@ -727,6 +790,7 @@ impl App {
             self.inventory = None;
             self.inventory_mode = InventoryMode::List;
             self.crafting = None;
+            self.building = None;
             self.wearing = None;
             self.cursor = None;
             self.asking_direction = None;
@@ -1943,6 +2007,104 @@ mod tests {
         assert_eq!(app.wearing, None, "leaving the game closes it");
         app.on_wear(ListAction::Down); // no game: ignored
         assert_eq!(app.wearing, None);
+    }
+
+    // --- Building ---------------------------------------------------------------
+
+    /// A lit workshop, the player standing on a wrench, 5 metal plates, 2
+    /// pipes and 8 fasteners, which they pick up: enough for a partition
+    /// wall and a locker.
+    ///
+    /// ```text
+    /// ##E##
+    /// #.@.#
+    /// #...#
+    /// #####
+    /// ```
+    fn in_a_workshop(tools: &str) -> (App, tempfile::TempDir) {
+        let rows = ["##E##", "#.@.#", "#...#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", "E": "emergency_light", ".": "deck_plating",
+                     "@": {{ "structure": "deck_plating", "items": [ {tools}
+                             {{ "item": "metal_plate", "count": 5 }},
+                             {{ "item": "metal_pipe", "count": 2 }},
+                             {{ "item": "fasteners", "count": 8 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Some(SaveSlot::in_dir(dir.path()));
+        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        press_all(&mut app, "eg");
+        (app, dir)
+    }
+
+    #[test]
+    fn b_lists_what_you_can_build_and_enter_then_a_direction_builds_it() {
+        let (mut app, _dir) = in_a_workshop(r#"{ "item": "wrench" },"#);
+        assert!(
+            app.log
+                .iter()
+                .any(|l| l.ends_with("something to build. Press B.")),
+            "{:?}",
+            app.log
+        );
+        press_all(&mut app, "B");
+        assert_eq!(app.building, Some(0));
+        assert_eq!(app.help_context(), HelpContext::Building);
+        press_all(&mut app, "jjk");
+        assert_eq!(app.building, Some(0), "two known: down stops at the last");
+        // Anything but a direction cancels.
+        app.handle_key(key(KeyCode::Enter));
+        press_all(&mut app, "x");
+        assert_eq!(last_log(&app), "Never mind.");
+        press_all(&mut app, "Bj");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.building, None, "closed, so the map shows");
+        assert_eq!(
+            last_log(&app),
+            "Build the locker which way? (a direction key; anything else cancels)"
+        );
+        let before = world(&app).seconds();
+        press_all(&mut app, "j");
+        assert_eq!(last_log(&app), "You finish building the locker.");
+        assert_eq!(world(&app).seconds() - before, 900);
+        assert!(world(&app).furniture_at(Pos::new(2, 2, 0)).is_some());
+        // Only one plate is left, and a partition wall takes two.
+        press_all(&mut app, "B");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            last_log(&app),
+            "You need 2 metal plate for that; you have 1."
+        );
+        press_all(&mut app, "B");
+        assert_eq!(app.building, None, "B closes it again");
+    }
+
+    #[test]
+    fn without_the_tool_the_build_screen_says_why_and_asks_nothing() {
+        let (mut app, _dir) = in_a_workshop("");
+        press_all(&mut app, "B");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You need a tool with WRENCH 1 for that.");
+        assert_eq!(app.building, Some(0), "still open");
+        assert_eq!(app.asking_direction, None);
+    }
+
+    #[test]
+    fn knowing_nothing_to_build_the_screen_says_so_and_leaving_closes_it() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "B");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You don't know how to build anything yet.");
+        app.show_title(None);
+        assert_eq!(app.building, None);
+        app.on_building(ListAction::Down); // no game: ignored
+        app.begin_building(0);
+        assert_eq!(app.building, None);
     }
 
     #[test]

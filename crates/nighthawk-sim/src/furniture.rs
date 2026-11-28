@@ -436,6 +436,12 @@ impl Furnishings {
         Some(piece)
     }
 
+    /// Adds `piece`, which the caller has checked fits where it stands.
+    pub(crate) fn add(&mut self, piece: Piece, map: &Map, kinds: &[FurnitureType]) {
+        self.pieces.push(piece);
+        self.rebuild(map, kinds);
+    }
+
     /// The place in `pieces` of the piece covering the tile at `p`.
     pub(crate) fn number_at(&self, map: &Map, p: Pos) -> Option<usize> {
         let i = *self.cover.get(map.index_of(p)?)?;

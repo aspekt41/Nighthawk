@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema/constructions.schema.json",
+  "constructions": [
+    {
+      "id": "partition_wall",
+      "structure": "partition_wall",
+      "on": ["deck_plating"],
+      "material": "from_used",
+      "seconds": 1200,
+      "uses": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "WRENCH": 1 }
+    },
+    {
+      "id": "door",
+      "structure": "door",
+      "on": ["deck_plating"],
+      "seconds": 900,
+      "uses": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "sealant_tape", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1, "SCREW": 1 }
+    },
+    {
+      "id": "airlock_door",
+      "structure": "airlock_door",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "metal_plate", "count": 4 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "glass_lens", "count": 1 },
+        { "item": "sealant_tape", "count": 2 },
+        { "item": "circuit_board", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1, "WELD": 1 }
+    },
+    {
+      "id": "locker",
+      "furniture": "locker",
+      "on": ["deck_plating"],
+      "seconds": 900,
+      "uses": [
+        { "item": "metal_plate", "count": 3 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "WRENCH": 1 }
+    },
+    {
+      "id": "workbench",
+      "furniture": "workbench",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "metal_plate", "count": 3 },
+        { "item": "metal_pipe", "count": 4 },
+        { "item": "fasteners", "count": 6 },
+        { "item": "glass_lens", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1 }
+    }
+  ]
+}

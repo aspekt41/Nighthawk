@@ -168,6 +168,21 @@ fn the_shipped_ship_still_loads_with_riveting_added() {
     );
 }
 
+/// Every `.rs` file in `dir` and the folders inside it (a child module
+/// like `world/build.rs` lives in one).
+fn rust_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
 #[test]
 fn no_rust_outside_tests_knows_about_riveting() {
     // Every source file, up to its test module, with comments left out
@@ -175,8 +190,7 @@ fn no_rust_outside_tests_knows_about_riveting() {
     let crates = common::data_dir().join("../crates");
     let mut checked = 0;
     for krate in ["nighthawk-sim", "nighthawk-tui"] {
-        for entry in fs::read_dir(crates.join(krate).join("src")).unwrap() {
-            let path = entry.unwrap().path();
+        for path in rust_files(&crates.join(krate).join("src")) {
             let text = fs::read_to_string(&path).unwrap();
             let code = text.split("#[cfg(test)]").next().unwrap_or_default();
             let mentions: Vec<&str> = code

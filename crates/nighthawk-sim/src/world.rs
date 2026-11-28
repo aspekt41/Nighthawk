@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+mod build;
+
 use crate::action::Effect;
 use crate::airlock;
 use crate::body::{self, BREATH_FULL, BreathLevel, Cause, WARMTH_FULL, WarmthLevel};
@@ -106,6 +108,13 @@ pub enum Command {
     /// (D63). Does nothing while you're awake, or if nothing can revive
     /// you.
     WakeUp,
+    /// Build construction number `construction` (its place in the world's
+    /// list of constructions) with its first tile at `at`, beside you
+    /// (D75).
+    Build {
+        construction: u16,
+        at: Pos,
+    },
 }
 
 /// Putting on or taking off clothes (and packs): one thing per slot.
@@ -347,6 +356,25 @@ pub enum Event {
     /// `blocked` says why. No time passes.
     CannotCraft {
         craft: u16,
+        blocked: Blocked,
+    },
+    /// Carrying an item of type number `item` for the first time taught
+    /// the player `builds` new constructions (D75), as `Inspired` does
+    /// for crafts.
+    InspiredToBuild {
+        item: u16,
+        builds: usize,
+    },
+    /// The player built construction number `construction`, its first
+    /// tile at `at`.
+    Built {
+        construction: u16,
+        at: Pos,
+    },
+    /// The player couldn't build construction number `construction`, and
+    /// `blocked` says why. No time passes.
+    CannotBuild {
+        construction: u16,
         blocked: Blocked,
     },
 }
@@ -824,11 +852,8 @@ impl World {
             Command::Move(dir) => self.walk(dir),
             Command::Climb(way) => self.climb(way),
             Command::Interact { at, action } => self.interact(at, action),
-            Command::Drop(path) => self.drop_item(path),
             Command::Craft(craft) => self.craft(craft),
-            Command::Store { item, into } => self.store(item, into),
-            Command::Power { item, act } => self.power(item, act),
-            Command::Dress(dress) => self.dress(dress),
+            Command::Build { construction, at } => self.build(construction, at),
             Command::Wait => {
                 let mut events = vec![Event::Waited];
                 self.pass_time(WAIT_SECONDS, &mut events);
@@ -836,6 +861,22 @@ impl World {
             }
             // Already awake: nothing to do.
             Command::WakeUp => Vec::new(),
+            // The rest are about your own things, handled in their own
+            // function so this `match` stays under the complexity limit.
+            _ => self.handle_gear(command),
+        }
+    }
+
+    /// Does a command about what you carry and wear: dropping, putting
+    /// away, loading and switching, dressing.
+    fn handle_gear(&mut self, command: Command) -> Vec<Event> {
+        match command {
+            Command::Drop(path) => self.drop_item(path),
+            Command::Store { item, into } => self.store(item, into),
+            Command::Power { item, act } => self.power(item, act),
+            Command::Dress(dress) => self.dress(dress),
+            // `act` sends only the commands above here.
+            _ => Vec::new(),
         }
     }
 
@@ -904,26 +945,33 @@ impl World {
     /// Adds every kind of item the player wears or carries now to the
     /// kinds they've ever carried. Done after every command, since that's
     /// the only way anything comes into your pockets. Returns an
-    /// `Inspired` event for each new kind that taught them crafts.
+    /// `Inspired` event for each new kind that taught them crafts, and an
+    /// `InspiredToBuild` for each that taught them constructions.
     fn remember_carried(&mut self) -> Vec<Event> {
         let carried = self.carried().into_iter().map(|(_, item)| item.kind);
         let now: Vec<u16> = self.worn.iter().map(|i| i.kind).chain(carried).collect();
         now.into_iter()
-            .filter_map(|kind| self.remember_kind(kind))
+            .flat_map(|kind| self.remember_kind(kind))
             .collect()
     }
 
     /// Adds item type number `kind` to the kinds ever carried, if it's
-    /// new, with an `Inspired` event if that taught any crafts.
-    fn remember_kind(&mut self, kind: u16) -> Option<Event> {
+    /// new, with an event for what that taught: crafts, constructions,
+    /// both or neither.
+    fn remember_kind(&mut self, kind: u16) -> Vec<Event> {
         // `binary_search` on a sorted list finds a value, or says where it
-        // would go (`Err(place)`), which keeps the list in order. `.err()?`
-        // stops here if it's already there.
-        let place = self.carried_kinds.binary_search(&kind).err()?;
-        let known = self.known_crafts().len();
+        // would go (`Err(place)`), which keeps the list in order. `let
+        // Err(place) = … else` stops here if it's already there.
+        let Err(place) = self.carried_kinds.binary_search(&kind) else {
+            return Vec::new();
+        };
+        let (crafts, builds) = (self.known_crafts().len(), self.known_constructions().len());
         self.carried_kinds.insert(place, kind);
-        let crafts = self.known_crafts().len() - known;
-        (crafts > 0).then_some(Event::Inspired { item: kind, crafts })
+        let crafts = self.known_crafts().len() - crafts;
+        let builds = self.known_constructions().len() - builds;
+        let taught_crafts = (crafts > 0).then_some(Event::Inspired { item: kind, crafts });
+        let taught_builds = (builds > 0).then_some(Event::InspiredToBuild { item: kind, builds });
+        taught_crafts.into_iter().chain(taught_builds).collect()
     }
 
     /// Whether the player has ever worn or carried an item of type number
@@ -944,7 +992,13 @@ impl World {
 
     /// Whether the player has carried every kind of item `craft` uses.
     fn knows(&self, craft: &Craft) -> bool {
-        craft.uses.iter().all(|used| {
+        self.has_carried_all(&craft.uses)
+    }
+
+    /// Whether the player has carried every kind of item in `uses`: what
+    /// knowing a craft or a construction takes.
+    fn has_carried_all(&self, uses: &[Use]) -> bool {
+        uses.iter().all(|used| {
             self.content
                 .item_type_index(&used.item)
                 .is_some_and(|kind| self.has_carried(kind))
@@ -2388,6 +2442,14 @@ mod tests {
     }
 
     #[test]
+    fn the_gear_helper_does_nothing_with_a_command_not_about_gear() {
+        // `act` never sends it one; this keeps the fallback honest.
+        let mut world = test_world();
+        assert!(world.handle_gear(Command::Wait).is_empty());
+        assert_eq!(world.seconds(), 0);
+    }
+
+    #[test]
     fn waiting_passes_time_without_moving() {
         let mut world = test_world();
         let start = world.player();
@@ -3385,12 +3447,21 @@ mod tests {
             },
             from: cabinet,
         };
-        // Scrap is all the cutter craft uses: having it teaches you that.
+        // Scrap is all the cutter craft uses: having it teaches you that,
+        // and to build the test wall and cabinet.
+        let scrap = u16::try_from(scrap).unwrap();
         let inspired = Event::Inspired {
-            item: u16::try_from(scrap).unwrap(),
+            item: scrap,
             crafts: 1,
         };
-        assert_eq!(without_ambient(events), vec![took, took, took, inspired]);
+        let to_build = Event::InspiredToBuild {
+            item: scrap,
+            builds: 2,
+        };
+        assert_eq!(
+            without_ambient(events),
+            vec![took, took, took, inspired, to_build]
+        );
         assert_eq!(world.seconds(), 3 * PICK_UP_SECONDS);
         assert!(world.furniture_at(CABINET).unwrap().contents.is_empty());
         assert_eq!(carried(&world), 3);

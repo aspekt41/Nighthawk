@@ -301,6 +301,28 @@
           "count": 1
         }
       ]
+    },
+    {
+      "id": "dismantle_partition_wall",
+      "action": "dismantle",
+      "from": "partition_wall",
+      "to": "deck_plating",
+      "seconds": 600,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        {
+          "item": "metal_plate",
+          "count": 2
+        },
+        {
+          "item": "metal_pipe",
+          "count": 2
+        },
+        {
+          "item": "fasteners",
+          "count": [2, 4]
+        }
+      ]
     }
   ]
 }

@@ -83,6 +83,8 @@ pub enum Blocked {
     /// than an airlock (decision D65). Close the airlock's other door, or
     /// seal the breach.
     Interlocked,
+    /// For building: furniture already stands there (D75).
+    Occupied,
 }
 
 /// One line of the interact menu: an action (its number), and why it can't

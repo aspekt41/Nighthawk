@@ -1,12 +1,15 @@
 //! The M2 exit test (decision D73): every craft can be made on the ship,
-//! from a fresh start.
+//! from a fresh start. Since M3.1 (D75), every construction can be built
+//! too.
 //!
 //! It doesn't play the game. It works out everything a player could get
 //! hold of: it starts from what's on the ship (what you wear, what lies
 //! about, what's in lockers), then keeps following every recipe
-//! (smashing, dismantling, cutting, repairing) and making every craft
-//! whose tools and ingredients can already be had, until nothing new
-//! turns up. Every craft must be among those that can be made by then.
+//! (smashing, dismantling, cutting, repairing), making every craft and
+//! building every construction whose tools and ingredients can already be
+//! had, until nothing new turns up. Every craft must be among those that
+//! can be made by then, and every construction among those that can be
+//! built.
 //!
 //! Only kinds are checked, not counts: there's plenty of scrap, and a
 //! test of amounts would be a test of the map, not of the links between
@@ -18,7 +21,9 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use nighthawk_sim::{Craft, CraftMaterial, Item, Levels, Recipe, RecipeMaterial, Use, World};
+use nighthawk_sim::{
+    Builds, Construction, Craft, CraftMaterial, Item, Levels, Recipe, RecipeMaterial, Use, World,
+};
 
 /// An item type, structure or furniture id, with a material id.
 type Thing = (String, String);
@@ -30,14 +35,15 @@ struct Had {
     items: BTreeSet<Thing>,
     /// Each structure on the map or that a recipe makes, with its material.
     structures: BTreeSet<Thing>,
-    /// Each kind of furniture on the map, with its material.
+    /// Each kind of furniture on the map or that can be built, with its
+    /// material.
     furniture: BTreeSet<Thing>,
 }
 
 impl Had {
     /// How much is known, to tell when a round found nothing new.
     fn size(&self) -> usize {
-        self.items.len() + self.structures.len()
+        self.items.len() + self.structures.len() + self.furniture.len()
     }
 
     fn has_item(&self, id: &str) -> bool {
@@ -219,8 +225,49 @@ fn make(world: &World, had: &mut Had, craft: &Craft) {
     }
 }
 
-/// Follows every recipe and makes every craft that can be, round after
-/// round, until a round finds nothing new.
+/// Whether `construction` can be built: something it's built on can be
+/// had, and so can its tools and every kind it uses.
+fn build_works(world: &World, had: &Had, levels: &Levels, construction: &Construction) -> bool {
+    let somewhere = construction
+        .on
+        .iter()
+        .any(|on| had.structures.iter().any(|(s, _)| s == on));
+    let uses = construction
+        .uses
+        .iter()
+        .all(|u| !materials_for(world, had, u).is_empty());
+    somewhere && uses && meets(levels, &construction.needs)
+}
+
+/// Adds what `construction` builds, in each material it can come in.
+fn build(world: &World, had: &mut Had, construction: &Construction) {
+    let (pool, id, own) = match construction.builds() {
+        Builds::Structure(id) => {
+            let s = world.structures().iter().find(|s| s.id == id);
+            (&mut had.structures, id, s.map(|s| s.material.clone()))
+        }
+        Builds::Furniture(id) => {
+            let f = world.content().furniture().iter().find(|f| f.id == id);
+            (&mut had.furniture, id, f.map(|f| f.material.clone()))
+        }
+    };
+    let materials = match (construction.material, construction.uses.first()) {
+        (CraftMaterial::FromUsed, Some(first)) => {
+            let fits = |(item, material): &&Thing| {
+                *item == first.item && tagged(world, material, first.tag.as_ref())
+            };
+            let items = had.items.iter().filter(fits);
+            items.map(|(_, m)| m.clone()).collect()
+        }
+        _ => own.into_iter().collect::<Vec<_>>(),
+    };
+    for made_of in materials {
+        pool.insert((id.to_string(), made_of));
+    }
+}
+
+/// Follows every recipe, makes every craft and builds every construction
+/// that can be, round after round, until a round finds nothing new.
 fn everything_that_can_be_had(world: &World) -> Had {
     let mut had = on_the_ship(world);
     loop {
@@ -233,7 +280,8 @@ fn everything_that_can_be_had(world: &World) -> Had {
 }
 
 /// One round: every recipe that can be followed on anything it works on,
-/// then every craft that can be made, with the tools had at its start.
+/// then every craft that can be made, then every construction that can
+/// be built, with the tools had at its start.
 fn one_round(world: &World, had: &mut Had) {
     let levels = levels(world, had);
     for recipe in world.content().recipes() {
@@ -242,6 +290,11 @@ fn one_round(world: &World, had: &mut Had) {
     for craft in world.content().crafts() {
         if craft_works(world, had, &levels, craft) {
             make(world, had, craft);
+        }
+    }
+    for construction in world.content().constructions() {
+        if build_works(world, had, &levels, construction) {
+            build(world, had, construction);
         }
     }
 }
@@ -294,6 +347,46 @@ fn every_craft_can_be_made_on_the_ship_from_a_fresh_start() {
             quality.id
         );
     }
+}
+
+#[test]
+fn every_construction_can_be_built_on_the_ship_from_a_fresh_start() {
+    let world = common::start_world(1);
+    let had = everything_that_can_be_had(&world);
+    let levels = levels(&world, &had);
+    let constructions = world.content().constructions().iter();
+    let stuck: Vec<&str> = constructions
+        .filter(|c| !build_works(&world, &had, &levels, c))
+        .map(|c| c.id.as_str())
+        .collect();
+    assert!(stuck.is_empty(), "can't be built: {stuck:?}");
+    // A partition wall of whatever metal plate comes in, and the furniture
+    // a player can build, alongside what the map placed.
+    let steel = ("partition_wall".to_string(), "steel".to_string());
+    assert!(had.structures.contains(&steel));
+    for id in ["locker", "workbench"] {
+        let built = had.furniture.iter().filter(|(f, _)| f == id);
+        assert!(built.count() >= 1, "{id}");
+    }
+}
+
+#[test]
+fn a_construction_with_nowhere_to_stand_or_no_tool_is_not_built() {
+    let world = common::start_world(1);
+    let had = everything_that_can_be_had(&world);
+    let levels = levels(&world, &had);
+    let wall = world
+        .content()
+        .constructions()
+        .iter()
+        .find(|c| c.id == "partition_wall");
+    let mut nowhere = wall.unwrap().clone();
+    assert!(build_works(&world, &had, &levels, &nowhere));
+    nowhere.on = vec!["lawn".into()];
+    assert!(!build_works(&world, &had, &levels, &nowhere));
+    let mut beyond = wall.unwrap().clone();
+    beyond.needs = Levels::from([("PRY".to_string(), 9)]);
+    assert!(!build_works(&world, &had, &levels, &beyond));
 }
 
 #[test]

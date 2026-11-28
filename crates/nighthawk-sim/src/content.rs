@@ -1,7 +1,7 @@
 //! Content: the JSON in `data/` (decisions D17 and D43).
 //!
 //! Each kind of content (qualities, actions, materials, structures,
-//! furniture, items, recipes, crafts) has a folder, and every `.json` file in it is read, so content can be grouped
+//! furniture, items, recipes, crafts, constructions) has a folder, and every `.json` file in it is read, so content can be grouped
 //! into as many files as reads best (`metals.json`, `fabrics.json`…). The
 //! sim never touches the disk (decision D18): the front-end reads the files
 //! and passes in each one's name and text, and the name is used to say
@@ -20,6 +20,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{self, Action, ActionError, Actions, parse_actions};
+use crate::construction::{
+    Construction, ConstructionError, ConstructionRefs, Constructions, parse_constructions,
+};
 use crate::craft::{Craft, CraftError, CraftRefs, Crafts, parse_crafts};
 use crate::furniture::{FurnitureError, FurnitureType, FurnitureTypes, parse_furniture};
 use crate::hash::Fnv64;
@@ -33,8 +36,9 @@ use crate::structure::{Structure, StructureError, Structures, parse_structures};
 /// the kinds before it (materials name actions and qualities; structures
 /// and furniture name materials; items name materials and qualities;
 /// recipes name all of those; crafts name items, materials and
-/// qualities), which is why the order matters.
-pub const CONTENT_FOLDERS: [&str; 8] = [
+/// qualities; constructions name structures and furniture as well),
+/// which is why the order matters.
+pub const CONTENT_FOLDERS: [&str; 9] = [
     "qualities",
     "actions",
     "materials",
@@ -43,6 +47,7 @@ pub const CONTENT_FOLDERS: [&str; 8] = [
     "items",
     "recipes",
     "crafts",
+    "constructions",
 ];
 
 /// One content file: its name, for error messages, and its text.
@@ -104,7 +109,8 @@ pub(crate) fn first_duplicate<'a>(ids: impl Iterator<Item = &'a str>) -> Option<
 }
 
 /// Everything a game is made of: every tool quality, action, material,
-/// structure, kind of furniture, item type, recipe and craft, checked
+/// structure, kind of furniture, item type, recipe, craft and
+/// construction, checked
 /// against each other.
 ///
 /// The world keeps its own copy, saved with the game, so editing the data
@@ -121,6 +127,10 @@ pub struct Content {
     pub(crate) item_types: ItemTypes,
     pub(crate) recipes: Recipes,
     pub(crate) crafts: Crafts,
+    /// Saves from before construction (layout 30 and older) have none, so
+    /// they load with an empty list.
+    #[serde(default)]
+    pub(crate) constructions: Constructions,
 }
 
 impl Content {
@@ -158,6 +168,7 @@ impl Content {
             items,
             recipes,
             crafts,
+            constructions,
         ] = files;
         let qualities = parse_qualities(&qualities).map_err(ContentError::Qualities)?;
         let actions = parse_actions(&actions).map_err(ContentError::Actions)?;
@@ -183,6 +194,15 @@ impl Content {
             items: &item_types,
         };
         let crafts = parse_crafts(&crafts, &craft_refs).map_err(ContentError::Crafts)?;
+        let construction_refs = ConstructionRefs {
+            qualities: &qualities,
+            materials: &materials,
+            structures: &structures,
+            furniture: &furniture,
+            items: &item_types,
+        };
+        let constructions = parse_constructions(&constructions, &construction_refs)
+            .map_err(ContentError::Constructions)?;
         Ok(Self {
             qualities,
             actions,
@@ -192,6 +212,7 @@ impl Content {
             item_types,
             recipes,
             crafts,
+            constructions,
         })
     }
 
@@ -264,6 +285,12 @@ impl Content {
         self.crafts.list()
     }
 
+    /// Every construction: how to build a structure or furniture.
+    /// Commands name a construction by its place in this list.
+    pub fn constructions(&self) -> &[Construction] {
+        self.constructions.list()
+    }
+
     /// The number of the quality with this id, if there is one.
     pub fn quality_index(&self, id: &str) -> Option<u16> {
         self.qualities.index_of(id)
@@ -301,6 +328,7 @@ impl Content {
         item::hash_types(self.item_types(), h);
         recipe::hash_recipes(self.recipes(), h);
         self.crafts.hash_into(h);
+        self.constructions.hash_into(h);
     }
 
     /// The materials, changeable, for tests in other modules.
@@ -322,6 +350,7 @@ impl Content {
             item_types: crate::item::tests::test_items(),
             recipes: crate::recipe::tests::test_recipes(),
             crafts: crate::craft::tests::test_crafts(),
+            constructions: crate::construction::tests::test_constructions(),
         }
     }
 }
@@ -337,6 +366,7 @@ pub enum ContentError {
     Items(ItemError),
     Recipes(RecipeError),
     Crafts(CraftError),
+    Constructions(ConstructionError),
 }
 
 impl ContentError {
@@ -351,6 +381,7 @@ impl ContentError {
             items,
             recipes,
             crafts,
+            constructions,
         ] = CONTENT_FOLDERS;
         match self {
             ContentError::Qualities(_) => qualities,
@@ -361,6 +392,7 @@ impl ContentError {
             ContentError::Items(_) => items,
             ContentError::Recipes(_) => recipes,
             ContentError::Crafts(_) => crafts,
+            ContentError::Constructions(_) => constructions,
         }
     }
 }
@@ -376,6 +408,7 @@ impl fmt::Display for ContentError {
             ContentError::Items(e) => write!(f, "{e}"),
             ContentError::Recipes(e) => write!(f, "{e}"),
             ContentError::Crafts(e) => write!(f, "{e}"),
+            ContentError::Constructions(e) => write!(f, "{e}"),
         }
     }
 }
@@ -447,7 +480,8 @@ mod tests {
                      "glyph": "*", "material": "steel", "volume_ml": 1, "solid_percent": 100 } ] }"#
             }
             "recipes" => r#"{ "recipes": [] }"#,
-            _ => r#"{ "crafts": [] }"#,
+            "crafts" => r#"{ "crafts": [] }"#,
+            _ => r#"{ "constructions": [] }"#,
         };
         vec![ContentFile::new(format!("{folder}.json"), text)]
     }

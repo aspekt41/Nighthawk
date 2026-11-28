@@ -22,6 +22,7 @@ mod air;
 mod airlock;
 mod body;
 mod calendar;
+mod construction;
 mod content;
 mod craft;
 mod fov;
@@ -56,6 +57,7 @@ pub use body::{
     WarmthLevel,
 };
 pub use calendar::{DateTime, SHIP_START};
+pub use construction::{Builds, Construction, ConstructionError};
 pub use content::{CONTENT_FOLDERS, Content, ContentError, ContentFile, FileError};
 pub use craft::{Craft, CraftError, CraftMaterial};
 pub use furniture::{

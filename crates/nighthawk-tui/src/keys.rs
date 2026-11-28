@@ -38,6 +38,8 @@ pub enum GameAction {
     Inventory,
     /// Show what you know how to make (`C`).
     Crafting,
+    /// Show what you know how to build (`B`, decision D75).
+    Building,
     /// Show what you wear and what you could put on (`W`).
     Wear,
 }
@@ -161,7 +163,7 @@ pub fn pocket_action(key: KeyEvent) -> Option<ListAction> {
 }
 
 /// Something the player wants on a screen that's a list to choose from:
-/// the crafting and wear screens.
+/// the crafting, build and wear screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListAction {
     /// Highlight the line above or below.
@@ -176,6 +178,13 @@ pub enum ListAction {
 /// movement keys choose, Enter makes, Esc, `C` or `q` close.
 pub fn crafting_action(key: KeyEvent) -> Option<ListAction> {
     list_action(key, 'C')
+}
+
+/// The action for a key pressed on the build screen: up and down
+/// movement keys choose, Enter builds (then asks which way), Esc, `B` or
+/// `q` close.
+pub fn building_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, 'B')
 }
 
 /// The action for a key pressed on the wear screen: up and down movement
@@ -311,6 +320,7 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
     ('V', GameAction::Look, "look at any tile"),
     ('i', GameAction::Inventory, "inventory"),
     ('C', GameAction::Crafting, "craft"),
+    ('B', GameAction::Building, "build"),
     ('W', GameAction::Wear, "wear: put on and take off"),
     (
         'a',
@@ -814,6 +824,21 @@ mod tests {
             assert_eq!(crafting_action(press(code)), action, "{code:?}");
         }
         assert_eq!(crafting_action(release(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn capital_b_opens_the_build_screen_which_b_closes() {
+        assert_eq!(game(press(KeyCode::Char('B'))), Some(GameAction::Building));
+        let cases = [
+            (KeyCode::Char('k'), Some(ListAction::Up)),
+            (KeyCode::Char('j'), Some(ListAction::Down)),
+            (KeyCode::Enter, Some(ListAction::Choose)),
+            (KeyCode::Char('B'), Some(ListAction::Close)),
+            (KeyCode::Char('C'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(building_action(press(code)), action, "{code:?}");
+        }
     }
 
     #[test]

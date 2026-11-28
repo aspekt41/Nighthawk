@@ -1,8 +1,8 @@
 //! The words the game shows the player: log lines for sim events.
 
 use nighthawk_sim::{
-    Action, Blocked, BreathLevel, Cause, DateTime, Event, ItemRef, Pos, Sound, SuitAirLevel,
-    Vertical, WarmthLevel, World,
+    Action, Blocked, BreathLevel, Builds, Cause, DateTime, Event, ItemRef, Pos, Sound,
+    SuitAirLevel, Vertical, WarmthLevel, World,
 };
 
 /// What you'd bump into at `at`: the furniture there, or else the
@@ -27,6 +27,7 @@ pub fn describe_in(world: &World, event: Event) -> Option<String> {
         // Events about items get their own function, so this `match`
         // stays under the complexity limit.
         _ => item_event_text(world, event)
+            .or_else(|| build_text(Some(world), event))
             .or_else(|| power_text(Some(world), event))
             .or_else(|| dress_text(Some(world), event))
             .or_else(|| describe(event)),
@@ -47,6 +48,56 @@ fn dress_text(world: Option<&World>, event: Event) -> Option<String> {
         Event::Inspired { item, crafts } => Some(inspired_text(world, item, crafts)),
         _ => None,
     }
+}
+
+/// Log lines for building (decision D75): new ideas for things to build,
+/// something built, or why it couldn't be. `world`, if given, names what
+/// was built. `None` for any other event.
+fn build_text(world: Option<&World>, event: Event) -> Option<String> {
+    match event {
+        Event::InspiredToBuild { item, builds } => {
+            let name = item_type_name(world, item);
+            Some(match builds {
+                1 => format!("The {name} gives you an idea for something to build. Press B."),
+                _ => format!("The {name} gives you ideas for {builds} things to build. Press B."),
+            })
+        }
+        Event::Built { construction, .. } => Some(match world {
+            Some(w) => format!(
+                "You finish building the {}.",
+                construction_name(w, construction)
+            ),
+            None => "You finish building it.".into(),
+        }),
+        Event::CannotBuild { blocked, .. } => Some(match blocked {
+            Blocked::NotPossible => "You can't build that there.".into(),
+            Blocked::NotKnown => "You don't know how to build that yet.".into(),
+            _ => blocked_text(blocked, u16::MAX, world),
+        }),
+        _ => None,
+    }
+}
+
+/// What construction number `construction` builds, like "partition
+/// wall" or "locker": the structure's or the furniture's name.
+pub fn construction_name(world: &World, construction: u16) -> String {
+    let content = world.content();
+    let Some(c) = content.constructions().get(usize::from(construction)) else {
+        return "thing".into();
+    };
+    let name = match c.builds() {
+        Builds::Structure(id) => content
+            .structures()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| &s.name),
+        Builds::Furniture(id) => content
+            .furniture()
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| &f.name),
+    };
+    name.cloned().unwrap_or_else(|| c.id.clone())
 }
 
 /// "The scrap gives you ideas for 5 new crafts. Press C to see them.":
@@ -344,6 +395,7 @@ fn storing_text(event: Event) -> String {
         Event::CannotStore(blocked) => cannot_store_text(blocked),
         _ => power_text(None, event)
             .or_else(|| dress_text(None, event))
+            .or_else(|| build_text(None, event))
             .or_else(|| suit_text(event))
             .unwrap_or_else(|| movement_text(event).into()),
     }
@@ -494,6 +546,7 @@ fn blocked_short_fixed(blocked: Blocked) -> String {
         Blocked::NotKnown => "not known yet".into(),
         Blocked::Full => "full".into(),
         Blocked::Interlocked => "breach interlock".into(),
+        Blocked::Occupied => "something's there".into(),
         _ => "not possible".into(),
     }
 }
@@ -553,6 +606,7 @@ fn blocked_text_fixed(blocked: Blocked) -> String {
         Blocked::NotKnown => "You don't know how to make that yet.".into(),
         Blocked::Full => "There's no room left in there.".into(),
         Blocked::Interlocked => INTERLOCKED.into(),
+        Blocked::Occupied => "Something already stands there.".into(),
         _ => "You can't do that there.".into(),
     }
 }
@@ -1125,6 +1179,60 @@ mod tests {
         assert_eq!(
             describe(one).as_deref(),
             Some("The item gives you an idea for a new craft. Press C to see it.")
+        );
+    }
+
+    #[test]
+    fn building_lines_name_what_was_built_and_why_not() {
+        let world = real_world();
+        let plate = world.item_type_index("metal_plate").unwrap();
+        let ideas = |builds| Event::InspiredToBuild {
+            item: plate,
+            builds,
+        };
+        assert_eq!(
+            describe_in(&world, ideas(2)).as_deref(),
+            Some("The metal plate gives you ideas for 2 things to build. Press B.")
+        );
+        assert_eq!(
+            describe(ideas(1)).as_deref(),
+            Some("The item gives you an idea for something to build. Press B.")
+        );
+        let locker = world.content().constructions().iter();
+        let locker = locker.zip(0..).find(|(c, _)| c.id == "locker").unwrap().1;
+        let built = |construction| Event::Built {
+            construction,
+            at: Pos::new(0, 0, 0),
+        };
+        assert_eq!(
+            describe_in(&world, built(locker)).as_deref(),
+            Some("You finish building the locker.")
+        );
+        assert_eq!(construction_name(&world, 0), "partition wall");
+        assert_eq!(construction_name(&world, 999), "thing");
+        assert_eq!(
+            describe(built(0)).as_deref(),
+            Some("You finish building it.")
+        );
+        let cannot = |blocked| Event::CannotBuild {
+            construction: 0,
+            blocked,
+        };
+        let lines = [
+            (Blocked::NotPossible, "You can't build that there."),
+            (Blocked::NotKnown, "You don't know how to build that yet."),
+            (Blocked::Occupied, "Something already stands there."),
+            (
+                Blocked::StandingInIt,
+                "You're standing in it. Step out first.",
+            ),
+        ];
+        for (blocked, line) in lines {
+            assert_eq!(describe(cannot(blocked)).as_deref(), Some(line));
+        }
+        assert_eq!(
+            blocked_short(Blocked::Occupied, 0, None),
+            "something's there"
         );
     }
 

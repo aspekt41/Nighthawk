@@ -60,6 +60,8 @@ rather than accepting a skipped step.
    Never give Rust code knowledge of a particular piece of content (an id
    like `"door"` or `"weld"`): `tests/new_content.rs` fails if non-test
    code mentions riveting, and the same rule holds for everything else.
+   `World`'s code may be split into child modules in `src/world/` (like
+   `world/build.rs`, D75), which can use its private fields.
 2. **The sim is deterministic (D22).** Randomness only via `GameRng`
    (`crates/nighthawk-sim/src/rng.rs`): add a new `Stream` variant with a
    new number for each new system; never renumber or reuse one; never use
@@ -226,7 +228,11 @@ precise error and exits with code 1 before entering raw mode.
   with 1 scrap makes a `"generator"`, 10 s)
   and crafts (craft 0 makes a `"cutter"` from 2 metal scrap, of the scrap's
   material, 60 s; craft 1 makes 2 `"lamp"`s from a scrap and a cutter
-  with LASER 1, 30 s), and puts the player on
+  with LASER 1, 30 s) and constructions (construction 0 builds a
+  `"wall"` on `"floor"` from 2 metal scrap, of the scrap's material, with
+  SCREW 1, 60 s; 1 builds a `"cabinet"` from 1 scrap, 30 s; 2 builds a
+  `"bench"` from nothing, so it's always known, 10 s), and puts the
+  player on
   `"floor"` if the legend doesn't say what `@` is. Test furniture: a
   `"crate"` in the way, a `"bench"` two tiles across that makes crafts
   within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"`,

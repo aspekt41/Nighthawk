@@ -59,6 +59,7 @@ pub enum HelpContext {
     Interacting,
     Inventory,
     Crafting,
+    Building,
     Wearing,
 }
 
@@ -98,6 +99,11 @@ pub fn key_lines(world: &World, context: HelpContext) -> Vec<KeyLine> {
             choose,
             line("Enter", "make the highlighted craft"),
             line("Esc C q", "close"),
+        ],
+        HelpContext::Building => vec![
+            choose.clone(),
+            line("Enter", "build it, then a direction"),
+            line("Esc B q", "close"),
         ],
         HelpContext::Wearing => vec![
             choose,
@@ -159,6 +165,7 @@ fn context_title(context: HelpContext) -> &'static str {
         HelpContext::Interacting => "While interacting (e):",
         HelpContext::Inventory => "On the inventory (i):",
         HelpContext::Crafting => "On the crafting screen (C):",
+        HelpContext::Building => "On the build screen (B):",
         HelpContext::Wearing => "On the wear screen (W):",
     }
 }

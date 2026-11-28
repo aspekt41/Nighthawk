@@ -17,7 +17,7 @@ the files in its folder. Mistakes name the folder and the file, for example
 
 The folders load in this order, and each may refer to the ones before it:
 `qualities`, `actions`, `materials`, `structures`, `furniture`, `items`,
-`recipes`, `crafts`.
+`recipes`, `crafts`, `constructions`.
 
 Every tile on a map is a **structure** (what it is: a bulkhead, a door)
 made of a **material** (what it's made of: steel, Nanocarbon Alloy). A tile
@@ -25,7 +25,8 @@ can also have a piece of **furniture** standing on it (a bunk, a stasis
 chamber), which may cover several tiles.
 
 **Everything about a thing is here, not in Rust** (decision D43): which
-structures, furniture, materials, items, tool qualities, actions and recipes exist,
+structures, furniture, materials, items, tool qualities, actions, recipes,
+crafts and constructions exist,
 what they're called, what keys do what, how long things take and what the
 log says. The game's code only knows what each *field* means. See [How to
 add things](#how-to-add-things) for worked examples.
@@ -278,6 +279,45 @@ What you make goes into your pockets, or falls at your feet if there's no
 room. The screen lists every craft you know, with what it uses and how
 long it takes, greyed with the reason if you can't make it yet ("needs
 CUT 1", "needs 1 rigid scrap").
+
+## Constructions (`constructions/*.json`)
+
+What you can build on the build screen (`B`, decision D75): a structure
+that takes a tile's place (a partition wall, a door) or a piece of
+furniture that stands on it (a locker, a workbench). Choose one, then a
+direction: it's built on the tile beside you that way. As with crafts, you
+know a construction once you've carried every kind of item it uses, and
+its items and tools can come from your pockets or a locker beside you.
+
+```json
+{ "constructions": [
+  { "id": "partition_wall", "structure": "partition_wall", "on": ["deck_plating"],
+    "material": "from_used", "seconds": 1200,
+    "uses": [ { "item": "metal_plate", "count": 2 }, { "item": "metal_pipe", "count": 2 },
+              { "item": "fasteners", "count": 4 } ],
+    "needs": { "WRENCH": 1 } },
+  { "id": "locker", "furniture": "locker", "on": ["deck_plating"], "seconds": 900,
+    "uses": [ { "item": "metal_plate", "count": 3 }, { "item": "fasteners", "count": 4 } ],
+    "needs": { "WRENCH": 1 } } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique across all construction files. |
+| `structure` | The structure it turns the tile into, from `structures/`. Give this or `furniture`, not both. |
+| `furniture` | The kind of furniture it puts on the tile, from `furniture/`. A piece more than one tile across has the chosen tile as its top-left one, and every tile it covers must suit it. |
+| `on` | The structures it can be built on (at least one). Furniture needs ones you can walk on. |
+| `material` | Optional. `own` (the default): the structure's or furniture's own material. `from_used`: the material of the first item used; needs `uses`. |
+| `uses` | Optional. Items it uses up, written as in crafts. Carrying every kind listed, once, teaches it; one that uses nothing is always known. |
+| `needs` | Optional. Tool levels it needs, all of them, like `{ "WRENCH": 1 }`. |
+| `seconds` | How long it takes (at least 1). Blacking out partway builds nothing and uses nothing. |
+
+A tile can't be built on if you can't see it, it isn't beside you, you
+stand on it, it isn't one of `on`, furniture stands there, or something
+lies on it; the log says which. Taking a built thing down is an ordinary
+recipe: `dismantle_partition_wall` in `recipes/salvage.json` turns a
+partition wall back into deck plating, and lockers and workbenches
+already have dismantling recipes.
 
 ## Items (`items/*.json`)
 

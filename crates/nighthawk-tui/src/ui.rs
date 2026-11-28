@@ -14,9 +14,9 @@
 //! ```
 
 use nighthawk_sim::{
-    ActionOption, BREATH_FULL, Colour, CraftMaterial, Dir, Dress, Item, ItemAt, ItemPath, ItemRef,
-    Levels, Material, Mix, Piece, PocketType, Pos, Survey, Tile, Use, WARMTH_FULL, Wear, World,
-    celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
+    ActionOption, BREATH_FULL, Builds, Colour, CraftMaterial, Dir, Dress, Item, ItemAt, ItemPath,
+    ItemRef, Levels, Material, Mix, Piece, PocketType, Pos, Survey, Tile, Use, WARMTH_FULL, Wear,
+    World, celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -84,6 +84,8 @@ pub struct View {
     pub inventory: Option<InventoryView>,
     /// The highlighted craft, while the crafting screen is open.
     pub crafting: Option<usize>,
+    /// The highlighted construction, while the build screen is open.
+    pub building: Option<usize>,
     /// The highlighted line, while the wear screen is open.
     pub wearing: Option<usize>,
     /// The highlighted option of the box shown while blacked out.
@@ -103,6 +105,7 @@ pub fn render(app: &App, frame: &mut Frame) {
             mode: app.inventory_mode,
         }),
         crafting: app.crafting,
+        building: app.building,
         wearing: app.wearing,
         blackout: app.blackout,
         help: app.help,
@@ -619,9 +622,11 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
         Line::raw(""),
         Line::styled("move hjkl yubn  wait .", dim),
         Line::styled(format!("climb < >{}", shortcut_hints(world)), dim),
-        Line::styled("look V  use e  items i", dim),
-        Line::styled("wear W  craft C  air a", dim),
-        Line::styled("heat t  menu q  help ?", dim),
+        // Full: each line is as wide as the sidebar allows. The help (`?`)
+        // lists every key, `q` for the menu among them.
+        Line::styled("look V  use e  craft C", dim),
+        Line::styled("wear W  inv i  build B", dim),
+        Line::styled("air a  heat t  help ?", dim),
     ]);
     lines
 }
@@ -1141,23 +1146,153 @@ fn slot_of(world: &World, item: &Item) -> String {
         .map_or_else(String::new, |w| w.slot.clone())
 }
 
-/// Draws the help, inventory, crafting or wear screen in the map's place,
-/// if one is open (the help over the others), and says whether one was.
+/// Draws the help, inventory, crafting, build or wear screen in the map's
+/// place, if one is open (the help over the others), and says whether one
+/// was.
 fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
-    match (view.help, view.inventory, view.crafting, view.wearing) {
-        (Some(help), ..) => help::render_help(world, help, area, frame),
-        (None, Some(inventory), ..) => {
-            frame.render_widget(inventory_panel(world, inventory, area.height), area);
-        }
-        (None, None, Some(selected), _) => {
-            frame.render_widget(crafting_panel(world, selected, area), area)
-        }
-        (None, None, None, Some(selected)) => {
-            frame.render_widget(wear_panel(world, selected), area)
-        }
-        (None, None, None, None) => return false,
+    if let Some(help) = view.help {
+        help::render_help(world, help, area, frame);
+        return true;
     }
+    // `if let … else if let …` tries each screen in turn; the first open
+    // one is drawn.
+    let panel = if let Some(inventory) = view.inventory {
+        inventory_panel(world, inventory, area.height)
+    } else if let Some(selected) = view.crafting {
+        crafting_panel(world, selected, area)
+    } else if let Some(selected) = view.building {
+        building_panel(world, selected, area)
+    } else if let Some(selected) = view.wearing {
+        wear_panel(world, selected)
+    } else {
+        return false;
+    };
+    frame.render_widget(panel, area);
     true
+}
+
+/// The build screen (`B`, decision D75): every construction you know,
+/// with what it uses and how long it takes, greyed with the reason if you
+/// can't build it now; then what the highlighted one builds. Like the
+/// crafting screen, it takes the map's place.
+fn building_panel(world: &World, selected: usize, area: Rect) -> Paragraph<'static> {
+    let block = Block::bordered().title(" Build ");
+    Paragraph::new(building_lines(world, selected, block.inner(area)))
+        .wrap(Wrap { trim: false })
+        .block(block)
+}
+
+fn building_lines(world: &World, selected: usize, area: Rect) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let known = world.known_constructions();
+    let mut lines = Vec::new();
+    if known.is_empty() {
+        lines.extend([
+            Line::raw("You don't know how to build anything yet."),
+            Line::styled("Pick up building materials, and ideas will come.", dim),
+        ]);
+    }
+    let mut details = Vec::new();
+    if let Some(&number) = known.get(selected) {
+        details.push(Line::raw(""));
+        details.extend(built_lines(world, number));
+    }
+    details.extend([
+        Line::raw(""),
+        Line::styled(
+            "j/k choose   Enter build, then a direction   Esc close",
+            dim,
+        ),
+    ]);
+    if selected < known.len() {
+        let entries: Vec<_> = known
+            .iter()
+            .enumerate()
+            .map(|(i, &number)| construction_lines(world, number, i == selected))
+            .collect();
+        lines.extend(visible_crafts(entries, selected, &details, area));
+    }
+    lines.extend(details);
+    lines
+}
+
+/// One known construction: "locker  3 metal metal plate, 4 fasteners
+/// 15 min", yellow if you can build it now, grey with the reason on the
+/// next line if not, and reversed if it's the highlighted one.
+fn construction_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'static>> {
+    let construction = &world.content().constructions()[usize::from(number)];
+    let blocked = world.build_blocked(number);
+    let dim = Style::new().fg(Color::DarkGray);
+    let style = blocked.map_or(Style::new().fg(Color::Yellow), |_| dim);
+    let style = match chosen {
+        true => style.add_modifier(Modifier::REVERSED),
+        false => style,
+    };
+    let uses: Vec<String> = construction
+        .uses
+        .iter()
+        .map(|u| use_text(world, u))
+        .collect();
+    let label = format!(
+        "{}  {}  {}",
+        text::construction_name(world, number),
+        uses.join(", "),
+        duration(construction.seconds)
+    );
+    let mut lines = vec![Line::styled(label, style)];
+    if let Some(blocked) = blocked {
+        let why = text::blocked_reason(blocked, u16::MAX, Some(world));
+        lines.push(Line::styled(format!("    {why}"), dim));
+    }
+    lines
+}
+
+/// What construction number `number` builds, for under the list: what
+/// and of what, what it goes on, the tools it needs, and the built
+/// thing's description.
+fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
+    let content = world.content();
+    let construction = &content.constructions()[usize::from(number)];
+    let of = match construction.material {
+        CraftMaterial::FromUsed => ", of the material used",
+        CraftMaterial::Own => "",
+    };
+    let name = text::construction_name(world, number);
+    let on: Vec<&str> = construction
+        .on
+        .iter()
+        .filter_map(|id| content.structures().iter().find(|s| &s.id == id))
+        .map(|s| s.name.as_str())
+        .collect();
+    let mut lines = vec![
+        Line::raw(format!("Builds a {name}{of}.")),
+        Line::raw(format!("Goes on {}, beside you.", on.join(" or "))),
+    ];
+    if !construction.needs.is_empty() {
+        lines.push(Line::raw(format!(
+            "Needs a tool with {}.",
+            levels_text(&construction.needs)
+        )));
+    }
+    let description = match construction.builds() {
+        Builds::Structure(id) => content
+            .structures()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| &s.description),
+        Builds::Furniture(id) => content
+            .furniture()
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| &f.description),
+    };
+    if let Some(description) = description {
+        lines.push(Line::styled(
+            description.clone(),
+            Style::new().fg(Color::Gray),
+        ));
+    }
+    lines
 }
 
 /// The crafting screen: every craft you know, with what it uses and how
@@ -1926,8 +2061,8 @@ mod tests {
         assert!(screen.contains("Temp  20.0 °C"));
         assert!(screen.contains("Deck 0/1  Pos 3, 2"));
         assert!(screen.contains("Seed  1"));
-        assert!(screen.contains("look V  use e  items i"));
-        assert!(screen.contains("menu q") && screen.contains("wear W"));
+        assert!(screen.contains("look V  use e  craft C"));
+        assert!(screen.contains("build B") && screen.contains("help ?"));
         assert!(screen.contains("You wake in the stasis bay."));
     }
 
@@ -2389,6 +2524,7 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -2434,6 +2570,7 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -2678,6 +2815,7 @@ mod tests {
             }),
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -2954,6 +3092,7 @@ mod tests {
             }),
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -3218,6 +3357,7 @@ mod tests {
             cursor: None,
             inventory: Some(InventoryView { selected, mode }),
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -3305,6 +3445,89 @@ mod tests {
         assert_eq!(texts[5], "metal plate  4 metal scrap  15 min");
     }
 
+    /// A lit workshop where the player has picked up 4 metal plates, 2
+    /// pipes and 8 fasteners (and a wrench, if `wrench`): they know the
+    /// partition wall and the locker.
+    fn workshop(wrench: bool) -> World {
+        let rows = ["##E##", "#.@.#", "#...#", "#####"];
+        let tool = if wrench {
+            r#"{ "item": "wrench" },"#
+        } else {
+            ""
+        };
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", "E": "emergency_light", ".": "deck_plating",
+                     "@": {{ "structure": "deck_plating", "items": [ {tool}
+                             {{ "item": "metal_plate", "count": 4 }},
+                             {{ "item": "metal_pipe", "count": 2 }},
+                             {{ "item": "fasteners", "count": 8 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let at = world.player();
+        let action = number(&world, "pick_up");
+        world.apply(Command::Interact { at, action });
+        world
+    }
+
+    fn building_texts(world: &World, selected: usize) -> Vec<String> {
+        building_lines(world, selected, Rect::new(0, 0, 120, 100))
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_build_screen_lists_what_you_know_and_what_the_chosen_one_builds() {
+        assert_eq!(
+            building_texts(&real_world(), 0)[0],
+            "You don't know how to build anything yet."
+        );
+        let world = workshop(true);
+        let lines = building_lines(&world, 1, Rect::new(0, 0, 120, 100));
+        let texts = building_texts(&world, 1);
+        assert_eq!(
+            texts[0],
+            "partition wall  2 metal plate, 2 metal pipe, 4 fasteners  20 min"
+        );
+        assert_eq!(lines[0].style.fg, Some(Color::Yellow), "can be built");
+        assert_eq!(texts[1], "locker  3 metal plate, 4 fasteners  15 min");
+        assert!(lines[1].style.add_modifier.contains(Modifier::REVERSED));
+        assert_eq!(texts[2], "");
+        assert_eq!(texts[3], "Builds a locker.");
+        assert_eq!(texts[4], "Goes on deck plating, beside you.");
+        assert_eq!(texts[5], "Needs a tool with WRENCH 1.");
+        assert!(texts[8].starts_with("j/k choose   Enter build"));
+        let wall = building_texts(&world, 0);
+        assert_eq!(wall[3], "Builds a partition wall, of the material used.");
+        assert!(
+            wall[6].starts_with("Metal plates bolted"),
+            "its description"
+        );
+    }
+
+    #[test]
+    fn without_the_tool_the_build_screen_greys_it_with_the_reason() {
+        let world = workshop(false);
+        let lines = building_lines(&world, 0, Rect::new(0, 0, 120, 100));
+        assert_eq!(lines[0].style.fg, Some(Color::DarkGray));
+        assert_eq!(lines[1].to_string(), "    needs WRENCH 1");
+    }
+
+    #[test]
+    fn the_build_screen_replaces_the_map() {
+        let world = workshop(true);
+        let view = View {
+            building: Some(0),
+            ..View::default()
+        };
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        assert!(screen.contains(" Build ") && screen.contains("partition wall"));
+    }
+
     #[test]
     fn under_the_list_the_crafting_screen_says_what_the_chosen_craft_makes() {
         let world = with_scrap();
@@ -3370,6 +3593,7 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: Some(0),
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -3449,6 +3673,7 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
             blackout,
             help: None,
@@ -3478,6 +3703,7 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: Some(0),
             blackout: 0,
             help: None,
@@ -3516,6 +3742,7 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: Some(0),
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,
@@ -3543,6 +3770,7 @@ mod tests {
                 mode: InventoryMode::List,
             }),
             crafting: None,
+            building: None,
             wearing: None,
             blackout: 0,
             help: None,

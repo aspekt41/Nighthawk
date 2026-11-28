@@ -236,9 +236,9 @@ fn the_hull_is_nanocarbon_hull_structures_and_the_inside_is_neither() {
 }
 
 #[test]
-fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe() {
-    // A structure nothing uses is probably a typo in a map's legend or a
-    // recipe.
+fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe_or_construction() {
+    // A structure nothing uses is probably a typo in a map's legend, a
+    // recipe or a construction.
     let world = common::start_world(1);
     let content = common::content();
     let mut used: HashSet<&str> = world
@@ -247,6 +247,8 @@ fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe() {
         .map(|p| world.structure_at(p).unwrap().id.as_str())
         .collect();
     used.extend(content.recipes().iter().filter_map(|r| r.to.as_deref()));
+    let built = content.constructions().iter();
+    used.extend(built.filter_map(|c| c.structure.as_deref()));
     for structure in world.structures() {
         assert!(
             used.contains(structure.id.as_str()),
