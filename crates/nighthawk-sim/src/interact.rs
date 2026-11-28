@@ -14,12 +14,12 @@
 //! number: their place in the world's list of actions.
 
 use crate::action::{Action, Effect};
+use crate::airlock;
 use crate::map::Tile;
 use crate::pos::Pos;
 use crate::power;
 use crate::quality::Levels;
 use crate::recipe::Use;
-use crate::space::Space;
 use crate::world::World;
 
 /// Why an action can't be done right now.
@@ -156,25 +156,15 @@ fn rules(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
 /// `Interlocked` if the recipe for `action` would open a pressure door
 /// (turn it into something you can walk through, and air with you) while
 /// one side of it is venting to space and another side holds more than
-/// its `interlock_tiles` of air (decision D65).
+/// its `interlock_tiles` of air (decision D65), unless its airlock can
+/// cycle: shut its partner first, which makes it safe (D69).
 fn interlocked(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
-    let limit = world.structure_at(at)?.interlock_tiles?;
-    let recipe = world.recipe_for(&action.id, at)?;
-    let becomes = recipe.to.as_deref().and_then(|id| {
-        let structures = world.structures();
-        structures.iter().find(|s| s.id == id)
-    });
-    if !becomes.is_some_and(|s| s.walkable) {
+    let limit = airlock::opening_limit(world, at, action)?;
+    if !airlock::bleeds(&world.map().survey(), at, limit) {
         return None;
     }
-    let survey = world.map().survey();
-    let sides: Vec<Space> = survey.beside(at).into_iter().map(|(_, s)| s).collect();
-    // A side venting, and a *different* side too big to open onto it.
-    let bleeds = sides.iter().enumerate().any(|(i, side)| {
-        let too_big = |(j, other): (usize, &Space)| j != i && other.tiles > limit;
-        side.is_venting() && sides.iter().enumerate().any(too_big)
-    });
-    bleeds.then_some(Blocked::Interlocked)
+    let cycles = !airlock::partners_to_shut(world, at, limit).is_empty();
+    (!cycles).then_some(Blocked::Interlocked)
 }
 
 /// `Unworkable` for an action that needs a tool at the material's level,
@@ -398,8 +388,9 @@ mod tests {
     }
 
     /// A row of three spaces: a 3-tile bay, an airlock door `A`, a
-    /// one-tile lock where you stand, another airlock door `B`, and a
-    /// one-tile passage with `end` at the far end: a hull breach `X` (the
+    /// one-tile lock where you stand, an `outer` door (another airlock
+    /// door `B`, or a plain open door `O`, which no airlock can shut), and
+    /// a one-tile passage with `end` at the far end: a hull breach `X` (the
     /// passage vents) or a wall `#` (it's sealed).
     ///
     /// ```text
@@ -407,46 +398,75 @@ mod tests {
     /// #...A@B.X
     /// #########
     /// ```
-    fn airlock(end: char) -> World {
+    fn airlock_with(outer: char, end: char) -> World {
         let rows = [
             "#########".to_string(),
-            format!("#...A@B.{end}"),
+            format!("#...A@{outer}.{end}"),
             "#########".into(),
         ];
         let json = format!(
             r##"{{ "id": "t", "name": "T",
                  "legend": {{ "#": "wall", ".": "floor", "A": "airlock", "B": "airlock",
-                             "X": "hull_breach" }},
+                             "O": "open_door", "X": "hull_breach" }},
                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
         );
         World::new(parse_map(&json).unwrap(), 1)
+    }
+
+    fn airlock(end: char) -> World {
+        airlock_with('B', end)
+    }
+
+    fn open(w: &mut World, at: Pos) -> Vec<crate::world::Event> {
+        w.apply(Command::Interact { at, action: OPEN })
+    }
+
+    fn id_at(w: &World, at: Pos) -> &str {
+        &w.structure_at(at).unwrap().id
     }
 
     const INNER: Pos = Pos::new(4, 1, 0);
     const OUTER: Pos = Pos::new(6, 1, 0);
 
     #[test]
-    fn an_airlock_door_opens_onto_a_breach_only_from_the_small_lock() {
+    fn with_the_inner_door_open_opening_the_outer_one_cycles_the_lock_first() {
         let mut w = airlock('X');
-        assert_eq!(blocked(&w, OUTER, OPEN), None, "from the shut lock: fine");
-        w.apply(Command::Interact {
-            at: INNER,
-            action: OPEN,
-        });
-        assert_eq!(
-            blocked(&w, OUTER, OPEN),
-            Some(Blocked::Interlocked),
-            "with the inner door open, the bay would bleed out"
+        assert!(
+            !airlock::cycles_first(&w, OUTER, OPEN),
+            "from the shut lock"
         );
+        assert!(!airlock::cycles_first(&w, OUTER, 999), "no such action");
+        open(&mut w, INNER);
+        assert_eq!(blocked(&w, OUTER, OPEN), None, "it can cycle");
+        assert!(airlock::cycles_first(&w, OUTER, OPEN));
+        let before = w.seconds();
+        let events = open(&mut w, OUTER);
+        assert_eq!(
+            events[0],
+            crate::world::Event::Cycled { at: INNER },
+            "{events:?}"
+        );
+        assert_eq!(id_at(&w, INNER), "airlock", "shut, so the bay is safe");
+        assert_eq!(id_at(&w, OUTER), "airlock_open");
+        assert_eq!(w.seconds() - before, 4, "shutting, then opening");
     }
 
     #[test]
-    fn with_the_outer_door_open_the_inner_one_stays_shut() {
+    fn with_the_outer_door_open_opening_the_inner_one_shuts_it_first() {
+        // You blacked out in the passage, say, and woke up in the bay with
+        // the outer door still open: you can still get back in.
         let mut w = airlock('X');
-        w.apply(Command::Interact {
-            at: OUTER,
-            action: OPEN,
-        });
+        open(&mut w, OUTER);
+        let events = open(&mut w, INNER);
+        let cycled = crate::world::Event::Cycled { at: OUTER };
+        assert!(events.contains(&cycled), "{events:?}");
+        assert_eq!(id_at(&w, OUTER), "airlock");
+        assert_eq!(id_at(&w, INNER), "airlock_open");
+    }
+
+    #[test]
+    fn a_door_whose_other_side_no_airlock_can_shut_stays_held() {
+        let mut w = airlock_with('O', 'X');
         assert_eq!(blocked(&w, INNER, OPEN), Some(Blocked::Interlocked));
         // Work that leaves it shut (welding it into a wall) isn't held.
         assert!(matches!(
@@ -467,11 +487,15 @@ mod tests {
     #[test]
     fn once_nothing_vents_the_interlock_lets_both_doors_open() {
         let mut w = airlock('#');
-        w.apply(Command::Interact {
-            at: INNER,
-            action: OPEN,
-        });
+        open(&mut w, INNER);
         assert_eq!(blocked(&w, OUTER, OPEN), None);
+        assert!(
+            !airlock::cycles_first(&w, OUTER, OPEN),
+            "nothing to cycle for"
+        );
+        let events = open(&mut w, OUTER);
+        assert!(!matches!(events[0], crate::world::Event::Cycled { .. }));
+        assert_eq!(id_at(&w, INNER), "airlock_open", "both stay open");
         // An interlock only stops a door opening; closing one is never
         // refused.
         assert_eq!(blocked(&w, INNER, CLOSE), None);

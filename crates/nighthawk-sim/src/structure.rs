@@ -368,6 +368,9 @@ pub(crate) mod tests {
             // A pressure door that may open onto a breach only from a
             // space of 2 tiles or fewer (the test recipes open it).
             structure("airlock", '+', r#", "interlock_tiles": 2"#),
+            // What the test recipes open an airlock door into, and shut
+            // back: the other door of an airlock it can cycle (D69).
+            structure("airlock_open", '\'', WALKABLE),
             // A generator feeding the "mains" circuit, one that's dead (a
             // test recipe repairs it into the first), and a bulb on the
             // circuit, bright enough for any test room while it's fed.
@@ -397,7 +400,7 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads() {
         let structures = test_structures();
-        assert_eq!(structures.list().len(), 14);
+        assert_eq!(structures.list().len(), 15);
         assert_eq!(structures.index_of("door"), Some(4));
         assert_eq!(structures.index_of("open_door"), Some(8));
         assert_eq!(structures.index_of("cheese"), None);

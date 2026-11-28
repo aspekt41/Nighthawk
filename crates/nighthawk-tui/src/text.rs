@@ -132,10 +132,11 @@ pub fn minutes_seconds(seconds: u32) -> String {
 }
 
 /// Log lines for a sealed suit (D67): sealing up, opening again, and its
-/// air running low while there's still time to turn back. `None` for any
-/// other event.
+/// air running low while there's still time to turn back; and for an
+/// airlock cycling (D69). `None` for any other event.
 fn suit_text(event: Event) -> Option<String> {
     let line = match event {
+        Event::Cycled { .. } => "The airlock cycles: its other door shuts first.".into(),
         Event::SuitSealed => "Your suit seals: you're breathing from its canister.".into(),
         Event::SuitOpened => "Your suit's visor opens: the air here is breathable.".into(),
         Event::SuitAir {
@@ -1411,6 +1412,13 @@ mod tests {
         assert_eq!(
             air(SuitAirLevel::Low, 22),
             "Suit air almost gone: 0:22 left!"
+        );
+        let cycled = Event::Cycled {
+            at: nighthawk_sim::Pos::new(0, 0, 0),
+        };
+        assert_eq!(
+            said(cycled),
+            "The airlock cycles: its other door shuts first."
         );
         let empty = air(SuitAirLevel::Empty, 0);
         assert!(

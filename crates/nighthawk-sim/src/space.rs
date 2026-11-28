@@ -80,6 +80,18 @@ impl Survey {
         self.at(p).is_some_and(Space::is_venting)
     }
 
+    /// Whether the tile at `p` is in one of the spaces on the four sides
+    /// of `at`: on the far side of a door from it, say.
+    pub fn in_space_beside(&self, at: Pos, p: Pos) -> bool {
+        let Some(number) = self.number_at(p) else {
+            return false;
+        };
+        let sides = [Dir::North, Dir::East, Dir::South, Dir::West];
+        sides
+            .iter()
+            .any(|&d| self.number_at(at.step(d)) == Some(number))
+    }
+
     /// The spaces on the four sides of `p` (on its own deck), each listed
     /// once with the first side it was found on, looking north, east,
     /// south, then west. For a shut door, that's the air on each side of
@@ -153,5 +165,21 @@ mod tests {
             vec![room],
         );
         assert_eq!(pillar.beside(Pos::new(1, 0, 0)), vec![(Dir::East, room)]);
+    }
+
+    #[test]
+    fn a_tile_is_in_a_space_beside_a_wall_or_not() {
+        let survey = strip();
+        let wall = Pos::new(2, 0, 0);
+        assert!(
+            survey.in_space_beside(wall, Pos::new(0, 0, 0)),
+            "the west room"
+        );
+        assert!(
+            survey.in_space_beside(wall, Pos::new(3, 0, 0)),
+            "the east one"
+        );
+        assert!(!survey.in_space_beside(wall, wall), "the wall holds no air");
+        assert!(!survey.in_space_beside(Pos::new(0, 0, 0), Pos::new(3, 0, 0)));
     }
 }

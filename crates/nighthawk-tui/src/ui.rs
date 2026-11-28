@@ -16,7 +16,7 @@
 use nighthawk_sim::{
     ActionOption, BREATH_FULL, Colour, CraftMaterial, Dir, Dress, Item, ItemAt, ItemPath, ItemRef,
     Levels, Material, Mix, Piece, PocketType, Pos, Survey, Tile, Use, WARMTH_FULL, Wear, World,
-    celsius_to_mk, mk_to_tenths_celsius, options_at,
+    celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -1041,6 +1041,10 @@ fn option_lines(world: &World, at: Pos, option: ActionOption) -> Vec<Line<'stati
     let mut lines = vec![Line::styled(label, first)];
     lines.extend(uses_line.map(|items| Line::styled(items, rest)));
     lines.extend(takes.map(|takes| Line::styled(takes, dim)));
+    // An airlock door that will cycle says so (D69).
+    if cycles_first(world, at, option.action) {
+        lines.push(Line::styled("   shuts the other door first", dim));
+    }
     lines.extend(reason.map(|reason| Line::styled(reason, dim)));
     lines
 }
@@ -1551,8 +1555,28 @@ fn item_facts(world: &World, item: &Item) -> Vec<String> {
             litres(u64::from(canister.capacity_ml))
         ));
     }
+    if kind.canister.is_some() || kind.air().is_some() {
+        facts.extend(refill_fact(world));
+    }
     facts.extend(kind.wear.as_ref().map(wear_fact));
     facts
+}
+
+/// Where a canister refills (D69): "Its canister refills beside a stasis
+/// chamber." `None` if nothing on this ship refills one.
+fn refill_fact(world: &World) -> Option<String> {
+    let refillers: Vec<&str> = world
+        .content()
+        .furniture()
+        .iter()
+        .filter(|k| k.refills_ml_per_s > 0)
+        .map(|k| k.name.as_str())
+        .collect();
+    let (first, rest) = refillers.split_first()?;
+    let names = rest
+        .iter()
+        .fold(format!("a {first}"), |all, n| format!("{all} or a {n}"));
+    Some(format!("Its canister refills beside {names}."))
 }
 
 /// What a sealed suit breathes from (D67): "Sealed, it breathes 36 ml of
@@ -2340,7 +2364,11 @@ mod tests {
     /// a bay, an airlock door, a one-tile lock where you stand, another
     /// airlock door, and a passage with a hull breach at its end.
     fn airlock_world() -> World {
-        let rows = ["HHHEHHEHH", "H..A@B..X", "HHHHHHHHH"];
+        airlock_world_with(["HHHEHHEHH", "H..A@B..X", "HHHHHHHHH"])
+    }
+
+    /// The same, drawn by `rows`.
+    fn airlock_world_with(rows: [&str; 3]) -> World {
         let json = format!(
             r##"{{ "id": "t", "name": "T",
                  "legend": {{ "H": "hull_plating", ".": "deck_plating", "@": "deck_plating",
@@ -2351,6 +2379,27 @@ mod tests {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let content = crate::content::load_content(&data).unwrap();
         World::new(parse_map(&json, &content).unwrap(), 1)
+    }
+
+    #[test]
+    fn the_interact_menu_says_an_airlock_door_will_cycle_the_other_first() {
+        // A bay of five tiles: more than an airlock door may open a
+        // breach onto.
+        let rows = ["HHHHHHEHHEHH", "H.....A@B..X", "HHHHHHHHHHHH"];
+        let mut world = airlock_world_with(rows);
+        let (inner, outer) = (Pos::new(6, 1, 0), Pos::new(8, 1, 0));
+        let open = number(&world, "open");
+        world.apply(Command::Interact {
+            at: inner,
+            action: open,
+        });
+        let lines = interact_texts(&world, outer);
+        assert!(
+            lines.contains(&"   shuts the other door first".to_string()),
+            "{lines:?}"
+        );
+        let shut = interact_texts(&airlock_world_with(rows), outer);
+        assert!(!shut.contains(&"   shuts the other door first".to_string()));
     }
 
     #[test]
@@ -2633,6 +2682,8 @@ mod tests {
         let air = "Sealed, it breathes 36 ml of oxygen a second from its canister: \
                    8.0 of 8.0 L, 3:42 left.";
         assert!(said.contains(&air.to_string()), "{said:?}");
+        let refill = "Its canister refills beside a stasis chamber.".to_string();
+        assert!(said.contains(&refill), "{said:?}");
         assert!(said.contains(&"r load a canister   u take it out".to_string()));
     }
 

@@ -72,6 +72,13 @@ pub struct FurnitureType {
     /// Optional: it doesn't.
     #[serde(default)]
     pub revives: bool,
+    /// If it refills oxygen canisters (like the emergency air line in your
+    /// stasis chamber), how fast, in millilitres a second (decision D69):
+    /// the first canister inside it that isn't full, on its own or in a
+    /// suit, and the canister of a sealed suit you wear while you stand
+    /// beside it. Optional: it refills nothing.
+    #[serde(default)]
+    pub refills_ml_per_s: u32,
 }
 
 /// The default size: one tile. Serde's `default = "..."` names a function.
@@ -98,7 +105,8 @@ impl FurnitureType {
             .u8(u8::from(self.blocks_sight))
             .u64(u64::from(self.holds_ml))
             .u64(u64::from(self.charges_w))
-            .u8(u8::from(self.revives));
+            .u8(u8::from(self.revives))
+            .u64(u64::from(self.refills_ml_per_s));
     }
 }
 
@@ -450,7 +458,8 @@ pub(crate) mod tests {
     /// Test furniture, all steel: a one-tile `"crate"` in the way, a
     /// `"bench"` two tiles across, a `"stool"` you can walk through, a
     /// `"cabinet"` that hides what's behind it and holds a litre, a
-    /// `"dock"` that holds a litre and charges cells in it at 100 W, and a
+    /// `"dock"` that holds a litre, charges cells in it at 100 W and
+    /// refills oxygen canisters at 100 ml a second, and a
     /// `"pod"` two tiles across that revives you.
     pub(crate) fn test_furniture_json() -> String {
         r#"{ "furniture": [
@@ -464,7 +473,8 @@ pub(crate) mod tests {
               "glyph": "{", "material": "steel", "blocks_sight": true, "colour": "red",
               "holds_ml": 1000 },
             { "id": "dock", "name": "dock", "description": "A dock.",
-              "glyph": "0", "material": "steel", "holds_ml": 1000, "charges_w": 100 },
+              "glyph": "0", "material": "steel", "holds_ml": 1000, "charges_w": 100,
+              "refills_ml_per_s": 100 },
             { "id": "pod", "name": "pod", "description": "A pod.",
               "glyph": "0", "material": "steel", "size": [2, 1], "revives": true }
         ] }"#
@@ -568,7 +578,8 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_furniture();
-        let changes: [fn(&mut FurnitureType); 12] = [
+        let changes: [fn(&mut FurnitureType); 13] = [
+            |f| f.refills_ml_per_s = 5,
             |f| f.revives = true,
             |f| f.holds_ml = 5,
             |f| f.charges_w = 5,

@@ -507,7 +507,9 @@ pub(crate) mod tests {
               "gives": [ { "item": "scrap", "count": 3 },
                          { "item": "scrap", "material": "hard_alloy", "count": 1 } ] },
             { "id": "smash_cabinet", "action": "smash", "furniture": "cabinet", "seconds": 10 },
-            { "id": "open_airlock", "action": "open", "from": "airlock", "to": "open_door",
+            { "id": "open_airlock", "action": "open", "from": "airlock", "to": "airlock_open",
+              "seconds": 2 },
+            { "id": "close_airlock", "action": "close", "from": "airlock_open", "to": "airlock",
               "seconds": 2 },
             { "id": "fix_generator", "action": "repair", "from": "dead_generator",
               "to": "generator", "seconds": 10, "uses": [ { "item": "scrap", "count": 1 } ] },
@@ -544,7 +546,8 @@ pub(crate) mod tests {
     /// close it back (2 s each); smash a crate for 0 to 2 scrap (10 s), or
     /// dismantle it with SCREW 1 for 3 steel scrap and 1 hard-alloy scrap
     /// (30 s); smash a cabinet for nothing (10 s); open an airlock door
-    /// (with its breach interlock) into an open door (2 s); repair a dead
+    /// (with its breach interlock) into an open one, and shut it back (2 s
+    /// each); repair a dead
     /// generator with 1 scrap into a running one (10 s); weld an airlock
     /// door shut into a wall with WELD 2 (40 s).
     pub(crate) fn test_recipes() -> Recipes {
@@ -558,7 +561,7 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads() {
         let recipes = test_recipes();
-        assert_eq!(recipes.list().len(), 13);
+        assert_eq!(recipes.list().len(), 14);
         let patch = &recipes.list()[2];
         assert_eq!(patch.action, "repair");
         assert_eq!(patch.uses[0].count, 2);

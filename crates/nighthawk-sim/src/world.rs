@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::action::Effect;
+use crate::airlock;
 use crate::body::{self, BREATH_FULL, BreathLevel, Cause, WARMTH_FULL, WarmthLevel};
 use crate::calendar::{DateTime, SHIP_START};
 use crate::content::Content;
@@ -292,6 +293,11 @@ pub enum Event {
     Powered {
         circuit: u16,
         lights: u16,
+    },
+    /// The open airlock door at `at` shut by itself before its partner
+    /// opened: the airlock cycled (D69).
+    Cycled {
+        at: Pos,
     },
     /// A sealed suit the player wears has started feeding them from its
     /// canister: the air around them can't be breathed (D67).
@@ -842,6 +848,13 @@ impl World {
     /// (decisions D15, D63). It's enough to come round and recover, not to
     /// live on.
     fn beside_lifepod(&self) -> bool {
+        self.beside_furniture(|k| u32::from(k.revives)) > 0
+    }
+
+    /// The most `what` gives of any furniture standing on or around the
+    /// player's tile, or 0: whether a lifepod is beside them, or how fast
+    /// one refills a suit's canister.
+    fn beside_furniture(&self, what: impl Fn(&FurnitureType) -> u32) -> u32 {
         // The tiles around you, seen or not: an air line doesn't need
         // light. (What you can see isn't worked out again until a command
         // ends, and waking up moves you partway through one.)
@@ -849,11 +862,10 @@ impl World {
         let around = std::iter::once(self.player).chain(Dir::ALL.map(|d| self.player.step(d)));
         around
             .filter_map(|p| self.furniture.at(&self.map, p))
-            .any(|piece| {
-                kinds
-                    .get(usize::from(piece.kind))
-                    .is_some_and(|k| k.revives)
-            })
+            .filter_map(|piece| kinds.get(usize::from(piece.kind)))
+            .map(what)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Comes to beside your stasis chamber, breath and warmth restored and
@@ -1065,7 +1077,11 @@ impl World {
         // Which tools do the work, worked out before it changes anything.
         let rule = &self.content.actions()[usize::from(action)];
         let tools = interact::tools_used(self, at, rule);
-        let mut events = Vec::new();
+        // An airlock door whose partner is open cycles first (D69).
+        let mut events = self.cycle_airlock(at, action);
+        if !self.is_conscious() {
+            return events;
+        }
         self.pass_time(u64::from(recipe.seconds), &mut events);
         if !self.is_conscious() {
             return events;
@@ -1083,6 +1099,30 @@ impl World {
         }
         let given = self.roll_gives(&recipe);
         events.extend(self.drop_at(at, given));
+        events
+    }
+
+    /// Before the airlock door at `at` opens onto a breach, the other open
+    /// doors of its airlock shut, each by its own closing recipe and in its
+    /// time (D69). Nothing happens if it can open as it is.
+    fn cycle_airlock(&mut self, at: Pos, action: u16) -> Vec<Event> {
+        let rule = &self.content.actions()[usize::from(action)];
+        let mut events = Vec::new();
+        let Some(limit) = airlock::opening_limit(self, at, rule) else {
+            return events;
+        };
+        if !airlock::bleeds(&self.map.survey(), at, limit) {
+            return events;
+        }
+        for (partner, recipe) in airlock::partners_to_shut(self, at, limit) {
+            self.pass_time(u64::from(recipe.seconds), &mut events);
+            if !self.is_conscious() {
+                return events;
+            }
+            let to = recipe.to.as_deref().unwrap_or_default();
+            self.transform(partner, to, &recipe, &[]);
+            events.push(Event::Cycled { at: partner });
+        }
         events
     }
 
@@ -1713,6 +1753,30 @@ impl World {
                 .get(usize::from(piece.kind))
                 .map_or(0, |k| k.charges_w);
             power::charge_one_second(&mut piece.contents, types, watts);
+            // Its air line refills the first canister inside that isn't
+            // full (D69). `any` stops at the first that takes some.
+            let ml = kinds
+                .get(usize::from(piece.kind))
+                .map_or(0, |k| k.refills_ml_per_s);
+            if ml > 0 {
+                let mut contents = piece.contents.iter_mut();
+                contents.any(|item| suit::refill_one_second(item, types, ml));
+            }
+        }
+        self.refill_worn_suit();
+    }
+
+    /// Beside furniture that refills canisters, its air line tops up the
+    /// canister of the sealed suit you wear (D69).
+    fn refill_worn_suit(&mut self) {
+        let ml = self.beside_furniture(|k| k.refills_ml_per_s);
+        let types = self.content.item_types();
+        let suit = self
+            .worn
+            .iter_mut()
+            .find(|w| suit::air_of(w, types).is_some());
+        if let Some(suit) = suit.filter(|_| ml > 0) {
+            suit::refill_one_second(suit, types, ml);
         }
     }
 
@@ -3815,7 +3879,7 @@ mod tests {
         assert_eq!(world.structure_at(Pos::new(0, 0, 0)).unwrap().id, "wall");
         assert_eq!(world.structure_at(Pos::new(1, 1, 0)).unwrap().id, "floor");
         assert_eq!(world.structure_at(Pos::new(-1, 0, 0)), None);
-        assert_eq!(world.structures().len(), 14);
+        assert_eq!(world.structures().len(), 15);
     }
 
     #[test]
@@ -4372,6 +4436,74 @@ mod tests {
         assert_eq!(
             world.apply(missing),
             [Event::CannotPower(Blocked::NotPossible)]
+        );
+    }
+
+    /// A room of normal air with the test dock `D` beside you, an empty
+    /// canister inside it, and you in the test hood with its canister
+    /// half full (D69).
+    fn by_a_dock() -> World {
+        let rows = ["#*###", "#@D.#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "player_wears": [ {{ "item": "suit" }},
+                                    {{ "item": "hood", "charge_percent": 50 }} ],
+                  "legend": {{ "#": "wall", ".": "floor", "*": "lamp",
+                     "D": {{ "structure": "floor", "furniture": "dock",
+                             "contents": [ {{ "item": "canister", "charge_percent": 0 }} ] }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        World::new(parse_map(&json).expect("test map is valid"), TEST_SEED)
+    }
+
+    #[test]
+    fn a_refilling_dock_fills_the_canister_inside_and_the_suit_beside_it() {
+        let mut world = by_a_dock();
+        let dock = Pos::new(2, 1, 0);
+        assert_eq!(world.suit_o2(), Some((500, 1000)));
+        world.apply(Command::Wait);
+        assert_eq!(world.suit_o2(), Some((1000, 1000)), "100 ml/s for 5 s");
+        let inside = world.furniture_at(dock).unwrap().contents[0].o2_ml;
+        assert_eq!(inside, 500, "and the one inside, at the same time");
+        for _ in 0..3 {
+            world.apply(Command::Wait);
+        }
+        let inside = world.furniture_at(dock).unwrap().contents[0].o2_ml;
+        assert_eq!(inside, 1000, "full, and no more");
+    }
+
+    #[test]
+    fn blacking_out_while_the_other_airlock_door_shuts_leaves_both_as_they_were() {
+        // `#...A@B.X`: you're in the lock, the outer door open, the lock
+        // vented, and nearly out of breath.
+        let rows = ["#########", "#...A@B.X", "#########"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "legend": {{ "#": "wall", ".": "floor", "A": "airlock", "B": "airlock",
+                     "X": "hull_breach" }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).expect("test map is valid"), TEST_SEED);
+        let (inner, outer) = (Pos::new(4, 1, 0), Pos::new(6, 1, 0));
+        world.apply(Command::Interact {
+            at: outer,
+            action: OPEN,
+        });
+        world.apply(Command::Wait);
+        world.breath = 30;
+        let events = world.apply(Command::Interact {
+            at: inner,
+            action: OPEN,
+        });
+        assert!(
+            events.contains(&Event::BlackedOut(Cause::Air)),
+            "{events:?}"
+        );
+        assert!(!events.contains(&Event::Cycled { at: outer }));
+        let id = |p| world.structure_at(p).unwrap().id.clone();
+        assert_eq!(
+            (id(inner), id(outer)),
+            ("airlock".into(), "airlock_open".into())
         );
     }
 

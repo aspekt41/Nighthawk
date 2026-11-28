@@ -92,6 +92,33 @@ pub(crate) fn breathe_one_second(suit: &mut Item, types: &[ItemType]) -> Option<
     Some((before, canister.o2_ml))
 }
 
+/// One second of refilling: puts up to `ml` of oxygen into `canister`
+/// (an O₂ canister, or a suit with one in its slot), short of full.
+/// Returns whether it took any.
+pub(crate) fn refill_one_second(item: &mut Item, types: &[ItemType], ml: u32) -> bool {
+    let is_canister = |i: &Item| {
+        types
+            .get(usize::from(i.kind))
+            .and_then(|t| t.canister.as_ref())
+    };
+    let canister = match is_canister(item) {
+        Some(_) => Some(item),
+        None => item
+            .cell
+            .as_deref_mut()
+            .filter(|c| is_canister(c).is_some()),
+    };
+    let Some(canister) = canister else {
+        return false;
+    };
+    let full = is_canister(canister).map_or(0, |c| c.capacity_ml);
+    if canister.o2_ml >= full {
+        return false;
+    }
+    canister.o2_ml = canister.o2_ml.saturating_add(ml).min(full);
+    true
+}
+
 /// How low a suit's air has run, for warnings: each is said once, as the
 /// canister falls past it, while there's still time to turn back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +209,28 @@ mod tests {
             "no canister"
         );
         assert_eq!(breathe_one_second(&mut item(0), types), None, "not a suit");
+    }
+
+    #[test]
+    fn a_canister_refills_on_its_own_or_in_its_suit_up_to_full() {
+        let types = test_items();
+        let types = types.list();
+        let mut suit = hood(950);
+        assert!(refill_one_second(&mut suit, types, 30));
+        assert!(refill_one_second(&mut suit, types, 30), "to full, not past");
+        assert_eq!(o2(&suit, types), Some((1000, 1000)));
+        assert!(!refill_one_second(&mut suit, types, 30), "already full");
+        let mut loose = item(CANISTER);
+        assert!(refill_one_second(&mut loose, types, 30));
+        assert_eq!(loose.o2_ml, 30);
+        assert!(
+            !refill_one_second(&mut item(HOOD), types, 30),
+            "no canister in it"
+        );
+        assert!(
+            !refill_one_second(&mut item(0), types, 30),
+            "not a canister"
+        );
     }
 
     #[test]

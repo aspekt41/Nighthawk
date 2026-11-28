@@ -225,12 +225,40 @@ fn with_an_empty_canister_the_run_ends_in_a_blackout_short_of_the_fix() {
 }
 
 #[test]
-fn the_outer_door_stays_shut_while_the_inner_one_is_open() {
+fn with_the_inner_door_open_the_outer_one_cycles_it_shut_first() {
     let mut world = common::start_world(1);
     suit_up(&mut world);
     walk(&mut world, &[Dir::East; 4]);
     assert_eq!(world.player(), LOCK);
+    let bay = Pos::new(25, 11, 0);
     let events = world.apply(Command::Move(Dir::East));
+    assert_eq!(events[0], Event::Cycled { at: INNER_DOOR }, "{events:?}");
+    assert_eq!(world.structure_at(INNER_DOOR).unwrap().id, "airlock_door");
+    assert_eq!(
+        world.structure_at(OUTER_DOOR).unwrap().id,
+        "airlock_door_open"
+    );
+    world.apply(Command::Wait);
+    assert!(world.map().survey().is_venting(LOCK), "the lock vents");
+    assert!(!world.map().survey().is_venting(bay), "the bay is safe");
+}
+
+#[test]
+fn a_door_held_by_something_in_the_other_doorway_says_why() {
+    let mut world = common::start_world(1);
+    suit_up(&mut world);
+    cycle_out(&mut world);
+    // Drop the fuse in the open outer doorway: now it can't shut.
+    walk(&mut world, &[Dir::East]);
+    let fuse = world.item_type_index("fuse").unwrap();
+    let (path, _) = world
+        .carried()
+        .into_iter()
+        .find(|(_, item)| item.kind == fuse)
+        .unwrap();
+    world.apply(Command::Drop(path));
+    walk(&mut world, &[Dir::West, Dir::West]);
+    let events = world.apply(Command::Move(Dir::West));
     assert!(
         matches!(
             events[..],
@@ -241,7 +269,6 @@ fn the_outer_door_stays_shut_while_the_inner_one_is_open() {
         ),
         "{events:?}"
     );
-    assert!(!world.map().survey().is_venting(LOCK), "the bay is safe");
 }
 
 #[test]
@@ -278,4 +305,49 @@ fn the_same_seed_and_commands_give_the_same_suit_run() {
     assert_eq!(a_events, b_events);
     assert_eq!(a, b);
     assert_eq!(a.state_hash(), b.state_hash());
+}
+
+#[test]
+fn after_blacking_out_in_the_passage_you_refill_at_the_chamber_and_cycle_back_in() {
+    // The owner's soft-lock: in through the airlock, out cold in the
+    // passage with the outer door left open, awake in the bay.
+    let mut world = common::start_world(1);
+    suit_up(&mut world);
+    cycle_out(&mut world);
+    walk(&mut world, &[Dir::East, Dir::SouthEast]);
+    while world.is_conscious() {
+        world.apply(Command::Wait);
+    }
+    assert_eq!(world.suit_o2(), Some((0, 8000)), "the canister ran dry");
+    world.apply(Command::WakeUp);
+    assert_eq!(world.player(), Pos::new(11, 5, 0), "beside the chamber");
+    assert_eq!(
+        world.suit_o2(),
+        Some((8000, 8000)),
+        "its oxygen line refilled it while you were out: 20 ml a second"
+    );
+    // Back to the airlock: the inner door cycles the open outer one shut.
+    walk(&mut world, &[Dir::East, Dir::East]);
+    walk(&mut world, &[Dir::SouthEast; 5]);
+    walk(&mut world, &[Dir::East; 7]);
+    walk(&mut world, &[Dir::South]);
+    assert_eq!(world.player(), Pos::new(25, 11, 0));
+    assert_eq!(
+        world.structure_at(OUTER_DOOR).unwrap().id,
+        "airlock_door_open"
+    );
+    let events = world.apply(Command::Move(Dir::East));
+    assert!(
+        events.contains(&Event::Cycled { at: OUTER_DOOR }),
+        "{events:?}"
+    );
+    assert_eq!(world.structure_at(OUTER_DOOR).unwrap().id, "airlock_door");
+    assert_eq!(
+        world.structure_at(INNER_DOOR).unwrap().id,
+        "airlock_door_open"
+    );
+    assert!(
+        !world.map().survey().is_venting(Pos::new(25, 11, 0)),
+        "the bay is safe"
+    );
 }

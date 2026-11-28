@@ -105,6 +105,13 @@
           "description": "How it's shown to the player, like \"stasis chamber\".",
           "type": "string"
         },
+        "refills_ml_per_s": {
+          "description": "If it refills oxygen canisters (like the emergency air line in your\nstasis chamber), how fast, in millilitres a second (decision D69):\nthe first canister inside it that isn't full, on its own or in a\nsuit, and the canister of a sealed suit you wear while you stand\nbeside it. Optional: it refills nothing.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
         "revives": {
           "description": "Whether it revives you: after blacking out, you come to beside the\nfirst piece that does, like your own stasis chamber (decision D63).\nOptional: it doesn't.",
           "type": "boolean",

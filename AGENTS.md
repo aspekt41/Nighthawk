@@ -200,7 +200,7 @@ precise error and exits with code 1 before entering raw mode.
   structures (one for each kind of tile, named for it
   it: `"wall"`, `"floor"`, `"door"`, `"open_door"`…, plus `"frame"`, a
   floor, `"lamp"`, a wall with light 20, `"airlock"`, a door with a
-  breach interlock of 2 tiles, `"generator"`, which feeds the `"mains"`
+  breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which feeds the `"mains"`
   circuit, `"dead_generator"`, and `"bulb"`, a light 20 on `"mains"`,
   dark while nothing feeds it) and items
   (`"suit"`, worn on the `"body"`, with two 1 L pockets, `"cutter"` with LASER 1, `"scrap"`,
@@ -217,7 +217,8 @@ precise error and exits with code 1 before entering raw mode.
   smashing a `"cabinet"` gives nothing; repairing a `"frame"` with 1 scrap makes a `"door"`,
   in 20 s; welding a `"hull_crack"` with WELD 2 makes a `"wall"`, in 40 s;
   opening a `"door"` makes an `"open_door"` and closing turns it back, 2 s;
-  opening an `"airlock"` makes an `"open_door"` too, 2 s, and welding
+  opening an `"airlock"` makes an `"airlock_open"` and closing turns it
+  back, 2 s each, and welding
   one with WELD 2 makes a `"wall"`, 40 s; repairing a `"dead_generator"`
   with 1 scrap makes a `"generator"`, 10 s)
   and crafts (craft 0 makes a `"cutter"` from 2 metal scrap, of the scrap's
@@ -226,7 +227,8 @@ precise error and exits with code 1 before entering raw mode.
   `"floor"` if the legend doesn't say what `@` is. Test furniture: a
   `"crate"` in the way, a `"bench"` two tiles across, a walkable `"stool"`,
   a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
-  1 L and charges cells in it at 100 W, and a `"pod"` two tiles across
+  1 L, charges cells in it at 100 W and refills canisters at 100 ml a
+  second, and a `"pod"` two tiles across
   that revives you. Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
