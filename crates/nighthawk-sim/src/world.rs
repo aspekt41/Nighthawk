@@ -3,10 +3,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::action::Effect;
+use crate::airlock;
 use crate::body::{self, BREATH_FULL, BreathLevel, Cause, WARMTH_FULL, WarmthLevel};
 use crate::calendar::{DateTime, SHIP_START};
 use crate::content::Content;
+use crate::craft::{Craft, CraftMaterial};
+use crate::furniture::{Furnishings, FurnitureType, Piece};
 use crate::hash::Fnv64;
+use crate::ingredients::{self, Stock};
 use crate::interact::{self, Blocked};
 use crate::item::{self, FloorItem, Item, ItemContext, ItemPath, ItemRef, ItemType};
 use crate::light::Light;
@@ -14,10 +18,53 @@ use crate::map::{Map, Tile};
 use crate::map_file::LoadedMap;
 use crate::material::Material;
 use crate::pos::{Dir, Pos, Vertical};
-use crate::recipe::{Recipe, RecipeMaterial};
+use crate::power;
+use crate::recipe::{Recipe, RecipeMaterial, Use};
 use crate::rng::{GameRng, Stream};
-use crate::sight::{Remembered, View};
+use crate::sight::{Remembered, Scene, View};
 use crate::structure::Structure;
+use crate::suit::{self, SuitAirLevel};
+
+/// A test for items of type number `kind` made of a material with the tag
+/// `tag` (any material, without one). It borrows only `materials`, so it
+/// can be used while the player's pockets change.
+fn wanted_items<'a>(
+    materials: &'a [Material],
+    kind: u16,
+    tag: Option<&'a str>,
+) -> impl Fn(&Item) -> bool + 'a {
+    move |item| {
+        let material = materials.get(usize::from(item.material));
+        item.kind == kind && tag.is_none_or(|t| material.is_some_and(|m| m.has_tag(t)))
+    }
+}
+
+/// Puts each of `items` in the first pocket of `worn` it fits in, in
+/// order. Returns what didn't fit, and an event per item: `stowed` for one
+/// put away (like [`Event::PickedUp`]), [`Event::NoRoom`] for one left.
+///
+/// `impl Fn(ItemRef) -> Event` means "any function from an item to an
+/// event"; an enum variant like `Event::PickedUp` is one.
+fn stow_all(
+    worn: &mut [Item],
+    items: Vec<Item>,
+    ctx: ItemContext,
+    stowed: impl Fn(ItemRef) -> Event,
+) -> (Vec<Item>, Vec<Event>) {
+    let mut left = Vec::new();
+    let mut events = Vec::new();
+    for item in items {
+        let id = item.id();
+        match item::stow(worn, item, ctx) {
+            Ok(()) => events.push(stowed(id)),
+            Err(item) => {
+                left.push(item);
+                events.push(Event::NoRoom(id));
+            }
+        }
+    }
+    (left, events)
+}
 
 /// Something the player wants to do. Front-ends turn key presses into these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +82,108 @@ pub enum Command {
     },
     /// Drop a carried item onto the floor where you stand.
     Drop(ItemPath),
+    /// Make something by craft number `craft` (its place in the world's
+    /// list of crafts), from what's in your pockets or in furniture within
+    /// reach (D56, D57).
+    Craft(u16),
+    /// Put the carried item at `item` somewhere else: into the furniture
+    /// (a locker, say) covering a tile within [`REACH`] (D57), or into
+    /// another of your pockets (D62).
+    Store {
+        item: ItemPath,
+        into: Place,
+    },
+    /// Load, unload or switch `item`, something you carry or wear that
+    /// runs on a power cell (D59) or breathes from an O₂ canister (D67).
+    Power {
+        item: Gear,
+        act: PowerAct,
+    },
+    /// Put something on, or take something off (D61).
+    Dress(Dress),
+    /// Come to after blacking out, beside the furniture that revives you
+    /// (your stasis chamber), with everything you wore and carried
+    /// (D63). Does nothing while you're awake, or if nothing can revive
+    /// you.
+    WakeUp,
+}
+
+/// Putting on or taking off clothes (and packs): one thing per slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dress {
+    /// Put on the item at `.0`: one you carry, or one lying within reach.
+    PutOn(ItemAt),
+    /// Take off worn item number `.0` (its place in [`World::worn`]): it
+    /// goes in a pocket if it fits, or at your feet, with whatever is in
+    /// its own pockets still inside.
+    TakeOff(usize),
+}
+
+/// Where an item you could take or put on is: in a pocket, lying on the
+/// floor (its place in [`World::floor_items`]), or inside furniture (item
+/// number `index` in piece number `piece` of [`World::furniture`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemAt {
+    Carried(ItemPath),
+    Floor(usize),
+    Inside { piece: usize, index: usize },
+}
+
+/// Something on you: worn item number `.0` (its place in
+/// [`World::worn`]), or an item in a pocket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gear {
+    Worn(usize),
+    Carried(ItemPath),
+}
+
+/// Where a carried item can be put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Into the furniture covering the tile at `.0`, like a locker beside
+    /// you.
+    Furniture(Pos),
+    /// Into pocket number `pocket` of worn item number `worn`.
+    Pocket { worn: usize, pocket: usize },
+}
+
+/// What to do with something that runs on a power cell, or breathes from
+/// an O₂ canister: either goes in the same slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerAct {
+    /// Load the fullest cell (or canister) you carry that it takes,
+    /// swapping out the one in it, if any.
+    Reload,
+    /// Take its cell (or canister) out, into your pockets.
+    Unload,
+    /// Switch it (a light) on or off.
+    Switch,
+}
+
+/// Where an item at hand is, so it can be found again to change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// Worn item number `.0`.
+    Worn(usize),
+    /// In a pocket.
+    Carried(ItemPath),
+    /// Item number `index` inside furniture piece number `piece`.
+    Inside { piece: usize, index: usize },
+}
+
+/// The item at `spot`, to change. A free function over the two fields it
+/// needs, so the rest of the world (like its content) can be read
+/// meanwhile.
+fn item_at_mut<'a>(
+    worn: &'a mut [Item],
+    furniture: &'a mut Furnishings,
+    spot: Spot,
+) -> Option<&'a mut Item> {
+    match spot {
+        Spot::Worn(i) => worn.get_mut(i),
+        Spot::Carried(path) => item::get_mut(worn, path),
+        Spot::Inside { piece, index } => furniture.number_mut(piece)?.contents.get_mut(index),
+    }
 }
 
 /// Something that happened, for the front-end to show or log.
@@ -81,12 +230,94 @@ pub enum Event {
     },
     /// The player picked this item up and put it in a pocket.
     PickedUp(ItemRef),
+    /// The player took this item out of a piece of furniture (of kind
+    /// number `from`, like a locker) and put it in a pocket.
+    TookOut {
+        item: ItemRef,
+        from: u16,
+    },
     /// This item fits in none of the player's pockets, so it stays put.
     NoRoom(ItemRef),
     /// The player dropped this item where they stand.
     Dropped(ItemRef),
     /// There's no item where a drop asked for one. No time passes.
     NothingToDrop,
+    /// The player put this item into a piece of furniture of kind number
+    /// `into` (a locker, say).
+    Stored {
+        item: ItemRef,
+        into: u16,
+    },
+    /// The player moved this item into pocket number `pocket` of worn item
+    /// number `worn`.
+    Pocketed {
+        item: ItemRef,
+        worn: usize,
+        pocket: usize,
+    },
+    /// The player couldn't put an item away, or move it to another
+    /// pocket, and `blocked` says why. No time passes.
+    CannotStore(Blocked),
+    /// The player loaded a cell holding `charge_kj` kJ into this item.
+    Reloaded {
+        item: ItemRef,
+        /// How full what was loaded is: kJ for a cell, ml of oxygen for a
+        /// canister.
+        fill: u32,
+    },
+    /// The player took the cell out of this item.
+    Unloaded(ItemRef),
+    /// The player switched this light on or off.
+    Switched {
+        item: ItemRef,
+        on: bool,
+    },
+    /// A light the player wears or carries went out: its cell ran flat.
+    WentOut(ItemRef),
+    /// The player couldn't load, unload or switch something, and
+    /// `blocked` says why. No time passes.
+    CannotPower(Blocked),
+    /// The player put this on.
+    PutOn(ItemRef),
+    /// The player took this off.
+    TookOff(ItemRef),
+    /// The player couldn't put something on or take it off, and `blocked`
+    /// says why. No time passes.
+    CannotDress(Blocked),
+    /// The player came to beside furniture of kind number `beside` (their
+    /// stasis chamber) after blacking out.
+    WokeUp {
+        beside: u16,
+    },
+    /// Circuit number `circuit` (its place in [`Content::circuits`]) has
+    /// power again, and `lights` lights on it have come on (decision D66).
+    Powered {
+        circuit: u16,
+        lights: u16,
+    },
+    /// The open airlock door at `at` shut by itself before its partner
+    /// opened: the airlock cycled (D69).
+    Cycled {
+        at: Pos,
+    },
+    /// Carrying an item of type number `item` for the first time taught
+    /// the player `crafts` new crafts: its last ingredient they hadn't had
+    /// (D56, D72). The log says so and points to the crafting screen.
+    Inspired {
+        item: u16,
+        crafts: usize,
+    },
+    /// A sealed suit the player wears has started feeding them from its
+    /// canister: the air around them can't be breathed (D67).
+    SuitSealed,
+    /// It has stopped, because the air around them can be breathed again.
+    SuitOpened,
+    /// The suit's canister has run down past `level`, with `seconds_left`
+    /// of sealed breathing left in it.
+    SuitAir {
+        level: SuitAirLevel,
+        seconds_left: u32,
+    },
     /// The player followed a recipe for action number `action` on the tile
     /// at `at`, which was structure number `was` and is now what the
     /// recipe makes (it cut through a door, patched a crack…).
@@ -94,6 +325,29 @@ pub enum Event {
         at: Pos,
         action: u16,
         was: u16,
+    },
+    /// The player followed a recipe for action number `action` on the
+    /// furniture at `at`, of kind number `was`, and took it away (smashed
+    /// it, took it apart).
+    Removed {
+        at: Pos,
+        action: u16,
+        was: u16,
+    },
+    /// This item fell to the floor: given by a recipe, spilled out of
+    /// furniture taken away, or made with no room to carry it.
+    Fell(ItemRef),
+    /// The player made this item by craft number `craft`, and put it in
+    /// a pocket.
+    Crafted {
+        craft: u16,
+        item: ItemRef,
+    },
+    /// The player couldn't make anything by craft number `craft`, and
+    /// `blocked` says why. No time passes.
+    CannotCraft {
+        craft: u16,
+        blocked: Blocked,
     },
 }
 
@@ -132,6 +386,29 @@ pub const WAIT_SECONDS: u64 = 5;
 /// something up, say how long they take in `data/actions/` and
 /// `data/recipes/`.)
 pub const DROP_SECONDS: u64 = 1;
+/// Putting an item into a locker or another container.
+pub const STORE_SECONDS: u64 = 2;
+/// Moving an item from one of your pockets to another.
+pub const POCKET_SECONDS: u64 = 2;
+/// Loading a cell into something, swapping out the old one.
+pub const RELOAD_SECONDS: u64 = 10;
+/// Taking a cell out of something.
+pub const UNLOAD_SECONDS: u64 = 5;
+/// Switching a light on or off.
+pub const SWITCH_SECONDS: u64 = 1;
+/// Putting on a piece of clothing, boots or a pack.
+pub const PUT_ON_SECONDS: u64 = 20;
+/// Taking one off.
+pub const TAKE_OFF_SECONDS: u64 = 10;
+/// How long you're out after blacking out, before you come to beside your
+/// stasis chamber (decision D63).
+pub const WAKE_SECONDS: u64 = 1800;
+
+/// How far you can reach into furniture, in steps: the tiles right around
+/// you (and your own). You can put things in furniture that close, and
+/// what's inside counts for crafts and recipes as if it were in your
+/// pockets (decision D57).
+pub const REACH: u32 = 1;
 
 /// Each second has a 1 in this many chance of an ambient sound, so about
 /// one sound every 25 seconds.
@@ -155,6 +432,8 @@ pub struct World {
     /// The seed this game started from. Same seed + same commands = same game.
     seed: u64,
     ambient_rng: GameRng,
+    /// Rolls how much a recipe with a random yield gives.
+    salvage_rng: GameRng,
     /// The player's breath meter, 0 to [`BREATH_FULL`].
     breath: u32,
     /// The player's warmth meter, 0 to [`WARMTH_FULL`].
@@ -166,10 +445,19 @@ pub struct World {
     content: Content,
     /// The items lying on the floor around the ship.
     floor_items: Vec<FloorItem>,
+    /// Every piece of furniture standing in the ship (D53).
+    furniture: Furnishings,
     /// What the player is wearing; carried items are in its pockets.
     worn: Vec<Item>,
     /// What the player has seen of the ship, and can see now (D49).
     view: View,
+    /// Every kind of item the player has ever worn or carried, by number,
+    /// each once, in order. A craft is known once everything it uses is
+    /// here (D56).
+    carried_kinds: Vec<u16>,
+    /// Whether a sealed suit the player wears fed them in the last second
+    /// (D67), so the log can say when it seals and when it opens.
+    suit_sealed: bool,
 }
 
 impl World {
@@ -178,6 +466,8 @@ impl World {
     /// player starts out seeing what's around them.
     pub fn new(loaded: LoadedMap, seed: u64) -> Self {
         let view = View::new(loaded.map.tile_count());
+        let kinds = loaded.content.furniture();
+        let furniture = Furnishings::new(loaded.furniture, &loaded.map, kinds);
         let mut world = Self {
             deck_names: loaded.deck_names,
             map: loaded.map,
@@ -185,13 +475,18 @@ impl World {
             seconds: 0,
             seed,
             ambient_rng: GameRng::new(seed, Stream::Ambient),
+            salvage_rng: GameRng::new(seed, Stream::Salvage),
             breath: BREATH_FULL,
             warmth: WARMTH_FULL,
             content: loaded.content,
             floor_items: loaded.floor_items,
+            furniture,
             worn: loaded.worn,
             view,
+            carried_kinds: Vec::new(),
+            suit_sealed: false,
         };
+        world.remember_carried();
         world.refresh_view();
         world
     }
@@ -201,12 +496,23 @@ impl World {
     /// (where you are, a door, an item) changes what you see.
     fn refresh_view(&mut self) {
         let lights = self.lights();
-        // `items` and `self.view` are different fields of `self`, so one
-        // can be read while the other changes.
-        let items = &self.floor_items;
-        let top_item = |p: Pos| items.iter().find(|f| f.at == p).map(|f| f.item.kind);
-        self.view
-            .refresh(&self.map, self.player, &lights, &top_item);
+        // These are all different fields of `self` from `self.view`, so
+        // they can be read while the view changes.
+        let (map, furniture, items) = (&self.map, &self.furniture, &self.floor_items);
+        let kinds = self.content.furniture();
+        let kind_at = |p: Pos| furniture.at(map, p).map(|piece| piece.kind);
+        let blocks = |p: Pos| {
+            let tall = kind_at(p).and_then(|k| kinds.get(usize::from(k)));
+            map.get(p).is_none_or(Tile::blocks_sight) || tall.is_some_and(|k| k.blocks_sight)
+        };
+        let scene = Scene {
+            map,
+            blocks: &blocks,
+            lights: &lights,
+            furniture: &kind_at,
+            top_item: &|p| items.iter().find(|f| f.at == p).map(|f| f.item.kind),
+        };
+        self.view.refresh(&scene, self.player);
     }
 
     /// Every light on the player's deck (only those can light what the
@@ -214,15 +520,16 @@ impl World {
     /// do, and the brightest thing the player wears or carries.
     fn lights(&self) -> Vec<Light> {
         let z = self.player.z;
-        let light_of = |kind: u16| {
-            self.content
-                .item_types()
-                .get(usize::from(kind))
-                .map_or(0, |t| t.light)
-        };
-        let built = self.map.positions().filter(|p| p.z == z).map(|at| Light {
-            at,
-            reach: self.map.get(at).map_or(0, |tile| tile.light),
+        let light_of = |item: &Item| power::light_now(item, self.content.item_types());
+        // A light on a circuit nothing feeds stays dark (D66).
+        let fed = self.fed_circuits();
+        let built = self.map.positions().filter(|p| p.z == z).map(|at| {
+            let reach = self.map.get(at).map_or(0, |tile| tile.light);
+            let dark = reach > 0 && self.is_unpowered_with(at, &fed);
+            Light {
+                at,
+                reach: if dark { 0 } else { reach },
+            }
         });
         let lying = self
             .floor_items
@@ -230,7 +537,7 @@ impl World {
             .filter(|f| f.at.z == z)
             .map(|f| Light {
                 at: f.at,
-                reach: light_of(f.item.kind),
+                reach: light_of(&f.item),
             });
         let held = self
             .worn
@@ -238,7 +545,7 @@ impl World {
             .chain(self.carried().into_iter().map(|(_, item)| item));
         let carried = Light {
             at: self.player,
-            reach: held.map(|item| light_of(item.kind)).max().unwrap_or(0),
+            reach: held.map(light_of).max().unwrap_or(0),
         };
         built
             .chain(lying)
@@ -251,6 +558,32 @@ impl World {
     /// ever lit: light elsewhere can't be seen.
     pub fn is_lit(&self, p: Pos) -> bool {
         self.view.is_lit(&self.map, p)
+    }
+
+    /// Every piece of furniture in the ship.
+    pub fn furniture(&self) -> &[Piece] {
+        self.furniture.pieces()
+    }
+
+    /// The piece of furniture covering the tile at `p`, if any.
+    pub fn furniture_at(&self, p: Pos) -> Option<&Piece> {
+        self.furniture.at(&self.map, p)
+    }
+
+    /// The kind of furniture covering the tile at `p`, if any.
+    pub fn furniture_kind_at(&self, p: Pos) -> Option<&FurnitureType> {
+        let piece = self.furniture_at(p)?;
+        self.content.furniture().get(usize::from(piece.kind))
+    }
+
+    /// A free place to stand, including furniture covering the tile.
+    fn can_stand_at(&self, p: Pos) -> bool {
+        self.map.get(p).is_some_and(Tile::is_walkable) && !self.furniture_in_the_way(p)
+    }
+
+    /// Whether furniture at `p` is in the way of walking there.
+    fn furniture_in_the_way(&self, p: Pos) -> bool {
+        self.furniture_kind_at(p).is_some_and(|k| !k.walkable)
     }
 
     /// Whether the player can see the tile at `p` right now.
@@ -317,10 +650,17 @@ impl World {
 
     /// How many items of type number `kind` the player carries.
     pub fn carried_count(&self, kind: u16) -> u32 {
+        self.carried_count_tagged(kind, None)
+    }
+
+    /// How many items of type number `kind` the player carries, counting
+    /// only those made of a material tagged `tag`, if there is one.
+    pub fn carried_count_tagged(&self, kind: u16, tag: Option<&str>) -> u32 {
+        let wanted = wanted_items(self.content.materials(), kind, tag);
         let n = self
             .carried()
             .iter()
-            .filter(|(_, item)| item.kind == kind)
+            .filter(|(_, item)| wanted(item))
             .count();
         u32::try_from(n).unwrap_or(u32::MAX)
     }
@@ -360,6 +700,50 @@ impl World {
         self.content.structures()
     }
 
+    /// The circuits something on the ship feeds right now, as their places
+    /// in [`Content::circuits`], in order (decision D66): a circuit is fed
+    /// while a structure that supplies it stands anywhere on the ship.
+    pub fn fed_circuits(&self) -> Vec<u16> {
+        let names = self.content.circuits();
+        let mut fed: Vec<u16> = self
+            .map
+            .positions()
+            .filter_map(|p| self.structure_at(p)?.supplies.as_deref())
+            .filter_map(|name| names.iter().position(|c| *c == name))
+            .filter_map(|n| u16::try_from(n).ok())
+            .collect();
+        fed.sort_unstable();
+        fed.dedup();
+        fed
+    }
+
+    /// Whether the structure at `p` is on a circuit that nothing feeds:
+    /// a dark lamp, or a readout showing a fault (D66).
+    pub fn is_unpowered(&self, p: Pos) -> bool {
+        self.is_unpowered_with(p, &self.fed_circuits())
+    }
+
+    /// The same, with the fed circuits already worked out.
+    fn is_unpowered_with(&self, p: Pos, fed: &[u16]) -> bool {
+        let Some(circuit) = self.structure_at(p).and_then(|s| s.circuit.as_deref()) else {
+            return false;
+        };
+        let names = self.content.circuits();
+        let number = names.iter().position(|c| *c == circuit);
+        !number.is_some_and(|n| fed.iter().any(|&f| usize::from(f) == n))
+    }
+
+    /// What look mode says about the structure at `p`: its description,
+    /// or, while it's on a circuit with no power, its unpowered one.
+    pub fn structure_description(&self, p: Pos) -> Option<&str> {
+        let structure = self.structure_at(p)?;
+        let unpowered = structure
+            .unpowered_description
+            .as_deref()
+            .filter(|_| self.is_unpowered(p));
+        Some(unpowered.unwrap_or(&structure.description))
+    }
+
     /// Every material in this game, in the order tiles refer to them.
     pub fn materials(&self) -> &[Material] {
         self.content.materials()
@@ -396,30 +780,282 @@ impl World {
     /// moves forward (decision D7). An action that fails, like bumping a
     /// wall, costs no time.
     pub fn apply(&mut self, command: Command) -> Vec<Event> {
-        // A blacked-out player can't do anything.
-        if !self.is_conscious() {
+        let fed_before = self.fed_circuits();
+        // A blacked-out player can only wake up.
+        let mut events = if self.is_conscious() {
+            self.act(command)
+        } else if command == Command::WakeUp {
+            self.wake_up()
+        } else {
             return Vec::new();
-        }
-        let events = match command {
+        };
+        events.extend(self.newly_fed(&fed_before));
+        events.extend(self.remember_carried());
+        self.refresh_view();
+        events
+    }
+
+    /// A `Powered` event for each circuit fed now that wasn't fed in
+    /// `before` (D66), with how many lights on it come on.
+    fn newly_fed(&self, before: &[u16]) -> Vec<Event> {
+        let names = self.content.circuits();
+        let fed = self
+            .fed_circuits()
+            .into_iter()
+            .filter(|c| !before.contains(c));
+        fed.map(|circuit| {
+            let name = names.get(usize::from(circuit)).copied();
+            let on_it = |p: &Pos| {
+                let s = self.structure_at(*p);
+                s.is_some_and(|s| s.light > 0 && s.circuit.as_deref() == name)
+            };
+            let lights = self.map.positions().filter(on_it).count();
+            Event::Powered {
+                circuit,
+                lights: u16::try_from(lights).unwrap_or(u16::MAX),
+            }
+        })
+        .collect()
+    }
+
+    /// Does `command` for a player who's awake.
+    fn act(&mut self, command: Command) -> Vec<Event> {
+        match command {
             Command::Move(dir) => self.walk(dir),
             Command::Climb(way) => self.climb(way),
             Command::Interact { at, action } => self.interact(at, action),
             Command::Drop(path) => self.drop_item(path),
+            Command::Craft(craft) => self.craft(craft),
+            Command::Store { item, into } => self.store(item, into),
+            Command::Power { item, act } => self.power(item, act),
+            Command::Dress(dress) => self.dress(dress),
             Command::Wait => {
                 let mut events = vec![Event::Waited];
                 self.pass_time(WAIT_SECONDS, &mut events);
                 events
             }
+            // Already awake: nothing to do.
+            Command::WakeUp => Vec::new(),
+        }
+    }
+
+    /// Where you'd come to after blacking out (decision D63): the first
+    /// free tile around the first furniture that revives (your stasis
+    /// chamber), looking around each of its tiles in turn. `None` if
+    /// there's no such furniture left, or nowhere free around it.
+    pub fn wake_spot(&self) -> Option<(Pos, u16)> {
+        let kinds = self.content.furniture();
+        let revives = |p: &&Piece| kinds.get(usize::from(p.kind)).is_some_and(|k| k.revives);
+        let piece = self.furniture.pieces().iter().find(revives)?;
+        let kind = &kinds[usize::from(piece.kind)];
+        let around = piece.tiles(kind).flat_map(|t| Dir::ALL.map(|d| t.step(d)));
+        let mut free = around.filter(|&p| self.can_stand_at(p));
+        free.next().map(|p| (p, piece.kind))
+    }
+
+    /// Whether you're within reach of furniture that revives you, like your
+    /// stasis chamber: the lifepod's emergency air line and heater keep you
+    /// breathing and warm there, however thin or cold the air around it
+    /// (decisions D15, D63). It's enough to come round and recover, not to
+    /// live on.
+    fn beside_lifepod(&self) -> bool {
+        self.beside_furniture(|k| u32::from(k.revives)) > 0
+    }
+
+    /// The most `what` gives of any furniture standing on or around the
+    /// player's tile, or 0: whether a lifepod is beside them, or how fast
+    /// one refills a suit's canister.
+    fn beside_furniture(&self, what: impl Fn(&FurnitureType) -> u32) -> u32 {
+        // The tiles around you, seen or not: an air line doesn't need
+        // light. (What you can see isn't worked out again until a command
+        // ends, and waking up moves you partway through one.)
+        let kinds = self.content.furniture();
+        let around = std::iter::once(self.player).chain(Dir::ALL.map(|d| self.player.step(d)));
+        around
+            .filter_map(|p| self.furniture.at(&self.map, p))
+            .filter_map(|piece| kinds.get(usize::from(piece.kind)))
+            .map(what)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Comes to beside your stasis chamber, breath and warmth restored and
+    /// everything you had still on you, after being out for
+    /// [`WAKE_SECONDS`]; or nothing, if nothing can revive you.
+    fn wake_up(&mut self) -> Vec<Event> {
+        let Some((at, beside)) = self.wake_spot() else {
+            return Vec::new();
         };
-        self.refresh_view();
+        self.player = at;
+        self.breath = BREATH_FULL;
+        self.warmth = WARMTH_FULL;
+        let mut while_out = Vec::new();
+        self.pass_time(WAKE_SECONDS, &mut while_out);
+        // Out cold, you heard none of the ship's noises; anything else (air
+        // hissing out, a light gone flat) you notice as you come to.
+        let noticed = while_out
+            .into_iter()
+            .filter(|e| !matches!(e, Event::Ambient(_)));
+        std::iter::once(Event::WokeUp { beside })
+            .chain(noticed)
+            .collect()
+    }
+
+    /// Adds every kind of item the player wears or carries now to the
+    /// kinds they've ever carried. Done after every command, since that's
+    /// the only way anything comes into your pockets. Returns an
+    /// `Inspired` event for each new kind that taught them crafts.
+    fn remember_carried(&mut self) -> Vec<Event> {
+        let carried = self.carried().into_iter().map(|(_, item)| item.kind);
+        let now: Vec<u16> = self.worn.iter().map(|i| i.kind).chain(carried).collect();
+        now.into_iter()
+            .filter_map(|kind| self.remember_kind(kind))
+            .collect()
+    }
+
+    /// Adds item type number `kind` to the kinds ever carried, if it's
+    /// new, with an `Inspired` event if that taught any crafts.
+    fn remember_kind(&mut self, kind: u16) -> Option<Event> {
+        // `binary_search` on a sorted list finds a value, or says where it
+        // would go (`Err(place)`), which keeps the list in order. `.err()?`
+        // stops here if it's already there.
+        let place = self.carried_kinds.binary_search(&kind).err()?;
+        let known = self.known_crafts().len();
+        self.carried_kinds.insert(place, kind);
+        let crafts = self.known_crafts().len() - known;
+        (crafts > 0).then_some(Event::Inspired { item: kind, crafts })
+    }
+
+    /// Whether the player has ever worn or carried an item of type number
+    /// `kind`.
+    pub fn has_carried(&self, kind: u16) -> bool {
+        self.carried_kinds.binary_search(&kind).is_ok()
+    }
+
+    /// The crafts the player knows, by number, in list order: those whose
+    /// every ingredient they've carried at some time.
+    pub fn known_crafts(&self) -> Vec<u16> {
+        (0..)
+            .zip(self.content.crafts())
+            .filter(|(_, craft)| self.knows(craft))
+            .map(|(number, _)| number)
+            .collect()
+    }
+
+    /// Whether the player has carried every kind of item `craft` uses.
+    fn knows(&self, craft: &Craft) -> bool {
+        craft.uses.iter().all(|used| {
+            self.content
+                .item_type_index(&used.item)
+                .is_some_and(|kind| self.has_carried(kind))
+        })
+    }
+
+    /// Why craft number `craft` can't be made now, if it can't: there's no
+    /// such craft, the player doesn't know it, a tool falls short, or they
+    /// don't have enough of something it uses at hand (in their pockets or
+    /// furniture within reach), in that order.
+    pub fn craft_blocked(&self, craft: u16) -> Option<Blocked> {
+        let Some(craft) = self.content.crafts().get(usize::from(craft)) else {
+            return Some(Blocked::NotPossible);
+        };
+        if !self.knows(craft) {
+            return Some(Blocked::NotKnown);
+        }
+        interact::short_of(self, &craft.needs, self.craft_seconds(craft))
+            .or_else(|| self.ingredients(&craft.uses).err())
+    }
+
+    /// The furniture within reach that speeds crafts up the most, if any
+    /// does: a workbench (decision D71).
+    pub fn workbench(&self) -> Option<&FurnitureType> {
+        let kinds = self.content.furniture();
+        let pieces = self.furniture.pieces();
+        self.pieces_in_reach()
+            .into_iter()
+            .filter_map(|(number, _)| kinds.get(usize::from(pieces[number].kind)))
+            .filter(|kind| kind.crafting_speed_percent > 0)
+            .max_by_key(|kind| kind.crafting_speed_percent)
+    }
+
+    /// How long `craft` takes here, in seconds: its own time, or less at a
+    /// workbench, which divides it by its speed (200% halves it), rounded
+    /// up. Its tools work, and draw power, only for this long.
+    pub fn craft_seconds(&self, craft: &Craft) -> u32 {
+        let Some(bench) = self.workbench() else {
+            return craft.seconds;
+        };
+        let speed = u64::from(bench.crafting_speed_percent);
+        // u64, so a long craft times 100 can't overflow; the result is
+        // never more than the craft's own time, so it fits back in a u32.
+        let seconds = (u64::from(craft.seconds) * 100).div_ceil(speed);
+        u32::try_from(seconds).unwrap_or(craft.seconds)
+    }
+
+    /// Makes something by craft number `number`, if nothing blocks it: the
+    /// craft's time passes, its items are used up, and what it makes goes
+    /// into your pockets, or falls at your feet if there's no room.
+    fn craft(&mut self, number: u16) -> Vec<Event> {
+        if let Some(blocked) = self.craft_blocked(number) {
+            return vec![Event::CannotCraft {
+                craft: number,
+                blocked,
+            }];
+        }
+        let craft = self.content.crafts()[usize::from(number)].clone();
+        // Worked out before time passes: the workbench is beside you now.
+        let seconds = self.craft_seconds(&craft);
+        let ingredients = self.ingredients(&craft.uses).expect("craft was checked");
+        let mut events = Vec::new();
+        self.pass_time(u64::from(seconds), &mut events);
+        if !self.is_conscious() {
+            return events;
+        }
+        let tools: Vec<(String, u8)> = craft.needs.clone().into_iter().collect();
+        self.draw_power(&tools, seconds);
+        let used = self.use_items(ingredients);
+        let made = self.make(&craft, &used);
+        let ctx = ItemContext {
+            types: self.content.item_types(),
+            materials: self.content.materials(),
+        };
+        let crafted = |item| Event::Crafted {
+            craft: number,
+            item,
+        };
+        let (left, stowed) = stow_all(&mut self.worn, made, ctx, crafted);
+        events.extend(stowed);
+        events.extend(self.drop_at(self.player, left));
         events
+    }
+
+    /// The items `craft` makes: of the made item's own material, or of
+    /// the first item `used` if the craft says so.
+    fn make(&self, craft: &Craft, used: &[Item]) -> Vec<Item> {
+        let types = self.content.item_types();
+        let kind = self
+            .content
+            .item_type_index(&craft.makes)
+            .expect("crafts make real items");
+        let own = &types[usize::from(kind)].material;
+        let material = match (craft.material, used.first()) {
+            (CraftMaterial::FromUsed, Some(first)) => first.material,
+            _ => self
+                .content
+                .material_index(own)
+                .expect("items are made of real materials"),
+        };
+        let one = Item::new(kind, material, types);
+        vec![one; craft.count as usize]
     }
 
     fn walk(&mut self, dir: Dir) -> Vec<Event> {
         let target = self.player.step(dir);
         match self.map.get(target) {
             None => vec![Event::BlockedByEdge],
-            Some(tile) if !tile.is_walkable() => self.bump(target, tile),
+            Some(tile) if !tile.is_walkable() || self.furniture_in_the_way(target) => {
+                self.bump(target, tile)
+            }
             Some(_) => {
                 self.player = target;
                 let mut events = vec![Event::Moved { to: target }];
@@ -436,17 +1072,25 @@ impl World {
 
     /// Walking into the solid `tile` at `at`: does the first action marked
     /// `on_bump` that can be done there (walking into a shut door opens
-    /// it), or else bumps into it, which costs no time.
+    /// it), or else bumps into it, which costs no time. A pressure door
+    /// held shut by its breach interlock says so instead (D65), since
+    /// "you bump into it" wouldn't tell you why it won't open.
     fn bump(&mut self, at: Pos, tile: Tile) -> Vec<Event> {
-        let chosen = (0..)
-            .zip(self.content.actions())
-            .find(|&(number, action)| {
-                action.on_bump && interact::blocked(self, at, number).is_none()
-            })
-            .map(|(number, _)| number);
-        match chosen {
-            Some(action) => self.interact(at, action),
-            None => vec![Event::Bumped { at, tile }],
+        let on_bump = (0..).zip(self.content.actions()).filter(|(_, a)| a.on_bump);
+        let reasons: Vec<(u16, Option<Blocked>)> = on_bump
+            .map(|(number, _)| (number, interact::blocked(self, at, number)))
+            .collect();
+        let can_do = reasons.iter().find(|(_, blocked)| blocked.is_none());
+        let held = reasons
+            .iter()
+            .find(|(_, blocked)| *blocked == Some(Blocked::Interlocked));
+        match (can_do, held) {
+            (Some(&(action, _)), _) => self.interact(at, action),
+            (None, Some(&(action, _))) => vec![Event::Unable {
+                action,
+                blocked: Blocked::Interlocked,
+            }],
+            (None, None) => vec![Event::Bumped { at, tile }],
         }
     }
 
@@ -463,6 +1107,7 @@ impl World {
         match effect {
             Effect::Recipe => self.follow_recipe(at, action),
             Effect::PickUp => self.pick_up(at, seconds),
+            Effect::TakeOut => self.take_out(at, seconds),
         }
     }
 
@@ -474,43 +1119,322 @@ impl World {
     /// same material (an aluminium door cut open leaves an aluminium frame),
     /// or of the first item used (a crack patched with steel scrap).
     fn follow_recipe(&mut self, at: Pos, action: u16) -> Vec<Event> {
-        let was = self.map.structure_index(at).unwrap_or(0);
         let id = &self.content.actions()[usize::from(action)].id;
         let recipe = self
             .recipe_for(id, at)
             .cloned()
             .expect("interact checked there's a recipe");
-        let mut events = Vec::new();
+        // Which tools do the work, worked out before it changes anything.
+        let rule = &self.content.actions()[usize::from(action)];
+        let tools = interact::tools_used(self, at, rule);
+        let ingredients = self.ingredients(&recipe.uses).expect("recipe was checked");
+        // An airlock door whose partner is open cycles first (D69).
+        let mut events = self.cycle_airlock(at, action);
+        if !self.is_conscious() {
+            return events;
+        }
         self.pass_time(u64::from(recipe.seconds), &mut events);
         if !self.is_conscious() {
             return events;
         }
-        let used = self.use_up(&recipe);
+        self.draw_power(&tools, recipe.seconds);
+        let used = self.use_items(ingredients);
+        // The done line comes after everything heard while working, so
+        // it's what the log ends on (then anything that fell).
+        match &recipe.to {
+            Some(to) => {
+                let was = self.transform(at, to, &recipe, &used);
+                events.push(Event::Transformed { at, action, was });
+            }
+            None => events.extend(self.take_away(at, action)),
+        }
+        let given = self.roll_gives(&recipe);
+        let drop = if self.can_stand_at(at) {
+            at
+        } else {
+            self.player
+        };
+        events.extend(self.drop_at(drop, given));
+        events
+    }
+
+    /// Before the airlock door at `at` opens onto a breach, the other open
+    /// doors of its airlock shut, each by its own closing recipe and in its
+    /// time (D69). Nothing happens if it can open as it is.
+    fn cycle_airlock(&mut self, at: Pos, action: u16) -> Vec<Event> {
+        let rule = &self.content.actions()[usize::from(action)];
+        let mut events = Vec::new();
+        let Some(limit) = airlock::opening_limit(self, at, rule) else {
+            return events;
+        };
+        if !airlock::bleeds(&self.map.survey(), at, limit) {
+            return events;
+        }
+        for (partner, recipe) in airlock::partners_to_shut(self, at, limit) {
+            self.pass_time(u64::from(recipe.seconds), &mut events);
+            if !self.is_conscious() {
+                return events;
+            }
+            let to = recipe.to.as_deref().unwrap_or_default();
+            self.transform(partner, to, &recipe, &[]);
+            events.push(Event::Cycled { at: partner });
+        }
+        events
+    }
+
+    /// Turns the tile at `at` into the structure `to`: of the same
+    /// material, or of the first item `used` if the recipe says so.
+    /// Returns the number of the structure it was.
+    fn transform(&mut self, at: Pos, to: &str, recipe: &Recipe, used: &[Item]) -> u16 {
+        let was = self.map.structure_index(at).unwrap_or(0);
         if recipe.material == RecipeMaterial::FromUsed
             && let Some(first) = used.first()
         {
             self.map.set_material(at, first.material);
         }
-        let to = self.structure_index_of(&recipe.to);
+        let to = self.structure_index_of(to);
         let tile = self.structures()[usize::from(to)].tile();
         self.map.place(at, to, tile);
-        // Last, after everything heard while working, so it's the line the
-        // log ends on.
-        events.push(Event::Transformed { at, action, was });
+        was
+    }
+
+    /// Takes away the furniture at `at` (which the recipe checked is
+    /// there), spilling what was inside it on the floor.
+    fn take_away(&mut self, at: Pos, action: u16) -> Vec<Event> {
+        let kinds = self.content.furniture();
+        let piece = self.furniture.remove_at(&self.map, at, kinds);
+        let (was, inside) = piece.map(|p| (p.kind, p.contents)).unwrap_or_default();
+        let mut events = vec![Event::Removed { at, action, was }];
+        events.extend(self.drop_at(at, inside));
         events
     }
 
-    /// Takes the items `recipe` uses out of the player's pockets.
-    fn use_up(&mut self, recipe: &Recipe) -> Vec<Item> {
-        let mut used = Vec::new();
-        for needed in &recipe.uses {
+    /// What `recipe` gives this time: every item it lists, in the material
+    /// it says (or the item's own), as many as it says or as the salvage
+    /// dice roll for a range.
+    fn roll_gives(&mut self, recipe: &Recipe) -> Vec<Item> {
+        let mut given = Vec::new();
+        for give in &recipe.gives {
+            let types = self.content.item_types();
             let kind = self
-                .item_type_index(&needed.item)
-                .expect("recipes name real items");
-            let count = usize::try_from(needed.count).unwrap_or(usize::MAX);
-            used.extend(item::take_kind(&mut self.worn, kind, count));
+                .content
+                .item_type_index(&give.item)
+                .expect("recipes give real items");
+            let material_id = give
+                .material
+                .as_deref()
+                .unwrap_or(&types[usize::from(kind)].material);
+            let material = self
+                .content
+                .material_index(material_id)
+                .expect("recipes give real materials");
+            let (least, most) = give.count.range();
+            let count = least + self.salvage_rng.below(most - least + 1);
+            let one = Item::new(kind, material, types);
+            given.extend(std::iter::repeat_n(one, count as usize));
+        }
+        given
+    }
+
+    /// Lays `items` on the floor at `at`, one `Fell` event each.
+    fn drop_at(&mut self, at: Pos, items: Vec<Item>) -> Vec<Event> {
+        let events = items.iter().map(|item| Event::Fell(item.id())).collect();
+        self.floor_items
+            .extend(items.into_iter().map(|item| FloorItem { at, item }));
+        events
+    }
+
+    /// Resolve the ingredients before work begins, while the same lockers
+    /// that were available in the preview are still within reach.
+    pub(crate) fn ingredients(&self, uses: &[Use]) -> Result<Vec<(Stock, usize)>, Blocked> {
+        if uses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stock: Vec<_> = self
+            .carried()
+            .into_iter()
+            .map(|(_, item)| Stock {
+                piece: None,
+                item: item.id(),
+            })
+            .collect();
+        for (piece, _) in self.pieces_in_reach() {
+            let pile = &self.furniture.pieces()[piece].contents;
+            stock.extend(pile.iter().map(|item| Stock {
+                piece: Some(piece),
+                item: item.id(),
+            }));
+        }
+        ingredients::plan(&self.content, uses, &stock)
+    }
+
+    /// Consume the reserved kinds and materials from their original sources.
+    fn use_items(&mut self, plan: Vec<(Stock, usize)>) -> Vec<Item> {
+        let mut used = Vec::new();
+        for (stock, count) in plan {
+            let wanted = |item: &Item| item.id() == stock.item;
+            let taken = match stock.piece {
+                None => item::take_matching(&mut self.worn, count, wanted),
+                Some(piece) => {
+                    let pile = self
+                        .furniture
+                        .number_mut(piece)
+                        .expect("reserved locker exists");
+                    item::take_from_pile(&mut pile.contents, count, wanted)
+                }
+            };
+            used.extend(taken);
         }
         used
+    }
+
+    /// The tiles you can reach into: your own, and those right around it
+    /// that you can see (see [`REACH`]).
+    fn tiles_in_reach(&self) -> Vec<Pos> {
+        let around = Dir::ALL.map(|dir| self.player.step(dir));
+        std::iter::once(self.player)
+            .chain(around)
+            .filter(|&p| self.is_visible(p))
+            .collect()
+    }
+
+    /// The furniture you can reach into: each piece's number (its place in
+    /// the world's list) and the first of its tiles in reach, in the order
+    /// [`World::tiles_in_reach`] finds them. A piece two tiles long beside
+    /// you is found once.
+    fn pieces_in_reach(&self) -> Vec<(usize, Pos)> {
+        let mut found: Vec<(usize, Pos)> = Vec::new();
+        for p in self.tiles_in_reach() {
+            if let Some(number) = self.furniture.number_at(&self.map, p)
+                && found.iter().all(|&(seen, _)| seen != number)
+            {
+                found.push((number, p));
+            }
+        }
+        found
+    }
+
+    /// Where to reach into each container (furniture that holds things,
+    /// like a locker) within reach: one tile of each, nearest first.
+    pub fn containers_in_reach(&self) -> Vec<Pos> {
+        let kinds = self.content.furniture();
+        let pieces = self.furniture.pieces();
+        self.pieces_in_reach()
+            .into_iter()
+            .filter(|&(number, _)| kinds[usize::from(pieces[number].kind)].holds_ml > 0)
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    /// Everything inside the furniture within reach.
+    fn items_in_reach(&self) -> Vec<&Item> {
+        let inside = self.inside_in_reach().into_iter();
+        inside.map(|(_, item)| item).collect()
+    }
+
+    /// How many items of type number `kind` the player has at hand: in
+    /// their pockets or in furniture within reach. With a `tag`, only those
+    /// made of a material with that tag count.
+    pub fn count_at_hand(&self, kind: u16, tag: Option<&str>) -> u32 {
+        let wanted = wanted_items(self.content.materials(), kind, tag);
+        let carried = self.carried().into_iter().map(|(_, item)| item);
+        let n = carried
+            .chain(self.items_in_reach())
+            .filter(|item| wanted(item))
+            .count();
+        u32::try_from(n).unwrap_or(u32::MAX)
+    }
+
+    /// Why the carried item at `path` can't go into the furniture at
+    /// `into`, if it can't: you can't see it, it's out of reach, there's no
+    /// such item or nothing there that holds things, or there's no room
+    /// left inside, in that order.
+    pub fn store_blocked(&self, path: ItemPath, into: Pos) -> Option<Blocked> {
+        if !self.is_visible(into) {
+            return Some(Blocked::CantSee);
+        }
+        if !self.player.steps_to(into).is_some_and(|d| d <= REACH) {
+            return Some(Blocked::TooFar { reach: REACH });
+        }
+        let item = item::get(&self.worn, path);
+        let piece = self.furniture_at(into);
+        let kind = self.furniture_kind_at(into);
+        match (item, piece, kind) {
+            (Some(item), Some(piece), Some(kind)) if kind.holds_ml > 0 => {
+                let ctx = self.item_context();
+                let inside: u64 = piece.contents.iter().map(|i| ctx.volume_ml(i)).sum();
+                let room = inside + ctx.volume_ml(item) <= u64::from(kind.holds_ml);
+                (!room).then_some(Blocked::Full)
+            }
+            _ => Some(Blocked::NotPossible),
+        }
+    }
+
+    /// Puts the carried item at `path` into furniture or another pocket.
+    fn store(&mut self, path: ItemPath, into: Place) -> Vec<Event> {
+        match into {
+            Place::Furniture(at) => self.store_in_furniture(path, at),
+            Place::Pocket { worn, pocket } => self.move_to_pocket(path, worn, pocket),
+        }
+    }
+
+    /// Why the carried item at `path` can't go into pocket number `pocket`
+    /// of worn item number `worn`, if it can't: there's no such item or
+    /// pocket, or it's already in that pocket (`NotPossible`), or it
+    /// doesn't fit beside what's there (`Full`) (decision D62).
+    pub fn pocket_blocked(&self, path: ItemPath, worn: usize, pocket: usize) -> Option<Blocked> {
+        let ctx = self.item_context();
+        let item = item::get(&self.worn, path);
+        let wearing = self.worn.get(worn);
+        let pocket_type =
+            wearing.and_then(|w| ctx.types[usize::from(w.kind)].pockets().get(pocket));
+        let elsewhere = (path.worn, path.pocket) != (worn, pocket);
+        match (item, wearing, pocket_type) {
+            (Some(item), Some(wearing), Some(pocket_type)) if elsewhere => {
+                let fits = ctx.fits(pocket_type, &wearing.pockets[pocket], item);
+                (!fits).then_some(Blocked::Full)
+            }
+            _ => Some(Blocked::NotPossible),
+        }
+    }
+
+    /// Moves the carried item at `path` into pocket number `pocket` of
+    /// worn item number `worn`, if nothing blocks it.
+    fn move_to_pocket(&mut self, path: ItemPath, worn: usize, pocket: usize) -> Vec<Event> {
+        if let Some(blocked) = self.pocket_blocked(path, worn, pocket) {
+            return vec![Event::CannotStore(blocked)];
+        }
+        // `pocket_blocked` checked the item and the pocket are there, and
+        // they're different pockets, so taking the item out first leaves
+        // the destination where it was.
+        let item = item::take(&mut self.worn, path).expect("checked");
+        let mut events = vec![Event::Pocketed {
+            item: item.id(),
+            worn,
+            pocket,
+        }];
+        self.worn[worn].pockets[pocket].push(item);
+        self.pass_time(POCKET_SECONDS, &mut events);
+        events
+    }
+
+    /// Puts the carried item at `path` into the furniture at `into`, if
+    /// nothing blocks it.
+    fn store_in_furniture(&mut self, path: ItemPath, into: Pos) -> Vec<Event> {
+        if let Some(blocked) = self.store_blocked(path, into) {
+            return vec![Event::CannotStore(blocked)];
+        }
+        // `store_blocked` checked both are there. The two borrows are of
+        // different fields of `self`, so Rust allows them together.
+        let piece = self.furniture.at_mut(&self.map, into).expect("checked");
+        let item = item::take(&mut self.worn, path).expect("checked");
+        let mut events = vec![Event::Stored {
+            item: item.id(),
+            into: piece.kind,
+        }];
+        piece.contents.push(item);
+        self.pass_time(STORE_SECONDS, &mut events);
+        events
     }
 
     /// The index of the structure with this id. Recipes are checked on load
@@ -521,28 +1445,400 @@ impl World {
             .expect("recipes name real structures")
     }
 
-    /// The recipe for the action with id `action` on whatever structure is
-    /// at `at`, if there is one.
+    /// The recipe for the action with id `action` at `at`, if there is
+    /// one: for the furniture standing there first, then for the structure
+    /// (so a crate on a doorframe doesn't hide the frame's repair).
     pub fn recipe_for(&self, action: &str, at: Pos) -> Option<&Recipe> {
-        let structure = self.structure_at(at)?;
-        self.content
-            .recipes()
-            .iter()
-            .find(|r| r.action == action && r.from == structure.id)
+        let recipes = self.content.recipes();
+        let for_action = || recipes.iter().filter(move |r| r.action == action);
+        let furniture = self.furniture_kind_at(at).map(|k| k.id.as_str());
+        let structure = self.structure_at(at).map(|s| s.id.as_str());
+        let on_furniture =
+            furniture.and_then(|k| for_action().find(|r| r.furniture.as_deref() == Some(k)));
+        on_furniture.or_else(|| {
+            let structure = structure?;
+            for_action().find(|r| r.from.as_deref() == Some(structure))
+        })
     }
 
-    /// The best level of `quality` among everything the player wears or
-    /// carries, or 0 with nothing that has it. A tool works from any
-    /// pocket (decision D38).
+    /// The best level of `quality` among everything at hand, or 0 with
+    /// nothing that has it, whatever the charge of their cells. A tool
+    /// works from any pocket (decision D38), or from a locker beside you
+    /// (D57).
     pub fn tool_level(&self, quality: &str) -> u8 {
-        let carried = self.carried().into_iter().map(|(_, item)| item);
-        self.worn
-            .iter()
-            .chain(carried)
-            .filter_map(|item| self.item_types().get(usize::from(item.kind)))
-            .filter_map(|kind| kind.qualities.get(quality).copied())
+        self.at_hand()
+            .into_iter()
+            .map(|(_, item)| self.level_of(item, quality))
             .max()
             .unwrap_or(0)
+    }
+
+    /// The charge `item` can draw on and the most its cell holds, in
+    /// joules: a power cell's own, or that of the cell in something that
+    /// runs on one. `None` for anything else, and for something with no
+    /// cell in it (decision D59).
+    pub fn charge(&self, item: &Item) -> Option<(u32, u32)> {
+        power::charge(item, self.item_types())
+    }
+
+    /// The level of `quality` that `item` has, or 0.
+    fn level_of(&self, item: &Item, quality: &str) -> u8 {
+        let kind = self.item_types().get(usize::from(item.kind));
+        kind.and_then(|k| k.qualities.get(quality).copied())
+            .unwrap_or(0)
+    }
+
+    /// Everything at hand, with where it is: what you wear, what you
+    /// carry, and what's in furniture within reach.
+    pub(crate) fn at_hand(&self) -> Vec<(Spot, &Item)> {
+        let worn = (0..).zip(&self.worn).map(|(i, item)| (Spot::Worn(i), item));
+        let carried = self.carried().into_iter();
+        let carried = carried.map(|(path, item)| (Spot::Carried(path), item));
+        let pieces = self.furniture.pieces();
+        let inside = self.pieces_in_reach().into_iter().flat_map(|(piece, _)| {
+            let contents = (0..).zip(&pieces[piece].contents);
+            contents.map(move |(index, item)| (Spot::Inside { piece, index }, item))
+        });
+        worn.chain(carried).chain(inside).collect()
+    }
+
+    /// The things at hand with at least `level` of `quality`, charged or
+    /// not, with where they are.
+    pub(crate) fn tools(&self, quality: &str, level: u8) -> Vec<(Spot, &Item)> {
+        self.at_hand()
+            .into_iter()
+            .filter(|(_, item)| self.level_of(item, quality) >= level)
+            .collect()
+    }
+
+    /// Takes the energy for `levels` of tool work lasting `seconds` out of
+    /// the cells of the tools that do it (decision D59). For each level, a
+    /// tool that needs no cell does it if there is one; otherwise the
+    /// first whose cell covers the work pays. A tool doing two of them
+    /// pays once.
+    fn draw_power(&mut self, levels: &[(String, u8)], seconds: u32) {
+        let types = self.content.item_types();
+        let mut paying: Vec<Spot> = Vec::new();
+        for (quality, level) in levels {
+            let tools = self.tools(quality, *level);
+            let free = tools
+                .iter()
+                .any(|(_, t)| power::needed_j(t, types, seconds) == 0);
+            let payer = tools
+                .iter()
+                .find(|(_, t)| power::can_run(t, types, seconds));
+            if let Some(&(spot, _)) = payer.filter(|_| !free)
+                && !paying.contains(&spot)
+            {
+                paying.push(spot);
+            }
+        }
+        for spot in paying {
+            let item = item_at_mut(&mut self.worn, &mut self.furniture, spot);
+            if let Some(item) = item {
+                power::draw(item, self.content.item_types(), seconds);
+            }
+        }
+    }
+
+    /// Loads, unloads or switches `gear` (D59, D67). Anything that can't
+    /// be done costs no time.
+    fn power(&mut self, gear: Gear, act: PowerAct) -> Vec<Event> {
+        let done = match act {
+            PowerAct::Reload => self.reload(gear),
+            PowerAct::Unload => self.unload(gear),
+            PowerAct::Switch => self.switch(gear),
+        };
+        match done {
+            Ok((mut events, seconds)) => {
+                self.pass_time(seconds, &mut events);
+                events
+            }
+            Err(blocked) => vec![Event::CannotPower(blocked)],
+        }
+    }
+
+    /// The item `gear` names, if it's there.
+    fn gear(&self, gear: Gear) -> Option<&Item> {
+        match gear {
+            Gear::Worn(i) => self.worn.get(i),
+            Gear::Carried(path) => item::get(&self.worn, path),
+        }
+    }
+
+    /// The same, to change.
+    fn gear_mut(&mut self, gear: Gear) -> Option<&mut Item> {
+        match gear {
+            Gear::Worn(i) => self.worn.get_mut(i),
+            Gear::Carried(path) => item::get_mut(&mut self.worn, path),
+        }
+    }
+
+    /// The gear and its type, if it has a cell or canister slot.
+    fn powered_at(&self, gear: Gear) -> Result<(&Item, &ItemType), Blocked> {
+        let item = self.gear(gear).ok_or(Blocked::NotPossible)?;
+        let kind = &self.item_types()[usize::from(item.kind)];
+        kind.slot_takes()
+            .map(|_| (item, kind))
+            .ok_or(Blocked::NotPossible)
+    }
+
+    /// Loads the fullest carried cell (or canister) that `gear` takes into
+    /// it, if it's fuller than the one there; the old one goes into a
+    /// pocket, or falls at your feet. Returns the events and the time.
+    fn reload(&mut self, mut gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
+        let (item, kind) = self.powered_at(gear)?;
+        let types = self.content.item_types();
+        let now = item.cell.as_ref().map(|c| c.fill(types));
+        // `rev` then `max_by_key`: the first of the fullest, since
+        // `max_by_key` keeps the last of equals.
+        let fullest = self
+            .carried()
+            .into_iter()
+            .filter(|(_, c)| kind.accepts(&types[usize::from(c.kind)]))
+            .rev()
+            .max_by_key(|(_, c)| c.fill(types))
+            .filter(|(_, c)| now.is_none_or(|was| c.fill(types) > was))
+            .map(|(cell_path, _)| cell_path);
+        let cell_path = fullest.ok_or(Blocked::NoFullerCell)?;
+        let cell = item::take(&mut self.worn, cell_path).ok_or(Blocked::NotPossible)?;
+        // Taking the cell out of the same pocket, before the item, moves
+        // the item up one.
+        if let Gear::Carried(path) = &mut gear
+            && (cell_path.worn, cell_path.pocket) == (path.worn, path.pocket)
+            && cell_path.index < path.index
+        {
+            path.index -= 1;
+        }
+        let types = self.content.item_types();
+        let is_canister = types[usize::from(cell.kind)].canister.is_some();
+        let fill = if is_canister {
+            cell.o2_ml
+        } else {
+            u32::try_from(power::kj(u64::from(cell.charge_j))).unwrap_or(u32::MAX)
+        };
+        let item = self.gear_mut(gear).ok_or(Blocked::NotPossible)?;
+        let old = item.cell.replace(Box::new(cell));
+        let mut events = vec![Event::Reloaded {
+            item: item.id(),
+            fill,
+        }];
+        events.extend(self.pocket_or_drop(old.map(|c| *c)));
+        Ok((events, RELOAD_SECONDS))
+    }
+
+    /// Takes the cell (or canister) out of `gear` into a pocket, or at
+    /// your feet if there's no room, switching it off.
+    fn unload(&mut self, gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
+        self.powered_at(gear)?;
+        let item = self.gear_mut(gear).ok_or(Blocked::NotPossible)?;
+        let cell = item.cell.take().ok_or(Blocked::NoCell)?;
+        item.on = false;
+        let mut events = vec![Event::Unloaded(item.id())];
+        events.extend(self.pocket_or_drop(Some(*cell)));
+        Ok((events, UNLOAD_SECONDS))
+    }
+
+    /// Switches the light `gear` off, or on if its cell has charge.
+    fn switch(&mut self, gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
+        let types = self.content.item_types();
+        let item = match gear {
+            Gear::Worn(i) => self.worn.get_mut(i),
+            Gear::Carried(path) => item::get_mut(&mut self.worn, path),
+        };
+        let item = item.ok_or(Blocked::NotPossible)?;
+        if !power::is_switchable(item, types) {
+            return Err(Blocked::NotPossible);
+        }
+        if !item.on {
+            let (charge, _) = power::charge(item, types).ok_or(Blocked::NoCell)?;
+            if charge == 0 {
+                return Err(Blocked::Flat);
+            }
+        }
+        item.on = !item.on;
+        let events = vec![Event::Switched {
+            item: item.id(),
+            on: item.on,
+        }];
+        Ok((events, SWITCH_SECONDS))
+    }
+
+    /// Puts something on or takes something off (D61). Anything that
+    /// can't be done costs no time.
+    fn dress(&mut self, dress: Dress) -> Vec<Event> {
+        let done = match dress {
+            Dress::PutOn(at) => self.put_on(at),
+            Dress::TakeOff(index) => self.take_off(index),
+        };
+        match done {
+            Ok((mut events, seconds)) => {
+                self.pass_time(seconds, &mut events);
+                events
+            }
+            Err(blocked) => vec![Event::CannotDress(blocked)],
+        }
+    }
+
+    /// The item at `at`, if it's there: carried, or lying or inside
+    /// furniture within reach.
+    fn item_at(&self, at: ItemAt) -> Option<&Item> {
+        match at {
+            ItemAt::Carried(path) => item::get(&self.worn, path),
+            ItemAt::Floor(i) => {
+                let lying = self.floor_items.get(i)?;
+                self.in_reach(lying.at).then_some(&lying.item)
+            }
+            ItemAt::Inside { piece, index } => {
+                let reachable = self.pieces_in_reach().iter().any(|&(n, _)| n == piece);
+                let inside = &self.furniture.pieces().get(piece)?.contents;
+                inside.get(index).filter(|_| reachable)
+            }
+        }
+    }
+
+    /// Whether you can reach the tile at `p`: in sight, and within
+    /// [`REACH`] on your own deck.
+    fn in_reach(&self, p: Pos) -> bool {
+        self.is_visible(p) && self.player.steps_to(p).is_some_and(|d| d <= REACH)
+    }
+
+    /// Why the item at `at` can't be put on, if it can't: it isn't there
+    /// or isn't something you wear (`NotPossible`), or something you wear
+    /// already takes its slot (`Wearing`, naming it).
+    pub fn put_on_blocked(&self, at: ItemAt) -> Option<Blocked> {
+        let types = self.item_types();
+        let slot_of = |item: &Item| types[usize::from(item.kind)].wear.as_ref().map(|w| &w.slot);
+        let Some(slot) = self.item_at(at).and_then(slot_of) else {
+            return Some(Blocked::NotPossible);
+        };
+        let in_the_way = self.worn.iter().find(|w| slot_of(w) == Some(slot));
+        in_the_way.map(|w| Blocked::Wearing { item: w.kind })
+    }
+
+    /// Puts on the item at `at`, if nothing blocks it.
+    fn put_on(&mut self, at: ItemAt) -> Result<(Vec<Event>, u64), Blocked> {
+        if let Some(blocked) = self.put_on_blocked(at) {
+            return Err(blocked);
+        }
+        // `put_on_blocked` checked it's there.
+        let item = match at {
+            ItemAt::Carried(path) => item::take(&mut self.worn, path),
+            ItemAt::Floor(i) => Some(self.floor_items.remove(i).item),
+            ItemAt::Inside { piece, index } => {
+                let piece = self.furniture.number_mut(piece);
+                piece.map(|p| p.contents.remove(index))
+            }
+        };
+        let item = item.ok_or(Blocked::NotPossible)?;
+        let events = vec![Event::PutOn(item.id())];
+        self.worn.push(item);
+        Ok((events, PUT_ON_SECONDS))
+    }
+
+    /// Takes off worn item number `index` into a pocket, or at your feet.
+    fn take_off(&mut self, index: usize) -> Result<(Vec<Event>, u64), Blocked> {
+        if index >= self.worn.len() {
+            return Err(Blocked::NotPossible);
+        }
+        let item = self.worn.remove(index);
+        let mut events = vec![Event::TookOff(item.id())];
+        events.extend(self.pocket_or_drop(Some(item)));
+        Ok((events, TAKE_OFF_SECONDS))
+    }
+
+    /// Everything you could put on, with where it is: what you carry, then
+    /// what lies within reach, then what's in furniture within reach, if
+    /// it's something you wear. (What's in the way of wearing it is
+    /// [`World::put_on_blocked`].)
+    pub fn wearables_at_hand(&self) -> Vec<(ItemAt, &Item)> {
+        let wearable = |item: &Item| {
+            let kind = self.item_types().get(usize::from(item.kind));
+            kind.is_some_and(|k| k.wear.is_some())
+        };
+        let carried = self.carried().into_iter();
+        let carried = carried.map(|(path, item)| (ItemAt::Carried(path), item));
+        let lying = (0..).zip(&self.floor_items);
+        let lying = lying
+            .filter(|(_, f)| self.in_reach(f.at))
+            .map(|(i, f)| (ItemAt::Floor(i), &f.item));
+        carried
+            .chain(lying)
+            .chain(self.inside_in_reach())
+            .filter(|(_, item)| wearable(item))
+            .collect()
+    }
+
+    /// Everything inside furniture within reach, with where it is.
+    fn inside_in_reach(&self) -> Vec<(ItemAt, &Item)> {
+        let pieces = self.furniture.pieces();
+        self.pieces_in_reach()
+            .into_iter()
+            .flat_map(|(piece, _)| {
+                let contents = (0..).zip(&pieces[piece].contents);
+                contents.map(move |(index, item)| (ItemAt::Inside { piece, index }, item))
+            })
+            .collect()
+    }
+
+    /// Puts `item`, if there is one, in the first pocket it fits, or at
+    /// your feet if it fits none (with a `Fell` event).
+    fn pocket_or_drop(&mut self, item: Option<Item>) -> Vec<Event> {
+        let ctx = ItemContext {
+            types: self.content.item_types(),
+            materials: self.content.materials(),
+        };
+        let items = item.into_iter().collect();
+        let (left, _) = stow_all(&mut self.worn, items, ctx, Event::PickedUp);
+        self.drop_at(self.player, left)
+    }
+
+    /// One second of power (decision D59): every light that's on uses its
+    /// cell, wherever it is (one you wear or carry that goes out says so),
+    /// and every charger charges a cell inside it.
+    fn run_power(&mut self, events: &mut Vec<Event>) {
+        let types = self.content.item_types();
+        let kinds = self.content.furniture();
+        for item in &mut self.worn {
+            power::tick_lights(item, types, &mut |id| events.push(Event::WentOut(id)));
+        }
+        let mut off_screen = |_| {};
+        for lying in &mut self.floor_items {
+            power::tick_lights(&mut lying.item, types, &mut off_screen);
+        }
+        for piece in self.furniture.pieces_mut() {
+            for item in &mut piece.contents {
+                power::tick_lights(item, types, &mut off_screen);
+            }
+            let watts = kinds
+                .get(usize::from(piece.kind))
+                .map_or(0, |k| k.charges_w);
+            power::charge_one_second(&mut piece.contents, types, watts);
+            // Its air line refills the first canister inside that isn't
+            // full (D69). `any` stops at the first that takes some.
+            let ml = kinds
+                .get(usize::from(piece.kind))
+                .map_or(0, |k| k.refills_ml_per_s);
+            if ml > 0 {
+                let mut contents = piece.contents.iter_mut();
+                contents.any(|item| suit::refill_one_second(item, types, ml));
+            }
+        }
+        self.refill_worn_suit();
+    }
+
+    /// Beside furniture that refills canisters, its air line tops up the
+    /// canister of the sealed suit you wear (D69).
+    fn refill_worn_suit(&mut self) {
+        let ml = self.beside_furniture(|k| k.refills_ml_per_s);
+        let types = self.content.item_types();
+        let suit = self
+            .worn
+            .iter_mut()
+            .find(|w| suit::air_of(w, types).is_some());
+        if let Some(suit) = suit.filter(|_| ml > 0) {
+            suit::refill_one_second(suit, types, ml);
+        }
     }
 
     /// Picks up everything at `at` that fits in a pocket, one item at a
@@ -560,22 +1856,35 @@ impl World {
             types: self.content.item_types(),
             materials: self.content.materials(),
         };
-        let mut events = Vec::new();
-        let mut picked = 0;
-        for FloorItem { item, .. } in here {
-            let id = item.id();
-            match item::stow(&mut self.worn, item, ctx) {
-                Ok(()) => {
-                    picked += 1;
-                    events.push(Event::PickedUp(id));
-                }
-                Err(item) => {
-                    self.floor_items.push(FloorItem { at, item });
-                    events.push(Event::NoRoom(id));
-                }
-            }
+        let items = here.into_iter().map(|f| f.item).collect();
+        let (left, mut events) = stow_all(&mut self.worn, items, ctx, Event::PickedUp);
+        let picked = events.len() - left.len();
+        let left = left.into_iter().map(|item| FloorItem { at, item });
+        self.floor_items.extend(left);
+        self.pass_time(seconds_each * picked as u64, &mut events);
+        events
+    }
+
+    /// Takes everything out of the furniture at `at` that fits in a
+    /// pocket, one item at a time, taking `seconds_each` per item taken;
+    /// anything that doesn't fit stays inside.
+    fn take_out(&mut self, at: Pos, seconds_each: u64) -> Vec<Event> {
+        let ctx = ItemContext {
+            types: self.content.item_types(),
+            materials: self.content.materials(),
+        };
+        // `blocked` checked there's a piece here with something in it.
+        let piece = self.furniture.at_mut(&self.map, at);
+        let (from, inside) = piece
+            .map(|p| (p.kind, std::mem::take(&mut p.contents)))
+            .unwrap_or_default();
+        let took = |item| Event::TookOut { item, from };
+        let (left, mut events) = stow_all(&mut self.worn, inside, ctx, took);
+        let taken = events.len() - left.len();
+        if let Some(piece) = self.furniture.at_mut(&self.map, at) {
+            piece.contents = left;
         }
-        self.pass_time(seconds_each * picked, &mut events);
+        self.pass_time(seconds_each * taken as u64, &mut events);
         events
     }
 
@@ -601,7 +1910,7 @@ impl World {
     fn climb(&mut self, way: Vertical) -> Vec<Event> {
         let target = self.player.climb(way);
         let on_stairs = self.map.get(self.player).and_then(|t| t.climb) == Some(way);
-        if !on_stairs || !self.map.get(target).is_some_and(Tile::is_walkable) {
+        if !on_stairs || !self.can_stand_at(target) {
             return vec![Event::NoStairs { way }];
         }
         self.player = target;
@@ -634,6 +1943,7 @@ impl World {
             }
             self.breathe(events);
             self.keep_warm(events);
+            self.run_power(events);
             if !self.is_conscious() {
                 return;
             }
@@ -645,9 +1955,33 @@ impl World {
         }
     }
 
-    /// One second of breathing the air on the player's tile.
-    fn breathe(&mut self, events: &mut Vec<Event>) {
+    /// The oxygen you breathe this second from the air on your tile:
+    /// topped up beside your stasis chamber by its emergency air line.
+    fn ambient_o2(&self) -> u32 {
         let o2 = self.map.air(self.player).map_or(0, |mix| mix.o2);
+        if self.beside_lifepod() {
+            o2.max(body::SAFE_O2_PA)
+        } else {
+            o2
+        }
+    }
+
+    /// One second of breathing the air on the player's tile, or from the
+    /// canister of a sealed suit they wear if that air can't be breathed
+    /// (D67). The log says when the suit seals, and when it opens again
+    /// in air you can breathe (not when its canister runs dry).
+    fn breathe(&mut self, events: &mut Vec<Event>) {
+        let o2 = self.ambient_o2();
+        let fed = o2 < body::SAFE_O2_PA && self.breathe_from_suit(events);
+        if fed != self.suit_sealed && (fed || o2 >= body::SAFE_O2_PA) {
+            events.push(if fed {
+                Event::SuitSealed
+            } else {
+                Event::SuitOpened
+            });
+        }
+        self.suit_sealed = fed;
+        let o2 = if fed { body::SAFE_O2_PA } else { o2 };
         let before = self.breath;
         self.breath = body::breath_after(before, o2);
         let levels = body::breath_levels(before, self.breath);
@@ -655,6 +1989,32 @@ impl World {
         if before > 0 && self.breath == 0 {
             events.push(Event::BlackedOut(Cause::Air));
         }
+    }
+
+    /// One second sealed in a suit you wear, if it has air left: takes its
+    /// draw from the canister, with a warning as it passes each level.
+    /// Returns whether it fed you.
+    fn breathe_from_suit(&mut self, events: &mut Vec<Event>) -> bool {
+        let types = self.content.item_types();
+        let Some(worn) = self
+            .worn
+            .iter_mut()
+            .find(|w| suit::air_of(w, types).is_some())
+        else {
+            return false;
+        };
+        let capacity = suit::o2(worn, types).map_or(0, |(_, full)| full);
+        let draw = suit::air_of(worn, types).map_or(1, |a| a.ml_per_s.max(1));
+        let Some((before, after)) = suit::breathe_one_second(worn, types) else {
+            return false;
+        };
+        for level in suit::levels_crossed(before, after, capacity) {
+            events.push(Event::SuitAir {
+                level,
+                seconds_left: after / draw,
+            });
+        }
+        true
     }
 
     /// One second of keeping warm (or not) in the air on the player's tile.
@@ -665,7 +2025,14 @@ impl World {
             return;
         }
         let before = self.warmth;
-        self.warmth = body::warmth_after(before, self.map.temperature(self.player));
+        let air_mk = self.map.temperature(self.player);
+        // Beside your stasis chamber, its heater keeps you warm enough.
+        let air_mk = if self.beside_lifepod() {
+            Some(air_mk.map_or(body::COMFORT_MK, |mk| mk.max(body::COMFORT_MK)))
+        } else {
+            air_mk
+        };
+        self.warmth = body::warmth_after(before, air_mk);
         let levels = body::warmth_levels(before, self.warmth);
         events.extend(levels.into_iter().map(Event::Warmth));
         if self.warmth == 0 {
@@ -676,6 +2043,23 @@ impl World {
     /// The player's breath meter, 0 (blacked out) to [`BREATH_FULL`].
     pub fn breath(&self) -> u32 {
         self.breath
+    }
+
+    /// The sealed suit the player wears, if any (D67).
+    pub fn worn_suit(&self) -> Option<&Item> {
+        let types = self.content.item_types();
+        self.worn.iter().find(|w| suit::air_of(w, types).is_some())
+    }
+
+    /// The oxygen in the worn suit's canister and the most it holds, in
+    /// ml: `None` with no sealed suit on, or no canister in it.
+    pub fn suit_o2(&self) -> Option<(u32, u32)> {
+        suit::o2(self.worn_suit()?, self.content.item_types())
+    }
+
+    /// How many seconds of sealed breathing the worn suit has left.
+    pub fn suit_seconds_left(&self) -> Option<u32> {
+        suit::seconds_left(self.worn_suit()?, self.content.item_types())
     }
 
     /// The player's warmth meter, 0 (blacked out) to [`WARMTH_FULL`].
@@ -719,15 +2103,25 @@ impl World {
                 self.materials().len()
             ));
         }
+        let kinds = self.content.furniture();
+        self.furniture
+            .check(&self.map, kinds, self.materials().len())?;
+        self.check_player()
+    }
+
+    /// Checks the player stands somewhere they could have walked to.
+    fn check_player(&self) -> Result<(), String> {
+        let inside = |name: &str| format!("player at {:?} is inside a {name}", self.player);
         match self.map.get(self.player) {
             None => Err(format!("player at {:?} is outside the map", self.player)),
-            Some(tile) if !tile.is_walkable() => Err(format!(
-                "player at {:?} is inside a {}",
-                self.player,
+            Some(tile) if !tile.is_walkable() => Err(inside(
                 self.structure_at(self.player)
-                    .map_or("?", |s| s.name.as_str())
+                    .map_or("?", |s| s.name.as_str()),
             )),
-            Some(_) => Ok(()),
+            Some(_) => match self.furniture_kind_at(self.player) {
+                Some(kind) if !kind.walkable => Err(inside(&kind.name)),
+                _ => Ok(()),
+            },
         }
     }
 
@@ -740,9 +2134,14 @@ impl World {
         let structures = self.content.structures();
         self.map
             .rebuild_tiles(|i| structures.get(usize::from(i)).map(Structure::tile))?;
+        self.furniture.rebuild(&self.map, self.content.furniture());
         self.check_consistent()?;
-        let (tiles, kinds) = (self.map.tile_count(), self.item_types().len());
-        self.view.check(tiles, self.structures().len(), kinds)?;
+        let counts = [
+            self.structures().len(),
+            self.content.furniture().len(),
+            self.item_types().len(),
+        ];
+        self.view.check(self.map.tile_count(), counts)?;
         self.refresh_view();
         Ok(())
     }
@@ -774,6 +2173,25 @@ impl World {
                 return Err(format!("an item lies inside something at {:?}", floor.at));
             }
         }
+        self.check_worn(ctx)?;
+        self.check_contents(ctx)?;
+        let kinds = self.item_types().len();
+        match self
+            .carried_kinds
+            .iter()
+            .find(|&&k| usize::from(k) >= kinds)
+        {
+            Some(kind) => Err(format!(
+                "remembers carrying item type {kind}, which doesn't exist"
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Checks everything inside furniture makes sense and fits in it.
+    /// Checks what's worn: real items, each something you can wear, and no
+    /// two in the same slot (decision D61).
+    fn check_worn(&self, ctx: ItemContext) -> Result<(), String> {
         for worn in &self.worn {
             item::check_item(worn, ctx)?;
             let kind = &self.item_types()[usize::from(worn.kind)];
@@ -781,6 +2199,28 @@ impl World {
                 return Err(format!(
                     "the player is wearing a {}, which can't be worn",
                     kind.id
+                ));
+            }
+        }
+        match item::shared_slot(&self.worn, self.item_types()) {
+            Some(slot) => Err(format!("the player wears two things on the {slot}")),
+            None => Ok(()),
+        }
+    }
+
+    fn check_contents(&self, ctx: ItemContext) -> Result<(), String> {
+        let kinds = self.content.furniture();
+        for piece in self.furniture.pieces() {
+            piece
+                .contents
+                .iter()
+                .try_for_each(|i| item::check_item(i, ctx))?;
+            let holds = kinds.get(usize::from(piece.kind)).map_or(0, |k| k.holds_ml);
+            let volume: u64 = piece.contents.iter().map(|i| ctx.volume_ml(i)).sum();
+            if volume > u64::from(holds) {
+                return Err(format!(
+                    "furniture at {:?} holds {holds} ml but has {volume} ml inside",
+                    piece.at
                 ));
             }
         }
@@ -806,6 +2246,7 @@ impl World {
         h.u64(self.seconds)
             .u64(self.seed)
             .u64(self.ambient_rng.fingerprint())
+            .u64(self.salvage_rng.fingerprint())
             .u64(u64::from(self.breath))
             .u64(u64::from(self.warmth));
         self.content.hash_into(&mut h);
@@ -818,7 +2259,13 @@ impl World {
         for worn in &self.worn {
             worn.hash_into(&mut h);
         }
+        self.furniture.hash_into(&mut h);
         self.view.hash_into(&mut h);
+        h.u8(u8::from(self.suit_sealed));
+        h.u64(self.carried_kinds.len() as u64);
+        for &kind in &self.carried_kinds {
+            h.u64(u64::from(kind));
+        }
         h.finish()
     }
 }
@@ -826,7 +2273,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::action::tests::{CLOSE, CUT, OPEN, PICK_UP, REPAIR};
+    use crate::action::tests::{CLOSE, CUT, DISMANTLE, OPEN, PICK_UP, REPAIR, SMASH, TAKE_OUT};
     use crate::map_file::parse_map_for_tests as parse_map;
 
     const TEST_SEED: u64 = 1234;
@@ -1142,6 +2589,27 @@ mod tests {
                 way: Vertical::Up
             }]
         );
+    }
+
+    #[test]
+    fn solid_furniture_blocks_a_ladder_landing_without_spending_time() {
+        let mut world = on_stairs_up();
+        let before = world.seconds();
+        let landing = world.player().climb(Vertical::Up);
+        let piece = Piece {
+            kind: world.content.furniture_index("crate").unwrap(),
+            at: landing,
+            material: 0,
+            turned: false,
+            contents: Vec::new(),
+        };
+        world.furniture = Furnishings::new(vec![piece], &world.map, world.content.furniture());
+        assert_eq!(
+            world.apply(Command::Climb(Vertical::Up)),
+            vec![Event::NoStairs { way: Vertical::Up }]
+        );
+        assert_eq!(world.player(), Pos::new(3, 1, 0));
+        assert_eq!(world.seconds(), before);
     }
 
     #[test]
@@ -1742,6 +3210,606 @@ mod tests {
         assert_eq!(world.seconds(), 0);
     }
 
+    // --- Furniture -------------------------------------------------------------
+
+    /// A lit room with a bench at (2, 1)–(3, 1), a cabinet (which hides
+    /// what's behind it) at (5, 1) and a stool at (1, 2):
+    ///
+    /// ```text
+    /// ###*####
+    /// #@bb.c.#
+    /// #s.....#
+    /// ########
+    /// ```
+    fn furnished_world() -> World {
+        let rows = ["###*####", "#@bb.c.#", "#s.....#", "########"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "legend": {{ "#": "wall", ".": "floor", "*": "lamp",
+                     "b": {{ "structure": "floor", "furniture": "bench" }},
+                     "c": {{ "structure": "floor", "furniture": "cabinet" }},
+                     "s": {{ "structure": "floor", "furniture": "stool" }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        World::new(parse_map(&json).expect("test map is valid"), TEST_SEED)
+    }
+
+    #[test]
+    fn a_piece_of_furniture_is_one_thing_on_every_tile_it_covers() {
+        let world = furnished_world();
+        assert_eq!(world.furniture().len(), 3);
+        let left = world.furniture_at(Pos::new(2, 1, 0)).unwrap();
+        assert_eq!(world.furniture_at(Pos::new(3, 1, 0)), Some(left));
+        assert_eq!(
+            world.furniture_kind_at(Pos::new(3, 1, 0)).unwrap().name,
+            "bench"
+        );
+        assert_eq!(world.furniture_at(Pos::new(4, 1, 0)), None);
+        assert_eq!(world.furniture_kind_at(Pos::new(-1, 0, 0)), None);
+    }
+
+    #[test]
+    fn walking_into_furniture_bumps_it_and_costs_no_time() {
+        let mut world = furnished_world();
+        let events = world.apply(Command::Move(Dir::East));
+        assert_eq!(
+            events,
+            vec![Event::Bumped {
+                at: Pos::new(2, 1, 0),
+                tile: Tile::FLOOR
+            }]
+        );
+        assert_eq!((world.player(), world.seconds()), (Pos::new(1, 1, 0), 0));
+    }
+
+    #[test]
+    fn you_can_walk_through_a_stool() {
+        let mut world = furnished_world();
+        world.apply(Command::Move(Dir::South));
+        assert_eq!(world.player(), Pos::new(1, 2, 0));
+        assert_eq!(world.seconds(), STEP_SECONDS);
+    }
+
+    #[test]
+    fn tall_furniture_hides_what_is_behind_it_and_furniture_is_remembered() {
+        let world = furnished_world();
+        assert!(world.is_visible(Pos::new(5, 1, 0)), "the cabinet itself");
+        assert!(!world.is_visible(Pos::new(6, 1, 0)), "behind it");
+        assert!(world.is_visible(Pos::new(4, 1, 0)), "past the low bench");
+        let bench = world.content().furniture_index("bench");
+        assert_eq!(
+            world.remembered(Pos::new(3, 1, 0)).unwrap().furniture,
+            bench
+        );
+    }
+
+    #[test]
+    fn furniture_counts_as_clutter_for_work_that_needs_the_tile_clear() {
+        // A crate stands on a doorframe beside you: the frame can't be
+        // repaired into a door with it there.
+        let rows = ["#*##", "#@f#", "####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "legend": {{ "#": "wall", "*": "lamp",
+                     "f": {{ "structure": "frame", "furniture": "crate" }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let world = World::new(parse_map(&json).unwrap(), TEST_SEED);
+        assert_eq!(
+            interact::blocked(&world, Pos::new(2, 1, 0), REPAIR),
+            Some(Blocked::Cluttered)
+        );
+    }
+
+    #[test]
+    fn furniture_survives_saving_and_is_part_of_the_state_hash() {
+        let world = furnished_world();
+        let loaded = crate::save::load_from_str(&crate::save::save_to_string(&world)).unwrap();
+        assert_eq!(loaded, world);
+        assert!(
+            loaded.furniture_at(Pos::new(3, 1, 0)).is_some(),
+            "found again"
+        );
+        let mut bare = world.clone();
+        bare.furniture = Furnishings::default();
+        assert_ne!(bare.state_hash(), world.state_hash());
+    }
+
+    #[test]
+    fn a_loaded_world_must_not_put_the_player_or_furniture_anywhere_odd() {
+        let mut inside = furnished_world();
+        inside.player = Pos::new(2, 1, 0);
+        assert_eq!(
+            inside.check_consistent(),
+            Err("player at Pos { x: 2, y: 1, z: 0 } is inside a bench".into())
+        );
+        let mut on_the_stool = furnished_world();
+        on_the_stool.player = Pos::new(1, 2, 0);
+        assert_eq!(on_the_stool.check_consistent(), Ok(()));
+        let mut in_the_wall = furnished_world();
+        let mut pieces = in_the_wall.furniture().to_vec();
+        pieces[0].at = Pos::new(0, 0, 0);
+        let kinds = in_the_wall.content.furniture().to_vec();
+        in_the_wall.furniture = Furnishings::new(pieces, &in_the_wall.map, &kinds);
+        assert!(
+            in_the_wall
+                .check_consistent()
+                .unwrap_err()
+                .contains("isn't on the floor")
+        );
+    }
+
+    /// A lit room where you stand beside a cabinet (which holds a litre)
+    /// at (2, 1) with three scraps inside, wearing the test suit:
+    ///
+    /// ```text
+    /// #*###
+    /// #@c.#
+    /// #####
+    /// ```
+    fn cabinet_world(contents: &str) -> World {
+        cabinet_room(&["#*###", "#@c.#", "#####"], contents)
+    }
+
+    /// A room drawn by `rows`, with a cabinet `c` holding `contents`, a
+    /// lamp `*`, maybe cracked hull `x`, and the player wearing the test
+    /// suit.
+    fn cabinet_room(rows: &[&str], contents: &str) -> World {
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
+                  "legend": {{ "#": "wall", ".": "floor", "*": "lamp", "x": "hull_crack",
+                     "c": {{ "structure": "floor", "furniture": "cabinet",
+                             "contents": {contents} }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        World::new(parse_map(&json).expect("test map is valid"), TEST_SEED)
+    }
+
+    const CABINET: Pos = Pos::new(2, 1, 0);
+
+    #[test]
+    fn taking_out_puts_what_is_inside_in_your_pockets_two_seconds_each() {
+        let mut world = cabinet_world(r#"[ { "item": "scrap", "count": 3 } ]"#);
+        let events = world.apply(Command::Interact {
+            at: CABINET,
+            action: TAKE_OUT,
+        });
+        let cabinet = world.content().furniture_index("cabinet").unwrap();
+        let scrap = world
+            .item_types()
+            .iter()
+            .position(|t| t.id == "scrap")
+            .unwrap();
+        let took = Event::TookOut {
+            item: ItemRef {
+                kind: u16::try_from(scrap).unwrap(),
+                material: 0,
+            },
+            from: cabinet,
+        };
+        // Scrap is all the cutter craft uses: having it teaches you that.
+        let inspired = Event::Inspired {
+            item: u16::try_from(scrap).unwrap(),
+            crafts: 1,
+        };
+        assert_eq!(without_ambient(events), vec![took, took, took, inspired]);
+        assert_eq!(world.seconds(), 3 * PICK_UP_SECONDS);
+        assert!(world.furniture_at(CABINET).unwrap().contents.is_empty());
+        assert_eq!(carried(&world), 3);
+    }
+
+    #[test]
+    fn what_does_not_fit_stays_inside_and_an_empty_one_offers_nothing() {
+        // Two cutters (800 ml each) can't share a 1 L pocket: one fits in
+        // each pocket, so put a cutter in each first and the cabinet's
+        // stays put.
+        let mut world = cabinet_world(r#"[ { "item": "cutter" } ]"#);
+        for p in 0..2 {
+            let cutter = Item::new(1, 0, world.item_types());
+            world.worn[0].pockets[p].push(cutter);
+        }
+        let events = world.apply(Command::Interact {
+            at: CABINET,
+            action: TAKE_OUT,
+        });
+        assert!(matches!(without_ambient(events)[..], [Event::NoRoom(_)]));
+        assert_eq!(world.seconds(), 0);
+        assert_eq!(world.furniture_at(CABINET).unwrap().contents.len(), 1);
+
+        let empty = cabinet_world("[]");
+        let offered: Vec<u16> = interact::options_at(&empty, CABINET)
+            .iter()
+            .map(|o| o.action)
+            .collect();
+        assert_eq!(
+            offered,
+            [SMASH],
+            "nothing to take out, but it can be smashed"
+        );
+        assert_eq!(
+            interact::blocked(&empty, CABINET, TAKE_OUT),
+            Some(Blocked::NotPossible)
+        );
+    }
+
+    #[test]
+    fn a_loaded_container_must_hold_real_items_that_fit() {
+        let world = cabinet_world(r#"[ { "item": "scrap" } ]"#);
+        let with = |extra: Vec<Item>| {
+            let mut changed = world.clone();
+            let kinds = changed.content.furniture().to_vec();
+            let mut pieces = changed.furniture().to_vec();
+            pieces[0].contents.extend(extra);
+            changed.furniture = Furnishings::new(pieces, &changed.map, &kinds);
+            changed.check_consistent()
+        };
+        let cutter = || Item::new(1, 0, world.item_types());
+        assert_eq!(with(vec![cutter()]), Ok(()), "900 ml of 1000");
+        assert_eq!(
+            with(vec![cutter(), cutter()]),
+            Err(
+                "furniture at Pos { x: 2, y: 1, z: 0 } holds 1000 ml but has 1700 ml inside".into()
+            )
+        );
+        let mut odd = cutter();
+        odd.kind = 99;
+        assert!(with(vec![odd]).is_err(), "an item that doesn't exist");
+    }
+
+    // --- Putting things away ---------------------------------------------------
+
+    /// The test item type numbers: the cutter (800 ml, LASER 1) and scrap
+    /// (100 ml). Steel is material 0 and the hard alloy 1.
+    const CUTTER: u16 = 1;
+    const SCRAP: u16 = 2;
+
+    /// Puts an item of type number `kind` and material number `material`
+    /// in the first pocket, and remembers having carried it.
+    fn pocket(world: &mut World, kind: u16, material: u16) {
+        let item = Item::new(kind, material, world.item_types());
+        world.worn[0].pockets[0].push(item);
+        world.remember_carried();
+    }
+
+    /// Where the first thing in the first pocket is.
+    const FIRST: ItemPath = ItemPath {
+        worn: 0,
+        pocket: 0,
+        index: 0,
+    };
+
+    /// Puts the first thing in the first pocket into the furniture at
+    /// `into`, and returns the events but the ambient sounds.
+    fn store(world: &mut World, into: Pos) -> Vec<Event> {
+        let into = Place::Furniture(into);
+        without_ambient(world.apply(Command::Store { item: FIRST, into }))
+    }
+
+    #[test]
+    fn putting_an_item_away_moves_it_into_the_cabinet_in_two_seconds() {
+        let mut world = cabinet_world("[]");
+        pocket(&mut world, SCRAP, 1);
+        let cabinet = world.content().furniture_index("cabinet").unwrap();
+        let scrap = ItemRef {
+            kind: SCRAP,
+            material: 1,
+        };
+        assert_eq!(
+            store(&mut world, CABINET),
+            [Event::Stored {
+                item: scrap,
+                into: cabinet
+            }]
+        );
+        assert_eq!(world.seconds(), STORE_SECONDS);
+        assert_eq!(carried(&world), 0);
+        let inside = &world.furniture_at(CABINET).unwrap().contents;
+        assert_eq!(inside.iter().map(Item::id).collect::<Vec<_>>(), [scrap]);
+    }
+
+    #[test]
+    fn a_container_takes_items_until_its_volume_is_used_up() {
+        // The cutter inside takes 800 ml of the cabinet's 1000; each scrap
+        // takes 100, so two more fit exactly and a third doesn't.
+        let mut world = cabinet_world(r#"[ { "item": "cutter" } ]"#);
+        for _ in 0..3 {
+            pocket(&mut world, SCRAP, 0);
+        }
+        assert!(matches!(
+            store(&mut world, CABINET)[..],
+            [Event::Stored { .. }]
+        ));
+        assert!(matches!(
+            store(&mut world, CABINET)[..],
+            [Event::Stored { .. }]
+        ));
+        let before = world.seconds();
+        assert_eq!(
+            store(&mut world, CABINET),
+            [Event::CannotStore(Blocked::Full)]
+        );
+        assert_eq!(world.seconds(), before, "no time passes");
+        assert_eq!(carried(&world), 1, "the last scrap is still carried");
+    }
+
+    #[test]
+    fn you_can_only_put_things_in_a_container_you_can_see_and_reach() {
+        let mut world = cabinet_world("[]");
+        pocket(&mut world, SCRAP, 0);
+        let blocked = |world: &World, into: Pos| world.store_blocked(FIRST, into);
+        let behind = Pos::new(3, 1, 0);
+        assert_eq!(
+            blocked(&world, behind),
+            Some(Blocked::CantSee),
+            "behind the cabinet"
+        );
+        let own = world.player();
+        assert_eq!(
+            blocked(&world, own),
+            Some(Blocked::NotPossible),
+            "bare floor"
+        );
+        let missing = ItemPath { index: 1, ..FIRST };
+        assert_eq!(
+            world.store_blocked(missing, CABINET),
+            Some(Blocked::NotPossible),
+            "no such item"
+        );
+        assert_eq!(
+            store(&mut world, own),
+            [Event::CannotStore(Blocked::NotPossible)]
+        );
+        assert_eq!(world.seconds(), 0);
+
+        // Across an open room, the cabinet is in sight but two steps away.
+        let mut far = cabinet_room(&["#*###", "#@.c#", "#####"], "[]");
+        pocket(&mut far, SCRAP, 0);
+        let cabinet = Pos::new(3, 1, 0);
+        assert_eq!(
+            blocked(&far, cabinet),
+            Some(Blocked::TooFar { reach: REACH })
+        );
+        let below = Pos::new(3, 1, 1);
+        assert_eq!(blocked(&far, below), Some(Blocked::CantSee), "off the map");
+        far.apply(Command::Move(Dir::East));
+        assert_eq!(blocked(&far, cabinet), None);
+    }
+
+    #[test]
+    fn furniture_in_reach_is_found_once_each_and_containers_are_those_that_hold_things() {
+        let mut world = furnished_world();
+        let numbers = |world: &World| -> Vec<usize> {
+            world.pieces_in_reach().iter().map(|&(n, _)| n).collect()
+        };
+        assert_eq!(numbers(&world), [0, 2], "the bench east, the stool south");
+        // Below the bench, both its tiles are in reach: it's found once.
+        world.player = Pos::new(2, 2, 0);
+        world.refresh_view();
+        assert_eq!(
+            world.pieces_in_reach(),
+            [(0, Pos::new(2, 1, 0)), (2, Pos::new(1, 2, 0))]
+        );
+        assert!(
+            world.containers_in_reach().is_empty(),
+            "a bench and a stool"
+        );
+        world.player = Pos::new(4, 2, 0);
+        world.refresh_view();
+        assert_eq!(numbers(&world), [1, 0]);
+        assert_eq!(
+            world.containers_in_reach(),
+            [Pos::new(5, 1, 0)],
+            "the cabinet"
+        );
+    }
+
+    #[test]
+    fn tools_and_items_in_a_container_within_reach_count_as_at_hand() {
+        let mut far = cabinet_room(
+            &["#*###", "#@.c#", "#####"],
+            r#"[ { "item": "cutter" }, { "item": "scrap" } ]"#,
+        );
+        assert_eq!(
+            (far.tool_level("LASER"), far.count_at_hand(SCRAP, None)),
+            (0, 0)
+        );
+        far.apply(Command::Move(Dir::East));
+        assert_eq!(far.tool_level("LASER"), 1, "the cutter in the cabinet");
+        assert_eq!(far.count_at_hand(SCRAP, None), 1);
+        assert_eq!(far.count_at_hand(SCRAP, Some("organic")), 0, "steel isn't");
+        assert_eq!(far.carried_count(SCRAP), 0, "but none is carried");
+    }
+
+    #[test]
+    fn a_craft_uses_your_pockets_first_then_a_container_within_reach() {
+        // One hard-alloy scrap carried and one steel scrap in the cabinet:
+        // the cutter craft needs two, so only beside the cabinet.
+        let mut world = cabinet_room(&["#*###", "#@.c#", "#####"], r#"[ { "item": "scrap" } ]"#);
+        pocket(&mut world, SCRAP, 1);
+        let missing = Blocked::Missing {
+            item: SCRAP,
+            need: 2,
+            have: 1,
+            tag: Some(0),
+        };
+        assert_eq!(world.craft_blocked(CRAFT_CUTTER), Some(missing));
+        world.apply(Command::Move(Dir::East));
+        assert_eq!(world.craft_blocked(CRAFT_CUTTER), None);
+        let events = craft(&mut world, CRAFT_CUTTER);
+        let made = ItemRef {
+            kind: CUTTER,
+            material: 1,
+        };
+        let inspired = Event::Inspired {
+            item: CUTTER,
+            crafts: 1,
+        };
+        assert_eq!(
+            events,
+            [
+                Event::Crafted {
+                    craft: CRAFT_CUTTER,
+                    item: made
+                },
+                inspired
+            ],
+            "made of the first scrap used: the carried one"
+        );
+        let cabinet = world.furniture_at(Pos::new(3, 1, 0)).unwrap();
+        assert!(cabinet.contents.is_empty(), "the cabinet's scrap was used");
+        assert_eq!(world.carried_count(SCRAP), 0);
+    }
+
+    #[test]
+    fn a_repair_can_use_scrap_from_a_container_within_reach() {
+        // A crack above you, and two steel scraps in the cabinet beside you.
+        let mut world = cabinet_room(
+            &["#x*##", "#@c.#", "#####"],
+            r#"[ { "item": "scrap", "count": 2 } ]"#,
+        );
+        let crack = Pos::new(1, 0, 0);
+        let blocked = interact::blocked(&world, crack, REPAIR);
+        assert_eq!(blocked, None);
+        world.apply(Command::Interact {
+            at: crack,
+            action: REPAIR,
+        });
+        assert_eq!(world.map().get(crack), Some(Tile::WALL));
+        assert!(world.furniture_at(CABINET).unwrap().contents.is_empty());
+    }
+
+    // --- Smashing and dismantling ----------------------------------------------
+
+    /// A lit room where you stand beside a crate at (2, 1), wearing the
+    /// test suit, with `seed` for the dice:
+    ///
+    /// ```text
+    /// #*###
+    /// #@&.#
+    /// #####
+    /// ```
+    fn crate_world(seed: u64) -> World {
+        let rows = ["#*###", "#@&.#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
+                  "legend": {{ "#": "wall", ".": "floor", "*": "lamp",
+                     "&": {{ "structure": "floor", "furniture": "crate" }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        World::new(parse_map(&json).expect("test map is valid"), seed)
+    }
+
+    const CRATE: Pos = Pos::new(2, 1, 0);
+
+    /// How many `Fell` events there are.
+    fn fell(events: &[Event]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Fell(_)))
+            .count()
+    }
+
+    #[test]
+    fn smashing_takes_the_crate_away_and_leaves_a_rolled_share_of_scrap() {
+        let mut world = crate_world(TEST_SEED);
+        let events = without_ambient(world.apply(Command::Interact {
+            at: CRATE,
+            action: SMASH,
+        }));
+        let crate_kind = world.content().furniture_index("crate").unwrap();
+        let removed = Event::Removed {
+            at: CRATE,
+            action: SMASH,
+            was: crate_kind,
+        };
+        assert_eq!(events[0], removed, "the done line, then what fell");
+        assert_eq!(world.seconds(), 10);
+        assert_eq!(world.furniture_at(CRATE), None, "gone");
+        assert_eq!(world.items_at(CRATE).count(), fell(&events));
+        // Over many games the share runs from none to two scrap, and the
+        // same seed always rolls the same.
+        let share = |seed| {
+            let mut world = crate_world(seed);
+            fell(&world.apply(Command::Interact {
+                at: CRATE,
+                action: SMASH,
+            }))
+        };
+        let shares: Vec<usize> = (0..40).map(share).collect();
+        assert!((0..=2).all(|n| shares.contains(&n)), "{shares:?}");
+        assert!(shares.iter().all(|&n| n <= 2));
+        assert_eq!(share(7), share(7));
+    }
+
+    #[test]
+    fn dismantling_needs_a_screwdriver_and_gives_everything() {
+        let mut world = crate_world(TEST_SEED);
+        let screw = world.content().quality_index("SCREW").unwrap();
+        assert_eq!(
+            interact::blocked(&world, CRATE, DISMANTLE),
+            Some(Blocked::Needs {
+                quality: screw,
+                level: 1
+            })
+        );
+        // Give the cutter SCREW 1 for this test, and carry one.
+        let cutter = &mut world.content.item_types.list_mut()[1];
+        cutter.qualities.insert("SCREW".into(), 1);
+        let tool = Item::new(1, 0, world.item_types());
+        world.worn[0].pockets[0].push(tool);
+        let events = without_ambient(world.apply(Command::Interact {
+            at: CRATE,
+            action: DISMANTLE,
+        }));
+        assert_eq!(world.seconds(), 30);
+        assert_eq!(fell(&events), 4, "every time: 3 steel scrap, 1 hard alloy");
+        let materials: Vec<u16> = world.items_at(CRATE).map(|i| i.material).collect();
+        assert_eq!(materials, [0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn what_was_inside_spills_out_when_its_container_is_taken_away() {
+        let mut world = cabinet_world(r#"[ { "item": "scrap", "count": 2 } ]"#);
+        let events = without_ambient(world.apply(Command::Interact {
+            at: CABINET,
+            action: SMASH,
+        }));
+        assert!(matches!(events[0], Event::Removed { .. }));
+        assert_eq!(fell(&events), 2, "smashing a cabinet gives nothing itself");
+        assert_eq!(world.items_at(CABINET).count(), 2);
+    }
+
+    #[test]
+    fn only_items_of_a_material_with_the_tag_count_and_get_used() {
+        // Two scraps, enough to patch the crack, but made of a material
+        // that isn't metal: they don't count, and the patch can't be made.
+        let mut world = repair_world(2);
+        let mut bone = world.materials()[0].clone();
+        bone.id = "bone".into();
+        bone.tags = vec!["organic".into()];
+        world.content.materials_mut().push(bone);
+        for scrap in &mut world.worn[0].pockets[0] {
+            scrap.material = 2;
+        }
+        assert_eq!(world.carried_count(2), 2);
+        assert_eq!(world.carried_count_tagged(2, Some("metal")), 0);
+        assert_eq!(
+            interact::blocked(&world, CRACK, REPAIR),
+            Some(Blocked::Missing {
+                item: 2,
+                need: 2,
+                have: 0,
+                tag: Some(0)
+            })
+        );
+        // With metal ones as well, only the metal ones are used.
+        for _ in 0..2 {
+            let steel = Item::new(2, 0, world.item_types());
+            world.worn[0].pockets[1].push(steel);
+        }
+        repair(&mut world, CRACK);
+        assert_eq!(world.carried_count(2), 2, "the two non-metal ones are left");
+        assert_eq!(world.carried_count_tagged(2, Some("organic")), 2);
+    }
+
     // --- Sight -----------------------------------------------------------------
 
     #[test]
@@ -1779,7 +3847,14 @@ mod tests {
         world.view = {
             // ...as if the player had looked away: keep memory, see nothing
             let mut blind = world.view.clone();
-            blind.refresh(&world.map, Pos::new(99, 99, 0), &[], &|_| None);
+            let scene = Scene {
+                map: &world.map,
+                blocks: &|_| true,
+                lights: &[],
+                furniture: &|_| None,
+                top_item: &|_| None,
+            };
+            blind.refresh(&scene, Pos::new(99, 99, 0));
             blind
         };
         assert_eq!(world.remembered(DOOR).unwrap().structure, OPENED);
@@ -1898,7 +3973,7 @@ mod tests {
         assert_eq!(world.structure_at(Pos::new(0, 0, 0)).unwrap().id, "wall");
         assert_eq!(world.structure_at(Pos::new(1, 1, 0)).unwrap().id, "floor");
         assert_eq!(world.structure_at(Pos::new(-1, 0, 0)), None);
-        assert_eq!(world.structures().len(), 10);
+        assert_eq!(world.structures().len(), 15);
     }
 
     #[test]
@@ -1965,7 +4040,7 @@ mod tests {
         assert_eq!(world.items_at(PILE).count(), 4);
         assert_eq!(world.items_at(world.player()).count(), 0);
         assert_eq!(world.floor_items().len(), 4);
-        assert_eq!(world.item_types().len(), 4);
+        assert_eq!(world.item_types().len(), 10);
         assert_eq!(world.worn().len(), 1);
     }
 
@@ -2096,6 +4171,631 @@ mod tests {
             world.check_consistent(),
             Err("the player is wearing a scrap, which can't be worn".to_string())
         );
+
+        let mut world = world_with_items();
+        let second_suit = Item::new(0, 0, world.item_types());
+        world.worn.push(second_suit);
+        assert_eq!(
+            world.check_consistent(),
+            Err("the player wears two things on the body".to_string())
+        );
+    }
+
+    // --- Wearing (D61) ----------------------------------------------------------
+
+    /// The test suit (worn on the body) and boots (feet, 1.5 L, with a
+    /// 100 ml pocket).
+    const SUIT: u16 = 0;
+    const BOOTS: u16 = 7;
+
+    /// The lit cabinet room (`#@c.#`), wearing the suit, with `lying` on
+    /// the floor where you stand.
+    fn dressing_room(lying: &[u16]) -> World {
+        let mut world = cabinet_world("[]");
+        let at = world.player();
+        for &kind in lying {
+            let item = Item::new(kind, 0, world.item_types());
+            world.floor_items.push(FloorItem { at, item });
+        }
+        world
+    }
+
+    fn dress(world: &mut World, dress: Dress) -> Vec<Event> {
+        without_ambient(world.apply(Command::Dress(dress)))
+    }
+
+    fn worn_kinds(world: &World) -> Vec<u16> {
+        world.worn().iter().map(|w| w.kind).collect()
+    }
+
+    fn id(kind: u16) -> ItemRef {
+        ItemRef { kind, material: 0 }
+    }
+
+    #[test]
+    fn putting_on_boots_from_the_floor_wears_them_in_twenty_seconds() {
+        let mut world = dressing_room(&[BOOTS]);
+        let events = dress(&mut world, Dress::PutOn(ItemAt::Floor(0)));
+        assert_eq!(events, [Event::PutOn(id(BOOTS))]);
+        assert_eq!(world.seconds(), PUT_ON_SECONDS);
+        assert_eq!(worn_kinds(&world), [SUIT, BOOTS]);
+        assert!(world.floor_items().is_empty());
+        assert_eq!(
+            world.worn()[1].pockets.len(),
+            1,
+            "their pocket is yours now"
+        );
+    }
+
+    #[test]
+    fn something_small_enough_can_be_put_on_from_a_pocket() {
+        let mut world = dressing_room(&[]);
+        let boots = Item::new(BOOTS, 0, world.item_types());
+        world.worn[0].pockets[0].push(boots);
+        dress(&mut world, Dress::PutOn(ItemAt::Carried(FIRST)));
+        assert_eq!(worn_kinds(&world), [SUIT, BOOTS]);
+        assert!(world.carried().is_empty());
+    }
+
+    #[test]
+    fn you_wear_only_one_thing_in_each_slot() {
+        let mut world = dressing_room(&[SUIT]);
+        let in_the_way = Blocked::Wearing { item: SUIT };
+        assert_eq!(world.put_on_blocked(ItemAt::Floor(0)), Some(in_the_way));
+        let events = dress(&mut world, Dress::PutOn(ItemAt::Floor(0)));
+        assert_eq!(events, [Event::CannotDress(in_the_way)]);
+        assert_eq!(world.seconds(), 0, "no time passes");
+    }
+
+    #[test]
+    fn only_wearable_things_you_have_or_can_reach_can_be_put_on() {
+        let mut world = dressing_room(&[SCRAP, BOOTS]);
+        // A third pair of boots, behind the cabinet, out of reach and sight.
+        let behind = FloorItem {
+            at: Pos::new(3, 1, 0),
+            item: Item::new(BOOTS, 0, world.item_types()),
+        };
+        world.floor_items.push(behind);
+        let not_possible = Some(Blocked::NotPossible);
+        assert_eq!(
+            world.put_on_blocked(ItemAt::Floor(0)),
+            not_possible,
+            "scrap"
+        );
+        assert_eq!(
+            world.put_on_blocked(ItemAt::Floor(2)),
+            not_possible,
+            "too far"
+        );
+        assert_eq!(
+            world.put_on_blocked(ItemAt::Floor(9)),
+            not_possible,
+            "nothing"
+        );
+        let nothing = ItemAt::Carried(FIRST);
+        assert_eq!(world.put_on_blocked(nothing), not_possible, "empty pockets");
+        assert_eq!(world.put_on_blocked(ItemAt::Floor(1)), None);
+        let at_hand: Vec<ItemAt> = world
+            .wearables_at_hand()
+            .iter()
+            .map(|&(at, _)| at)
+            .collect();
+        assert_eq!(at_hand, [ItemAt::Floor(1)], "only the boots you can reach");
+    }
+
+    #[test]
+    fn boots_too_big_for_a_pocket_can_be_put_on_from_a_cabinet_beside_you() {
+        // The boots go in by hand: at 1.5 L they're more than the test
+        // cabinet's litre, which a map would refuse.
+        let with_boots = |mut world: World, at: Pos| {
+            let boots = Item::new(BOOTS, 0, world.item_types());
+            world
+                .furniture
+                .at_mut(&world.map, at)
+                .unwrap()
+                .contents
+                .push(boots);
+            world
+        };
+        let mut world = with_boots(cabinet_world(r#"[ { "item": "scrap" } ]"#), CABINET);
+        let in_cabinet = ItemAt::Inside { piece: 0, index: 1 };
+        let at_hand: Vec<ItemAt> = world
+            .wearables_at_hand()
+            .iter()
+            .map(|&(at, _)| at)
+            .collect();
+        assert_eq!(at_hand, [in_cabinet]);
+        let scrap = ItemAt::Inside { piece: 0, index: 0 };
+        assert_eq!(world.put_on_blocked(scrap), Some(Blocked::NotPossible));
+        let missing = ItemAt::Inside { piece: 3, index: 0 };
+        assert_eq!(world.put_on_blocked(missing), Some(Blocked::NotPossible));
+        dress(&mut world, Dress::PutOn(in_cabinet));
+        assert_eq!(worn_kinds(&world), [SUIT, BOOTS]);
+        assert_eq!(world.furniture_at(CABINET).unwrap().contents.len(), 1);
+        // From two steps away, the cabinet is out of reach.
+        let far = cabinet_room(&["#*###", "#@.c#", "#####"], "[]");
+        let mut far = with_boots(far, Pos::new(3, 1, 0));
+        let in_far_cabinet = ItemAt::Inside { piece: 0, index: 0 };
+        assert_eq!(
+            far.put_on_blocked(in_far_cabinet),
+            Some(Blocked::NotPossible)
+        );
+        far.apply(Command::Move(Dir::East));
+        assert_eq!(far.put_on_blocked(in_far_cabinet), None);
+    }
+
+    #[test]
+    fn taking_off_puts_it_in_a_pocket_if_it_fits_or_at_your_feet() {
+        let mut world = dressing_room(&[BOOTS]);
+        dress(&mut world, Dress::PutOn(ItemAt::Floor(0)));
+        let before = world.seconds();
+        let events = dress(&mut world, Dress::TakeOff(1));
+        assert_eq!(events, [Event::TookOff(id(BOOTS)), Event::Fell(id(BOOTS))]);
+        assert_eq!(world.seconds() - before, TAKE_OFF_SECONDS);
+        assert_eq!(worn_kinds(&world), [SUIT], "1.5 L boots fit no pocket");
+        // Smaller boots go in a pocket instead.
+        world.content.item_types.list_mut()[usize::from(BOOTS)].volume_ml = 500;
+        dress(&mut world, Dress::PutOn(ItemAt::Floor(0)));
+        assert_eq!(
+            dress(&mut world, Dress::TakeOff(1)),
+            [Event::TookOff(id(BOOTS))]
+        );
+        assert_eq!(world.carried().len(), 1);
+        let nothing = [Event::CannotDress(Blocked::NotPossible)];
+        assert_eq!(dress(&mut world, Dress::TakeOff(5)), nothing);
+    }
+
+    // --- Waking up (D63) ---------------------------------------------------
+
+    /// A lit room drawn by `rows`; in [`POD_ROOM`], a pod `PP` that revives
+    /// you at (1, 1)–(2, 1), and you at `@` (3, 2), in the test suit and
+    /// carrying a scrap:
+    ///
+    /// ```text
+    /// #*####
+    /// #PP..#
+    /// #..@.#
+    /// ######
+    /// ```
+    fn pod_room(rows: &[&str]) -> World {
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
+                  "legend": {{ "#": "wall", ".": "floor", "*": "lamp",
+                     "P": {{ "structure": "floor", "furniture": "pod" }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).expect("test map is valid"), TEST_SEED);
+        pocket(&mut world, SCRAP, 0);
+        world
+    }
+
+    const POD_ROOM: [&str; 4] = ["#*####", "#PP..#", "#..@.#", "######"];
+
+    /// A dark room whose only light is a bulb `o` on the "mains" circuit,
+    /// fed by nothing: its generator `g` beside you is dead. You wear the
+    /// test suit and carry a scrap, which repairs it (D66).
+    ///
+    /// ```text
+    /// #####o##
+    /// #.@g...#
+    /// ########
+    /// ```
+    fn dead_generator_room() -> World {
+        let rows = ["#####o##", "#.@g...#", "########"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
+                  "legend": {{ "#": "wall", ".": "floor", "o": "bulb", "g": "dead_generator" }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).expect("test map is valid"), TEST_SEED);
+        pocket(&mut world, SCRAP, 0);
+        world
+    }
+
+    /// A test room with no air at all, `rows` drawn from `#` walls, `.`
+    /// floor, a lamp `*` and the test `pod` `PP`; you wear the test suit
+    /// and the sealed test hood, its canister `percent` full (D67).
+    fn airless_room(rows: &[&str], percent: Option<u8>) -> World {
+        let hood = match percent {
+            Some(p) => format!(r#"{{ "item": "hood", "charge_percent": {p} }}"#),
+            None => r#"{ "item": "hood" }"#.to_string(),
+        };
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "player_wears": [ {{ "item": "suit" }}, {hood} ],
+                  "legend": {{ "#": "wall", ".": "floor", "*": "lamp",
+                     "P": {{ "structure": "floor", "furniture": "pod" }} }},
+                  "decks": [ {{ "rows": {rows:?}, "pressure": 0 }} ] }}"##
+        );
+        World::new(parse_map(&json).expect("test map is valid"), TEST_SEED)
+    }
+
+    /// No air, except what the pod gives you beside it: you start there.
+    const VACUUM_ROOM: [&str; 3] = ["#*#####", "#..@PP#", "#######"];
+
+    #[test]
+    fn in_vacuum_a_sealed_hood_feeds_you_from_its_canister_as_time_passes() {
+        let mut world = airless_room(&VACUUM_ROOM, Some(100));
+        assert_eq!(world.suit_o2(), Some((1000, 1000)));
+        assert_eq!(world.suit_seconds_left(), Some(100), "10 ml a second");
+        world.apply(Command::Wait);
+        assert_eq!(
+            world.suit_o2(),
+            Some((1000, 1000)),
+            "the pod's air is enough"
+        );
+        let away = world.apply(Command::Move(Dir::West));
+        assert!(away.contains(&Event::SuitSealed), "{away:?}");
+        let more = world.apply(Command::Wait);
+        assert!(!more.contains(&Event::SuitSealed), "said once");
+        assert_eq!(world.suit_o2(), Some((920, 1000)), "a step and a wait");
+        assert_eq!(world.breath(), BREATH_FULL, "breathing from the canister");
+    }
+
+    #[test]
+    fn its_air_warns_at_half_a_quarter_and_a_tenth_then_runs_out() {
+        let mut world = airless_room(&VACUUM_ROOM, Some(100));
+        let mut events = world.apply(Command::Move(Dir::West));
+        for _ in 0..21 {
+            events.extend(world.apply(Command::Wait));
+        }
+        let warnings: Vec<Event> = events
+            .into_iter()
+            .filter(|e| matches!(e, Event::SuitAir { .. }))
+            .collect();
+        let at = |level, seconds_left| Event::SuitAir {
+            level,
+            seconds_left,
+        };
+        assert_eq!(
+            warnings,
+            [
+                at(SuitAirLevel::Half, 50),
+                at(SuitAirLevel::Quarter, 25),
+                at(SuitAirLevel::Low, 10),
+                at(SuitAirLevel::Empty, 0)
+            ]
+        );
+        assert!(world.breath() < BREATH_FULL, "then the vacuum takes over");
+        assert!(world.is_conscious(), "with the breath meter still to go");
+    }
+
+    #[test]
+    fn in_air_you_can_breathe_the_hood_takes_nothing() {
+        let mut world = airless_room(&VACUUM_ROOM, Some(100));
+        // Beside the pod, its emergency air line feeds you instead: the
+        // visor opens when you come back to it.
+        world.apply(Command::Move(Dir::West));
+        world.apply(Command::Move(Dir::West));
+        let events = world.apply(Command::Move(Dir::East));
+        assert!(!events.contains(&Event::SuitOpened), "not yet beside it");
+        let events = world.apply(Command::Move(Dir::East));
+        assert!(events.contains(&Event::SuitOpened), "{events:?}");
+        let left = world.suit_o2();
+        world.apply(Command::Wait);
+        assert_eq!(world.suit_o2(), left, "nothing drawn");
+    }
+
+    #[test]
+    fn a_hood_with_no_canister_or_an_empty_one_gives_no_air() {
+        for percent in [None, Some(0)] {
+            let mut world = airless_room(&VACUUM_ROOM, percent);
+            let events = world.apply(Command::Move(Dir::West));
+            assert!(!events.contains(&Event::SuitSealed), "{percent:?}");
+            assert!(world.breath() < BREATH_FULL, "{percent:?}");
+        }
+        let world = airless_room(&VACUUM_ROOM, None);
+        assert_eq!(world.suit_o2(), None);
+        assert_eq!(world.suit_seconds_left(), None);
+        assert!(world.worn_suit().is_some());
+    }
+
+    #[test]
+    fn the_canister_comes_out_of_the_suit_you_wear_and_goes_back_in() {
+        let mut world = airless_room(&VACUUM_ROOM, Some(50));
+        let hood = Gear::Worn(1);
+        let power = |world: &mut World, act| {
+            without_ambient(world.apply(Command::Power { item: hood, act }))
+        };
+        world.apply(Command::Move(Dir::West)); // away from the pod's air
+        let (held, _) = world.suit_o2().unwrap();
+        let events = power(&mut world, PowerAct::Unload);
+        assert!(matches!(events[0], Event::Unloaded(_)), "{events:?}");
+        assert_eq!(world.suit_o2(), None, "it's in a pocket now");
+        let canister = world.item_type_index("canister").unwrap();
+        assert_eq!(world.carried_count(canister), 1);
+        let events = power(&mut world, PowerAct::Reload);
+        assert!(
+            matches!(events[0], Event::Reloaded { fill, .. } if fill == held),
+            "{events:?}"
+        );
+        assert_eq!(
+            world.suit_o2(),
+            Some((held - 100, 1000)),
+            "and it fed you for the 10 s it took to fit"
+        );
+        assert_eq!(
+            power(&mut world, PowerAct::Reload),
+            [Event::CannotPower(Blocked::NoFullerCell)]
+        );
+        assert_eq!(
+            power(&mut world, PowerAct::Switch),
+            [Event::CannotPower(Blocked::NotPossible)],
+            "it's not a light"
+        );
+        let missing = Command::Power {
+            item: Gear::Worn(9),
+            act: PowerAct::Unload,
+        };
+        assert_eq!(
+            world.apply(missing),
+            [Event::CannotPower(Blocked::NotPossible)]
+        );
+    }
+
+    /// A room of normal air with the test dock `D` beside you, an empty
+    /// canister inside it, and you in the test hood with its canister
+    /// half full (D69).
+    fn by_a_dock() -> World {
+        let rows = ["#*###", "#@D.#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "player_wears": [ {{ "item": "suit" }},
+                                    {{ "item": "hood", "charge_percent": 50 }} ],
+                  "legend": {{ "#": "wall", ".": "floor", "*": "lamp",
+                     "D": {{ "structure": "floor", "furniture": "dock",
+                             "contents": [ {{ "item": "canister", "charge_percent": 0 }} ] }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        World::new(parse_map(&json).expect("test map is valid"), TEST_SEED)
+    }
+
+    #[test]
+    fn a_refilling_dock_fills_the_canister_inside_and_the_suit_beside_it() {
+        let mut world = by_a_dock();
+        let dock = Pos::new(2, 1, 0);
+        assert_eq!(world.suit_o2(), Some((500, 1000)));
+        world.apply(Command::Wait);
+        assert_eq!(world.suit_o2(), Some((1000, 1000)), "100 ml/s for 5 s");
+        let inside = world.furniture_at(dock).unwrap().contents[0].o2_ml;
+        assert_eq!(inside, 500, "and the one inside, at the same time");
+        for _ in 0..3 {
+            world.apply(Command::Wait);
+        }
+        let inside = world.furniture_at(dock).unwrap().contents[0].o2_ml;
+        assert_eq!(inside, 1000, "full, and no more");
+    }
+
+    #[test]
+    fn blacking_out_while_the_other_airlock_door_shuts_leaves_both_as_they_were() {
+        // `#...A@B.X`: you're in the lock, the outer door open, the lock
+        // vented, and nearly out of breath.
+        let rows = ["#########", "#...A@B.X", "#########"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "legend": {{ "#": "wall", ".": "floor", "A": "airlock", "B": "airlock",
+                     "X": "hull_breach" }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).expect("test map is valid"), TEST_SEED);
+        let (inner, outer) = (Pos::new(4, 1, 0), Pos::new(6, 1, 0));
+        world.apply(Command::Interact {
+            at: outer,
+            action: OPEN,
+        });
+        world.apply(Command::Wait);
+        world.breath = 30;
+        let events = world.apply(Command::Interact {
+            at: inner,
+            action: OPEN,
+        });
+        assert!(
+            events.contains(&Event::BlackedOut(Cause::Air)),
+            "{events:?}"
+        );
+        assert!(!events.contains(&Event::Cycled { at: outer }));
+        let id = |p| world.structure_at(p).unwrap().id.clone();
+        assert_eq!(
+            (id(inner), id(outer)),
+            ("airlock".into(), "airlock_open".into())
+        );
+    }
+
+    const GENERATOR: Pos = Pos::new(3, 1, 0);
+    const BULB: Pos = Pos::new(5, 0, 0);
+
+    #[test]
+    fn a_light_on_a_circuit_nothing_feeds_stays_dark() {
+        let world = dead_generator_room();
+        assert!(world.fed_circuits().is_empty());
+        assert!(world.is_unpowered(BULB));
+        assert!(!world.is_lit(Pos::new(6, 1, 0)), "the far end is dark");
+        assert_eq!(world.structure_description(BULB), Some("A dark bulb."));
+        assert!(!world.is_unpowered(GENERATOR), "it's on no circuit");
+        assert_eq!(world.structure_description(Pos::new(-1, 0, 0)), None);
+    }
+
+    #[test]
+    fn repairing_the_generator_feeds_its_circuit_and_the_light_comes_on_at_once() {
+        let mut world = dead_generator_room();
+        let events = world.apply(Command::Interact {
+            at: GENERATOR,
+            action: REPAIR,
+        });
+        let powered = Event::Powered {
+            circuit: 0,
+            lights: 1,
+        };
+        assert_eq!(events.last(), Some(&powered), "{events:?}");
+        let repaired = events
+            .iter()
+            .position(|e| matches!(e, Event::Transformed { action: REPAIR, .. }));
+        assert!(
+            repaired.is_some_and(|i| i + 1 < events.len()),
+            "the repair is logged first: {events:?}"
+        );
+        assert_eq!(world.fed_circuits(), [0]);
+        assert_eq!(world.content().circuits(), ["mains"]);
+        assert!(world.is_lit(Pos::new(6, 1, 0)), "the bulb lights the room");
+        assert_eq!(world.structure_description(BULB), Some("A test structure."));
+        let later = world.apply(Command::Wait);
+        assert!(!later.contains(&powered), "only when it comes on");
+    }
+
+    #[test]
+    fn without_what_the_repair_uses_the_generator_stays_dead() {
+        let mut world = dead_generator_room();
+        world.worn[0].pockets[0].clear();
+        let before = world.seconds();
+        let events = world.apply(Command::Interact {
+            at: GENERATOR,
+            action: REPAIR,
+        });
+        assert!(matches!(
+            events[..],
+            [Event::Unable {
+                blocked: Blocked::Missing { .. },
+                ..
+            }]
+        ));
+        assert_eq!(world.seconds(), before, "no time passes");
+        assert!(world.fed_circuits().is_empty());
+    }
+
+    #[test]
+    fn blacked_out_you_come_to_beside_the_pod_with_everything_you_had() {
+        let mut world = pod_room(&POD_ROOM);
+        world.breath = 0;
+        assert_eq!(world.apply(Command::Move(Dir::West)), [], "out cold");
+        let pod = world.content().furniture_index("pod").unwrap();
+        let events = world.apply(Command::WakeUp);
+        assert_eq!(events, [Event::WokeUp { beside: pod }], "no noises heard");
+        // Around the pod's first tile, (1, 1): wall, lamp, the pod itself,
+        // then the floor at (2, 2).
+        assert_eq!(world.player(), Pos::new(2, 2, 0));
+        assert!(world.is_conscious());
+        assert_eq!((world.breath(), world.warmth()), (BREATH_FULL, WARMTH_FULL));
+        assert_eq!(world.seconds(), WAKE_SECONDS, "out for half an hour");
+        assert_eq!(world.carried_count(SCRAP), 1, "still carrying it");
+        assert_eq!(world.worn().len(), 1, "still wearing the suit");
+    }
+
+    #[test]
+    fn beside_the_pod_its_emergency_air_and_heat_keep_you_going() {
+        let mut world = pod_room(&POD_ROOM);
+        // Vacuum everywhere: no air, and it feels freezing.
+        for p in world.map.positions().collect::<Vec<_>>() {
+            world.map.set_air(p, crate::air::Mix::VACUUM);
+        }
+        world.player = Pos::new(2, 2, 0); // beside the pod
+        for _ in 0..20 {
+            world.apply(Command::Wait);
+        }
+        assert_eq!((world.breath(), world.warmth()), (BREATH_FULL, WARMTH_FULL));
+        world.apply(Command::Move(Dir::East));
+        world.apply(Command::Move(Dir::East)); // (4, 2): out of the pod's reach
+        world.apply(Command::Wait);
+        assert!(world.breath() < BREATH_FULL && world.warmth() < WARMTH_FULL);
+    }
+
+    #[test]
+    fn waking_up_while_awake_does_nothing() {
+        let mut world = pod_room(&POD_ROOM);
+        assert_eq!(world.apply(Command::WakeUp), []);
+        assert_eq!((world.player(), world.seconds()), (Pos::new(3, 2, 0), 0));
+    }
+
+    #[test]
+    fn with_no_pod_or_nowhere_free_beside_it_nothing_revives_you() {
+        let mut no_pod = pod_room(&["#*####", "#...@#", "######"]);
+        no_pod.warmth = 0;
+        assert_eq!(no_pod.wake_spot(), None);
+        assert_eq!(no_pod.apply(Command::WakeUp), []);
+        assert!(!no_pod.is_conscious(), "still out cold");
+        let boxed_in = pod_room(&["#*#####", "#PP#@.#", "#####.#", "#######"]);
+        assert_eq!(boxed_in.wake_spot(), None, "walls all round it");
+    }
+
+    // --- Moving things between pockets (D62) --------------------------------
+
+    fn to_pocket(world: &mut World, item: ItemPath, worn: usize, pocket: usize) -> Vec<Event> {
+        let into = Place::Pocket { worn, pocket };
+        without_ambient(world.apply(Command::Store { item, into }))
+    }
+
+    #[test]
+    fn an_item_moves_to_another_pocket_in_two_seconds() {
+        let mut world = dressing_room(&[]);
+        pocket(&mut world, SCRAP, 1);
+        let events = to_pocket(&mut world, FIRST, 0, 1);
+        let moved = Event::Pocketed {
+            item: ItemRef {
+                kind: SCRAP,
+                material: 1,
+            },
+            worn: 0,
+            pocket: 1,
+        };
+        assert_eq!(events, [moved]);
+        assert_eq!(world.seconds(), POCKET_SECONDS);
+        let in_pockets: Vec<usize> = world.worn[0].pockets.iter().map(Vec::len).collect();
+        assert_eq!(in_pockets, [0, 1]);
+    }
+
+    #[test]
+    fn an_item_moves_only_to_a_real_other_pocket_with_room() {
+        let mut world = dressing_room(&[BOOTS]);
+        dress(&mut world, Dress::PutOn(ItemAt::Floor(0)));
+        pocket(&mut world, CUTTER, 0); // 800 ml; the boot pocket holds 100
+        let blocked = |world: &World, worn, pocket| world.pocket_blocked(FIRST, worn, pocket);
+        assert_eq!(
+            blocked(&world, 1, 0),
+            Some(Blocked::Full),
+            "too big for the boot"
+        );
+        assert_eq!(
+            blocked(&world, 0, 0),
+            Some(Blocked::NotPossible),
+            "where it is"
+        );
+        assert_eq!(
+            blocked(&world, 0, 5),
+            Some(Blocked::NotPossible),
+            "no such pocket"
+        );
+        assert_eq!(
+            blocked(&world, 4, 0),
+            Some(Blocked::NotPossible),
+            "nothing worn there"
+        );
+        let nothing = ItemPath { index: 3, ..FIRST };
+        assert_eq!(
+            world.pocket_blocked(nothing, 0, 1),
+            Some(Blocked::NotPossible)
+        );
+        assert_eq!(blocked(&world, 0, 1), None);
+        let full = [Event::CannotStore(Blocked::Full)];
+        assert_eq!(to_pocket(&mut world, FIRST, 1, 0), full);
+        assert_eq!(world.seconds(), PUT_ON_SECONDS, "no more time passes");
+        // A scrap fits the boot.
+        pocket(&mut world, SCRAP, 0);
+        let scrap = ItemPath { index: 1, ..FIRST };
+        assert!(matches!(
+            to_pocket(&mut world, scrap, 1, 0)[..],
+            [Event::Pocketed { .. }]
+        ));
+        assert_eq!(world.worn[1].pockets[0].len(), 1);
+    }
+
+    #[test]
+    fn what_is_in_a_pocket_goes_with_what_you_take_off() {
+        let mut world = dressing_room(&[]);
+        let scrap = Item::new(SCRAP, 0, world.item_types());
+        world.worn[0].pockets[0].push(scrap);
+        dress(&mut world, Dress::TakeOff(0));
+        assert!(world.worn().is_empty());
+        let suit = &world.floor_items()[0].item;
+        assert_eq!(suit.pockets[0].len(), 1, "the scrap, still in the suit");
     }
 
     #[test]
@@ -2209,6 +4909,365 @@ mod tests {
         assert!(world.map().air(beyond).unwrap().total() > 0);
     }
 
+    // --- Power cells (D59) ------------------------------------------------------
+
+    /// The test cell (10 kJ), torch (light 3, 10 W) and saw (LASER 2,
+    /// 100 W), both taking the cell.
+    const CELL: u16 = 4;
+    const TORCH: u16 = 5;
+    const SAW: u16 = 6;
+
+    /// A new test cell holding `joules`.
+    fn cell(world: &World, joules: u32) -> Item {
+        let mut cell = Item::new(CELL, 0, world.item_types());
+        cell.charge_j = joules;
+        cell
+    }
+
+    /// A new `kind` with a cell holding `joules` in it, or with none.
+    fn powered(world: &World, kind: u16, joules: Option<u32>) -> Item {
+        let mut item = Item::new(kind, 0, world.item_types());
+        item.cell = joules.map(|j| Box::new(cell(world, j)));
+        item
+    }
+
+    /// The dark door room (`#@+.#`, a steel door needing LASER 2 and 60 s
+    /// to cut) with just `items` in the first pocket, made by `make`.
+    fn power_world(make: impl Fn(&World) -> Vec<Item>) -> World {
+        let mut world = cutting_world(1);
+        world.worn[0].pockets[0] = make(&world);
+        world.remember_carried();
+        world
+    }
+
+    /// The charge of the cell in the first pocket's item number `index`.
+    fn charge_at(world: &World, index: usize) -> Option<u32> {
+        world
+            .charge(&world.worn[0].pockets[0][index])
+            .map(|(j, _)| j)
+    }
+
+    fn pocket_path(index: usize) -> ItemPath {
+        ItemPath {
+            worn: 0,
+            pocket: 0,
+            index,
+        }
+    }
+
+    fn power(world: &mut World, index: usize, act: PowerAct) -> Vec<Event> {
+        let item = pocket_path(index);
+        without_ambient(world.apply(Command::Power {
+            item: Gear::Carried(item),
+            act,
+        }))
+    }
+
+    #[test]
+    fn a_powered_tool_counts_only_while_its_cell_covers_the_work() {
+        let door = Pos::new(2, 1, 0);
+        let low = |joules| {
+            let world = power_world(|w| vec![powered(w, SAW, joules)]);
+            interact::blocked(&world, door, CUT)
+        };
+        let short = |have_kj| Blocked::LowCharge {
+            item: SAW,
+            need_kj: 6,
+            have_kj,
+        };
+        assert_eq!(low(Some(5999)), Some(short(5)), "100 W for 60 s is 6 kJ");
+        assert_eq!(low(None), Some(short(0)), "no cell at all");
+        assert_eq!(low(Some(6000)), None);
+        let mut world = power_world(|w| vec![powered(w, SAW, Some(7000))]);
+        assert_eq!(world.tool_level("LASER"), 2, "whatever its charge");
+        cut(&mut world, door);
+        assert_eq!(world.map().get(door), Some(Tile::FLOOR));
+        assert_eq!(charge_at(&world, 0), Some(1000), "the cut used 6 kJ");
+    }
+
+    #[test]
+    fn a_tool_that_needs_no_cell_is_used_before_one_that_does() {
+        let mut world = cutting_world(2); // a plain cutter with LASER 2
+        let saw = powered(&world, SAW, Some(7000));
+        world.worn[0].pockets[0].push(saw);
+        cut(&mut world, Pos::new(2, 1, 0));
+        assert_eq!(charge_at(&world, 1), Some(7000), "the saw wasn't used");
+    }
+
+    #[test]
+    fn whichever_tool_does_the_work_pays_worn_carried_or_in_a_cabinet() {
+        let laser = [("LASER".to_string(), 2)];
+        let mut world = cabinet_world("[]");
+        let saw = powered(&world, SAW, Some(7000));
+        world
+            .furniture
+            .at_mut(&world.map, CABINET)
+            .unwrap()
+            .contents
+            .push(saw);
+        world.draw_power(&laser, 10);
+        let inside = &world.furniture_at(CABINET).unwrap().contents[0];
+        assert_eq!(world.charge(inside), Some((6000, 10_000)), "in the cabinet");
+        let worn_saw = powered(&world, SAW, Some(7000));
+        world.worn.insert(0, worn_saw);
+        world.draw_power(&laser, 10);
+        assert_eq!(
+            world.charge(&world.worn[0]),
+            Some((6000, 10_000)),
+            "worn first"
+        );
+    }
+
+    #[test]
+    fn a_worn_light_going_out_says_so_too() {
+        let mut world = power_world(|_| Vec::new());
+        let mut headlamp = powered(&world, TORCH, Some(15));
+        headlamp.on = true;
+        world.worn.push(headlamp);
+        let events = without_ambient(world.apply(Command::Wait));
+        let torch = ItemRef {
+            kind: TORCH,
+            material: 0,
+        };
+        assert!(events.contains(&Event::WentOut(torch)));
+    }
+
+    #[test]
+    fn a_tool_doing_two_jobs_at_once_pays_once() {
+        let mut world = power_world(|w| vec![powered(w, SAW, Some(5000))]);
+        let both = [("LASER".to_string(), 2), ("LASER".to_string(), 1)];
+        world.draw_power(&both, 10);
+        assert_eq!(charge_at(&world, 0), Some(4000), "100 W for 10 s, once");
+    }
+
+    #[test]
+    fn loading_swaps_in_the_fullest_cell_you_carry() {
+        let mut world =
+            power_world(|w| vec![cell(w, 3000), powered(w, TORCH, None), cell(w, 8000)]);
+        let torch = ItemRef {
+            kind: TORCH,
+            material: 0,
+        };
+        let loaded = Event::Reloaded {
+            item: torch,
+            fill: 8,
+        };
+        assert_eq!(power(&mut world, 1, PowerAct::Reload), [loaded]);
+        assert_eq!(world.seconds(), RELOAD_SECONDS);
+        assert_eq!(world.worn[0].pockets[0].len(), 2);
+        assert_eq!(charge_at(&world, 1), Some(8000));
+        let no_fuller = [Event::CannotPower(Blocked::NoFullerCell)];
+        assert_eq!(power(&mut world, 1, PowerAct::Reload), no_fuller);
+        assert_eq!(world.seconds(), RELOAD_SECONDS, "no time passes");
+
+        // A fuller cell ahead of it in the same pocket: the torch moves up
+        // one as it comes out, and the old cell goes back in a pocket.
+        let fuller = cell(&world, 9000);
+        world.worn[0].pockets[0].insert(0, fuller);
+        let events = power(&mut world, 2, PowerAct::Reload);
+        assert!(matches!(events[..], [Event::Reloaded { fill: 9, .. }]));
+        let charges: Vec<Option<u32>> = (0..3).map(|i| charge_at(&world, i)).collect();
+        assert_eq!(charges, [Some(3000), Some(9000), Some(8000)]);
+    }
+
+    #[test]
+    fn only_something_that_takes_a_cell_can_be_loaded() {
+        let mut world = power_world(|w| vec![Item::new(SCRAP, 0, w.item_types())]);
+        let cannot = [Event::CannotPower(Blocked::NotPossible)];
+        assert_eq!(power(&mut world, 0, PowerAct::Reload), cannot);
+        assert_eq!(power(&mut world, 0, PowerAct::Unload), cannot);
+        assert_eq!(power(&mut world, 0, PowerAct::Switch), cannot);
+        assert_eq!(
+            power(&mut world, 5, PowerAct::Reload),
+            cannot,
+            "nothing there"
+        );
+        assert_eq!(power(&mut world, 5, PowerAct::Switch), cannot);
+        assert_eq!(world.seconds(), 0);
+    }
+
+    #[test]
+    fn unloading_takes_the_cell_out_and_switches_it_off() {
+        let mut world = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        world.worn[0].pockets[0][0].on = true;
+        let torch = ItemRef {
+            kind: TORCH,
+            material: 0,
+        };
+        assert_eq!(
+            power(&mut world, 0, PowerAct::Unload),
+            [Event::Unloaded(torch)]
+        );
+        assert_eq!(world.seconds(), UNLOAD_SECONDS);
+        assert!(!world.worn[0].pockets[0][0].on);
+        assert_eq!(charge_at(&world, 1), Some(5000), "the cell, pocketed");
+        let none = [Event::CannotPower(Blocked::NoCell)];
+        assert_eq!(power(&mut world, 0, PowerAct::Unload), none);
+    }
+
+    #[test]
+    fn a_cell_with_no_room_in_your_pockets_falls_at_your_feet() {
+        // Both pockets full to the litre: the torch and nine scraps, and
+        // ten scraps.
+        let mut world = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        for pocket in 0..2 {
+            let fill = 10 - world.worn[0].pockets[pocket].len();
+            let scraps = vec![Item::new(SCRAP, 0, world.item_types()); fill];
+            world.worn[0].pockets[pocket].extend(scraps);
+        }
+        world.remember_carried();
+        let events = power(&mut world, 0, PowerAct::Unload);
+        let cell = ItemRef {
+            kind: CELL,
+            material: 0,
+        };
+        assert_eq!(events.last(), Some(&Event::Fell(cell)));
+        assert_eq!(world.items_at(world.player()).count(), 1);
+    }
+
+    #[test]
+    fn a_light_shines_only_when_on_and_goes_out_when_its_cell_runs_flat() {
+        let mut world = power_world(|w| {
+            vec![
+                powered(w, TORCH, None),
+                powered(w, TORCH, Some(0)),
+                powered(w, TORCH, Some(25)),
+            ]
+        });
+        let beside = Pos::new(2, 1, 0);
+        assert!(!world.is_lit(beside), "a dark room");
+        let no_cell = [Event::CannotPower(Blocked::NoCell)];
+        assert_eq!(power(&mut world, 0, PowerAct::Switch), no_cell);
+        let flat = [Event::CannotPower(Blocked::Flat)];
+        assert_eq!(power(&mut world, 1, PowerAct::Switch), flat);
+        let torch = ItemRef {
+            kind: TORCH,
+            material: 0,
+        };
+        let on = Event::Switched {
+            item: torch,
+            on: true,
+        };
+        assert_eq!(power(&mut world, 2, PowerAct::Switch), [on]);
+        assert_eq!(world.seconds(), SWITCH_SECONDS);
+        assert!(world.is_lit(beside));
+        assert_eq!(charge_at(&world, 2), Some(15), "10 W for a second");
+        // Waiting 5 s: flat after 2 more.
+        let events = without_ambient(world.apply(Command::Wait));
+        assert!(events.contains(&Event::WentOut(torch)));
+        assert!(!world.worn[0].pockets[0][2].on);
+        assert!(!world.is_lit(beside));
+    }
+
+    #[test]
+    fn switching_a_light_off_saves_its_cell() {
+        let mut world = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        power(&mut world, 0, PowerAct::Switch);
+        let events = power(&mut world, 0, PowerAct::Switch);
+        assert!(matches!(events[..], [Event::Switched { on: false, .. }]));
+        world.apply(Command::Wait);
+        assert_eq!(charge_at(&world, 0), Some(4990), "only the first second");
+    }
+
+    #[test]
+    fn a_light_left_on_lights_where_it_lies_and_still_uses_its_cell() {
+        let mut world = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        power(&mut world, 0, PowerAct::Switch);
+        world.apply(Command::Drop(pocket_path(0)));
+        world.apply(Command::Wait);
+        let lying = &world.floor_items()[0].item;
+        assert_eq!(world.charge(lying), Some((4930, 10_000)), "7 s at 10 W");
+        assert!(world.is_lit(Pos::new(2, 1, 0)));
+        // In a cabinet, it shines on nothing, but still burns.
+        let mut world = cabinet_world("[]");
+        let mut torch = powered(&world, TORCH, Some(5000));
+        torch.on = true;
+        world
+            .furniture
+            .at_mut(&world.map, CABINET)
+            .unwrap()
+            .contents
+            .push(torch);
+        world.apply(Command::Wait);
+        let inside = &world.furniture_at(CABINET).unwrap().contents[0];
+        assert_eq!(world.charge(inside), Some((4950, 10_000)));
+    }
+
+    #[test]
+    fn a_lamp_in_a_discarded_suit_keeps_drawing_power() {
+        let mut world = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        power(&mut world, 0, PowerAct::Switch);
+        world.apply(Command::Dress(Dress::TakeOff(0)));
+        let charge = |w: &World| w.charge(&w.floor_items()[0].item.pockets[0][0]).unwrap().0;
+        let before = charge(&world);
+        world.apply(Command::Wait);
+        assert_eq!(before - charge(&world), 50);
+    }
+
+    #[test]
+    fn overlapping_ingredients_reserve_distinct_items_and_can_reassign_a_match() {
+        let mut world = power_world(|_| vec![]);
+        let uses = ["metal", "hard"].map(|tag| Use {
+            item: "scrap".into(),
+            count: 1,
+            tag: Some(tag.into()),
+        });
+        pocket(&mut world, 2, 1);
+        assert!(matches!(
+            world.ingredients(&uses),
+            Err(Blocked::Missing {
+                have: 0,
+                need: 1,
+                ..
+            })
+        ));
+        world.worn[0].pockets[0].insert(0, Item::new(2, 0, world.content.item_types()));
+        let plan = world.ingredients(&uses).unwrap();
+        let used = world.use_items(plan);
+        assert_eq!(used.iter().map(|i| i.material).collect::<Vec<_>>(), [0, 1]);
+        assert!(world.carried().is_empty());
+    }
+
+    #[test]
+    fn a_charger_fills_the_cells_put_in_it_one_at_a_time() {
+        let rows = ["#####", "#@d.#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
+                  "legend": {{ "#": "wall", ".": "floor",
+                     "d": {{ "structure": "floor", "furniture": "dock",
+                             "contents": [ {{ "item": "cell", "charge_percent": 0 }},
+                                           {{ "item": "torch", "charge_percent": 0 }} ] }} }},
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).unwrap(), TEST_SEED);
+        world.apply(Command::Wait);
+        let inside = &world.furniture_at(Pos::new(2, 1, 0)).unwrap().contents;
+        let charges: Vec<_> = inside.iter().map(|i| world.charge(i)).collect();
+        assert_eq!(
+            charges,
+            [Some((500, 10_000)), Some((0, 10_000))],
+            "100 W for 5 s"
+        );
+    }
+
+    #[test]
+    fn charge_and_switches_are_part_of_the_state_hash() {
+        let base = power_world(|w| vec![powered(w, TORCH, Some(5000))]);
+        let mut charged = base.clone();
+        charged.worn[0].pockets[0][0]
+            .cell
+            .as_mut()
+            .unwrap()
+            .charge_j += 1;
+        let mut on = base.clone();
+        on.worn[0].pockets[0][0].on = true;
+        let mut empty = base.clone();
+        empty.worn[0].pockets[0][0].cell = None;
+        for other in [charged, on, empty] {
+            assert_ne!(base.state_hash(), other.state_hash());
+        }
+    }
+
     #[test]
     fn recipes_are_part_of_the_state_hash() {
         let mut changed = cutting_world(2);
@@ -2241,6 +5300,7 @@ mod tests {
             let scrap = Item::new(2, material, world.item_types());
             world.worn[0].pockets[0].push(scrap);
         }
+        world.remember_carried();
         world
     }
 
@@ -2293,7 +5353,8 @@ mod tests {
                 blocked: Blocked::Missing {
                     item: 2,
                     need: 2,
-                    have: 1
+                    have: 1,
+                    tag: Some(0)
                 }
             }]
         );
@@ -2338,6 +5399,245 @@ mod tests {
         assert!(events.contains(&Event::BlackedOut(Cause::Air)));
         assert_eq!(world.map().get(CRACK), Some(Tile::CRACK));
         assert_eq!(world.carried_count(2), 2);
+    }
+
+    // --- Crafting --------------------------------------------------------------
+
+    /// The test crafts' numbers: a cutter from 2 metal scrap, and two
+    /// lamps from a scrap and a cutter with LASER 1.
+    const CRAFT_CUTTER: u16 = 0;
+    const CRAFT_LAMPS: u16 = 1;
+
+    /// Crafts, and returns the events but the ambient sounds and the air
+    /// hissing out of the test room's cracked hull.
+    fn craft(world: &mut World, craft: u16) -> Vec<Event> {
+        let events = without_ambient(world.apply(Command::Craft(craft)));
+        let hiss = |e: &Event| matches!(e, Event::AirEscaping);
+        events.into_iter().filter(|e| !hiss(e)).collect()
+    }
+
+    #[test]
+    fn a_craft_is_known_once_you_have_carried_everything_it_uses() {
+        // Two scraps in your pockets from the start: the cutter craft is
+        // known; the lamps also need a cutter, which you've never had.
+        let mut world = repair_world(2);
+        assert!(world.has_carried(2) && !world.has_carried(1));
+        assert_eq!(world.known_crafts(), [CRAFT_CUTTER]);
+        assert_eq!(world.craft_blocked(CRAFT_LAMPS), Some(Blocked::NotKnown));
+        assert_eq!(world.craft_blocked(99), Some(Blocked::NotPossible));
+        craft(&mut world, CRAFT_CUTTER);
+        assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
+        // Dropping things doesn't make you forget.
+        world.apply(Command::Drop(ItemPath {
+            worn: 0,
+            pocket: 0,
+            index: 0,
+        }));
+        assert_eq!(world.carried().len(), 0);
+        assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
+    }
+
+    /// The `Inspired` events among `events`, as (item kind, crafts).
+    fn inspired(events: &[Event]) -> Vec<(u16, usize)> {
+        let each = events.iter().filter_map(|e| match *e {
+            Event::Inspired { item, crafts } => Some((item, crafts)),
+            _ => None,
+        });
+        each.collect()
+    }
+
+    #[test]
+    fn a_new_kind_of_item_says_how_many_crafts_it_taught() {
+        // A cutter on its own teaches nothing: the lamps also use scrap.
+        let mut world = cabinet_room(&["#*###", "#@c.#", "#####"], r#"[ { "item": "cutter" } ]"#);
+        let events = world.apply(Command::Interact {
+            at: CABINET,
+            action: TAKE_OUT,
+        });
+        assert!(world.has_carried(CUTTER));
+        assert_eq!(inspired(&events), []);
+        // Scrap is the last thing both crafts lacked: one event for both,
+        // at the end of whatever command brought it.
+        let scrap = Item::new(SCRAP, 0, world.item_types());
+        world.worn[0].pockets[1].push(scrap.clone());
+        assert_eq!(inspired(&world.apply(Command::Wait)), [(SCRAP, 2)]);
+        // More of a kind you've had before teaches nothing new.
+        world.worn[0].pockets[1].push(scrap);
+        assert_eq!(inspired(&world.apply(Command::Wait)), []);
+    }
+
+    #[test]
+    fn crafting_takes_its_time_uses_its_items_and_makes_it_of_what_was_used() {
+        // The first scrap is hard alloy, the second steel.
+        let mut world = repair_world(2);
+        let events = craft(&mut world, CRAFT_CUTTER);
+        let cutter = ItemRef {
+            kind: 1,
+            material: 1,
+        };
+        // The cutter is the last thing the lamps craft needed (D72).
+        let inspired = Event::Inspired {
+            item: cutter.kind,
+            crafts: 1,
+        };
+        assert_eq!(
+            events,
+            vec![
+                Event::Crafted {
+                    craft: CRAFT_CUTTER,
+                    item: cutter
+                },
+                inspired
+            ]
+        );
+        assert_eq!(world.seconds(), 60);
+        assert_eq!(world.carried_count(2), 0, "both scraps used");
+        assert_eq!(world.carried_count(1), 1);
+    }
+
+    #[test]
+    fn a_craft_can_make_several_of_its_own_material_with_the_right_tool() {
+        let mut world = repair_world(3);
+        craft(&mut world, CRAFT_CUTTER); // leaves one scrap
+        // The lamps need LASER 1, which the new cutter has, and use it up.
+        let events = craft(&mut world, CRAFT_LAMPS);
+        let lamp = ItemRef {
+            kind: 3,
+            material: 0,
+        };
+        let made = Event::Crafted {
+            craft: CRAFT_LAMPS,
+            item: lamp,
+        };
+        assert_eq!(events, vec![made; 2], "two, of the lamp's own steel");
+        assert_eq!((world.carried_count(1), world.carried_count(3)), (0, 2));
+    }
+
+    /// A dark room drawn by `rows` with the test `"bench"` (`BB`), which
+    /// makes crafts within reach twice as fast; you're at `@` in a suit
+    /// with two steel scraps.
+    fn bench_world(rows: &[&str]) -> World {
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                  "legend": {{ "#": "wall", ".": "floor",
+                      "B": {{ "structure": "floor", "furniture": "bench" }} }},
+                  "player_wears": [ {{ "item": "suit" }} ],
+                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let mut world = World::new(parse_map(&json).unwrap(), TEST_SEED);
+        for _ in 0..2 {
+            let scrap = Item::new(2, 0, world.item_types());
+            world.worn[0].pockets[0].push(scrap);
+        }
+        world.remember_carried();
+        world
+    }
+
+    #[test]
+    fn a_workbench_within_reach_halves_a_crafts_time() {
+        // The bench is diagonally beside you.
+        let mut world = bench_world(&["#####", "#.BB#", "#@..#", "#####"]);
+        assert_eq!(world.workbench().map(|b| b.id.as_str()), Some("bench"));
+        let cutter = world.content().crafts()[usize::from(CRAFT_CUTTER)].clone();
+        assert_eq!((cutter.seconds, world.craft_seconds(&cutter)), (60, 30));
+        let quick = Craft {
+            seconds: 1,
+            ..cutter.clone()
+        };
+        assert_eq!(world.craft_seconds(&quick), 1, "rounded up, not to 0");
+        craft(&mut world, CRAFT_CUTTER);
+        assert_eq!(world.seconds(), 30);
+        assert_eq!(world.carried_count(1), 1, "the cutter, made");
+        // Two tiles away, it's out of reach.
+        let far = bench_world(&["######", "#..BB#", "#@...#", "######"]);
+        assert_eq!(far.workbench(), None);
+        assert_eq!(far.craft_seconds(&cutter), 60);
+    }
+
+    #[test]
+    fn what_can_not_be_crafted_says_why_and_takes_no_time() {
+        let mut world = repair_world(2);
+        craft(&mut world, CRAFT_CUTTER);
+        let before = world.seconds();
+        assert_eq!(
+            craft(&mut world, CRAFT_LAMPS),
+            vec![Event::CannotCraft {
+                craft: CRAFT_LAMPS,
+                blocked: Blocked::Missing {
+                    item: 2,
+                    need: 1,
+                    have: 0,
+                    tag: None
+                }
+            }]
+        );
+        assert_eq!(world.seconds(), before, "no time passed");
+        // Without a LASER tool (the cutter dropped), that comes first.
+        world.apply(Command::Drop(ItemPath {
+            worn: 0,
+            pocket: 0,
+            index: 0,
+        }));
+        let laser = world.content().quality_index("LASER").unwrap();
+        assert_eq!(
+            world.craft_blocked(CRAFT_LAMPS),
+            Some(Blocked::Needs {
+                quality: laser,
+                level: 1
+            })
+        );
+    }
+
+    #[test]
+    fn what_you_make_with_no_room_for_it_falls_at_your_feet() {
+        let mut world = repair_world(0);
+        // Each pocket: a cutter (800 ml) and two scraps (100 ml each).
+        for pocket in 0..2 {
+            // `world.worn` changes while `world.content` is read: separate
+            // fields, so Rust allows it.
+            let types = world.content.item_types.list();
+            let pockets = &mut world.worn[0].pockets[pocket];
+            pockets.push(Item::new(1, 0, types));
+            for _ in 0..2 {
+                pockets.push(Item::new(2, 0, types));
+            }
+        }
+        world.remember_carried();
+        let events = craft(&mut world, CRAFT_CUTTER);
+        let cutter = ItemRef {
+            kind: 1,
+            material: 0,
+        };
+        assert_eq!(events, vec![Event::NoRoom(cutter), Event::Fell(cutter)]);
+        assert_eq!(world.items_at(world.player()).count(), 1);
+    }
+
+    #[test]
+    fn blacking_out_partway_makes_nothing_and_uses_nothing() {
+        let mut world = repair_world(2);
+        for x in 1..4 {
+            world
+                .map
+                .set_air(Pos::new(x, 1, 0), crate::air::Mix::VACUUM);
+        }
+        world.breath = 10;
+        let events = craft(&mut world, CRAFT_CUTTER);
+        assert!(events.contains(&Event::BlackedOut(Cause::Air)));
+        assert_eq!((world.carried_count(2), world.carried_count(1)), (2, 0));
+    }
+
+    #[test]
+    fn what_you_have_carried_is_part_of_the_state_and_checked_on_load() {
+        let world = repair_world(2);
+        let mut forgot = world.clone();
+        forgot.carried_kinds.clear();
+        assert_ne!(forgot.state_hash(), world.state_hash());
+        let mut odd = world.clone();
+        odd.carried_kinds.push(99);
+        assert_eq!(
+            odd.check_consistent(),
+            Err("remembers carrying item type 99, which doesn't exist".into())
+        );
     }
 
     #[test]

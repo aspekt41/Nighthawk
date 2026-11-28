@@ -33,6 +33,7 @@ use saves::SaveSlot;
 mod app;
 mod args;
 mod content;
+mod help;
 mod keys;
 mod saves;
 mod text;

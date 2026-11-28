@@ -1,0 +1,95 @@
+{
+  "$schema": "../schema/items.schema.json",
+  "items": [
+    {
+      "id": "cordage",
+      "name": "cordage",
+      "description": "Strips of rag twisted into a short, strong cord. Good for lashing one thing to another.",
+      "glyph": "-",
+      "material": "polyester",
+      "volume_ml": 60,
+      "solid_percent": 50
+    },
+    {
+      "id": "wire",
+      "name": "wire",
+      "description": "A coil of soft wire, hammered and drawn out of scrap. It ties things down, and one day it will carry current.",
+      "glyph": ",",
+      "material": "copper",
+      "volume_ml": 20,
+      "solid_percent": 40
+    },
+    {
+      "id": "metal_plate",
+      "name": "metal plate",
+      "description": "Scrap hammered flat and folded over on itself into a rough plate. Heavy, and far more use than a handful of scrap.",
+      "glyph": "_",
+      "material": "steel",
+      "volume_ml": 200,
+      "solid_percent": 100
+    },
+    {
+      "id": "hull_patch_kit",
+      "name": "hull patch kit",
+      "description": "A hammered plate with a rag gasket round its edge and wire to lash it in place: enough to stop a hole in the hull you could put your fist through.",
+      "glyph": "%",
+      "material": "steel",
+      "volume_ml": 400,
+      "solid_percent": 50
+    },
+    {
+      "id": "metal_pipe",
+      "name": "metal pipe",
+      "description": "A length of plate rolled and hammered into a tube.",
+      "glyph": "|",
+      "material": "steel",
+      "volume_ml": 150,
+      "solid_percent": 40
+    },
+    {
+      "id": "fasteners",
+      "name": "fasteners",
+      "description": "A handful of crude bolts and nuts, filed out of scrap.",
+      "glyph": ",",
+      "material": "steel",
+      "volume_ml": 20,
+      "solid_percent": 60
+    },
+    {
+      "id": "sealant_tape",
+      "name": "sealant tape",
+      "description": "Strips of polyester coated in softened plastic: a sticky, airtight tape.",
+      "glyph": "~",
+      "material": "polyester",
+      "volume_ml": 50,
+      "solid_percent": 50
+    },
+    {
+      "id": "insulated_cable",
+      "name": "insulated cable",
+      "description": "Wire twisted together and wrapped in sealant tape, so it can carry current safely.",
+      "glyph": "-",
+      "material": "copper",
+      "volume_ml": 80,
+      "solid_percent": 50
+    },
+    {
+      "id": "circuit_board",
+      "name": "circuit board",
+      "description": "Salvaged chips soldered onto a cut-down board with fresh wire: enough logic to drive a simple machine.",
+      "glyph": ":",
+      "material": "copper",
+      "volume_ml": 60,
+      "solid_percent": 50
+    },
+    {
+      "id": "glass_lens",
+      "name": "glass lens",
+      "description": "A disc of glass ground and polished against a rag until it's clear.",
+      "glyph": "o",
+      "material": "glass",
+      "volume_ml": 30,
+      "solid_percent": 100
+    }
+  ]
+}

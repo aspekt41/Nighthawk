@@ -14,17 +14,19 @@
 //! ```
 
 use nighthawk_sim::{
-    ActionOption, BREATH_FULL, Colour, Item, ItemRef, Material, Mix, PocketType, Pos, Tile,
-    WARMTH_FULL, World, celsius_to_mk, mk_to_tenths_celsius, options_at,
+    ActionOption, BREATH_FULL, Colour, CraftMaterial, Dir, Dress, Item, ItemAt, ItemPath, ItemRef,
+    Levels, Material, Mix, Piece, PocketType, Pos, Survey, Tile, Use, WARMTH_FULL, Wear, World,
+    celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 
 use crate::app::{App, Screen};
+use crate::help::{self, HelpView};
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
 
@@ -49,7 +51,7 @@ impl Overlay {
     /// The note added to the map panel's title while this overlay is on.
     fn label(self) -> &'static str {
         match self {
-            Overlay::Air => " [air overlay]",
+            Overlay::Air => " [air overlay, red: venting]",
             Overlay::Heat => " [heat overlay]",
         }
     }
@@ -78,8 +80,17 @@ pub struct Cursor {
 pub struct View {
     pub overlay: Option<Overlay>,
     pub cursor: Option<Cursor>,
-    /// The highlighted item, while the inventory screen is open.
-    pub inventory: Option<usize>,
+    /// What the inventory screen shows, while it's open.
+    pub inventory: Option<InventoryView>,
+    /// The highlighted craft, while the crafting screen is open.
+    pub crafting: Option<usize>,
+    /// The highlighted line, while the wear screen is open.
+    pub wearing: Option<usize>,
+    /// The highlighted option of the box shown while blacked out.
+    pub blackout: usize,
+    /// The help screen, while it's open (`?`): it's shown over any of the
+    /// others.
+    pub help: Option<HelpView>,
 }
 
 /// Draws whichever screen the app is on.
@@ -87,7 +98,14 @@ pub fn render(app: &App, frame: &mut Frame) {
     let view = View {
         overlay: app.overlay,
         cursor: app.cursor,
-        inventory: app.inventory,
+        inventory: app.inventory.map(|selected| InventoryView {
+            selected,
+            mode: app.inventory_mode,
+        }),
+        crafting: app.crafting,
+        wearing: app.wearing,
+        blackout: app.blackout,
+        help: app.help,
     };
     match &app.screen {
         Screen::Title(menu) => render_title(menu, frame),
@@ -192,9 +210,8 @@ fn render_game(world: &World, log_lines: &[String], view: View, frame: &mut Fram
         overlay: view.overlay,
         cursor: view.cursor.map(|c| c.at),
     };
-    match view.inventory {
-        Some(selected) => frame.render_widget(inventory_panel(world, selected), map_area),
-        None => frame.render_widget(map_view, map_inner),
+    if !screen_over_map(world, view, map_area, frame) {
+        frame.render_widget(map_view, map_inner);
     }
 
     let log_lines_shown = log_area.height.saturating_sub(2);
@@ -218,6 +235,77 @@ fn render_game(world: &World, log_lines: &[String], view: View, frame: &mut Fram
             frame.render_widget(log(log_lines, log_lines_shown), log_area);
         }
     }
+    // Blacked out: a box over everything, to wake up or quit (D63).
+    if !world.is_conscious() {
+        let area = centred(map_area, BLACKOUT_WIDTH, BLACKOUT_HEIGHT);
+        // `Clear` blanks what's under the box first, so the map doesn't
+        // show through its empty cells.
+        frame.render_widget(Clear, area);
+        frame.render_widget(blackout_box(world, view.blackout), area);
+    }
+}
+
+/// The blacked-out box's size: enough for its longest line.
+const BLACKOUT_WIDTH: u16 = 52;
+const BLACKOUT_HEIGHT: u16 = 10;
+
+/// What the blacked-out box offers: waking up beside whatever revives you,
+/// if anything still can, and quitting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlackoutOption {
+    WakeUp,
+    Quit,
+}
+
+/// The blacked-out box's options, in order. The app and the box both use
+/// it, so they always agree.
+pub fn blackout_options(world: &World) -> Vec<BlackoutOption> {
+    let wake = world.wake_spot().map(|_| BlackoutOption::WakeUp);
+    wake.into_iter().chain([BlackoutOption::Quit]).collect()
+}
+
+/// The box shown while you're blacked out, with option number `selected`
+/// highlighted.
+fn blackout_box(world: &World, selected: usize) -> Paragraph<'static> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let why = world
+        .blackout_cause()
+        .map_or_else(String::new, |cause| text::blackout_text(cause, world.now()));
+    let mut lines = vec![Line::raw(why), Line::raw("")];
+    let options = blackout_options(world);
+    for (i, &option) in options.iter().enumerate() {
+        let label = match option {
+            BlackoutOption::WakeUp => {
+                let beside = world.wake_spot().map(|(_, kind)| kind);
+                let kind = beside.and_then(|k| world.content().furniture().get(usize::from(k)));
+                format!(
+                    "Wake up beside the {}",
+                    kind.map_or("pod", |k| k.name.as_str())
+                )
+            }
+            BlackoutOption::Quit => "Quit to the title menu (saves the game)".to_string(),
+        };
+        lines.push(if i == selected {
+            let style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+            Line::styled(format!("> {label} <"), style)
+        } else {
+            Line::raw(format!("  {label}  "))
+        });
+    }
+    if !options.contains(&BlackoutOption::WakeUp) {
+        lines.push(Line::styled(
+            "Nothing is left that could pull you back.",
+            dim,
+        ));
+    }
+    lines.extend([
+        Line::raw(""),
+        Line::styled("j/k: move   Enter: choose   w/q: pick", dim),
+    ]);
+    Paragraph::new(lines)
+        .centered()
+        .wrap(Wrap { trim: true })
+        .block(Block::bordered().title(" You blacked out "))
 }
 
 /// Draws the map with the player in the middle of the view.
@@ -238,6 +326,9 @@ pub struct MapView<'a> {
 impl Widget for MapView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let centre = self.cursor.unwrap_or(self.world.player());
+        // Which spaces are venting, worked out once for the whole view
+        // rather than once per cell.
+        let survey = self.world.map().survey();
         // The map position that lands in the top-left cell of `area`.
         let origin_x = centre.x - i32::from(area.width) / 2;
         let origin_y = centre.y - i32::from(area.height) / 2;
@@ -249,7 +340,7 @@ impl Widget for MapView<'_> {
                     origin_y + i32::from(row),
                     centre.z,
                 );
-                let (glyph, style) = self.cell(pos);
+                let (glyph, style) = self.cell(pos, &survey);
                 buf[(area.x + col, area.y + row)]
                     .set_symbol(&glyph)
                     .set_style(style);
@@ -261,8 +352,8 @@ impl Widget for MapView<'_> {
 impl MapView<'_> {
     /// The character and style for the map cell at `pos`, highlighted
     /// (drawn in reverse) if it's under the look cursor.
-    fn cell(&self, pos: Pos) -> (String, Style) {
-        let (glyph, style) = glyph_at(self.world, pos, self.overlay);
+    fn cell(&self, pos: Pos, survey: &Survey) -> (String, Style) {
+        let (glyph, style) = glyph_with(self.world, pos, self.overlay, survey);
         if Some(pos) == self.cursor {
             return (glyph, style.add_modifier(Modifier::REVERSED));
         }
@@ -273,21 +364,38 @@ impl MapView<'_> {
 /// The character and colour for one map cell. The player is drawn on top of
 /// whatever tile they stand on. Tiles out of sight are drawn as
 /// remembered; off-map cells are blank.
+#[cfg(test)]
 fn glyph_at(world: &World, pos: Pos, overlay: Option<Overlay>) -> (String, Style) {
+    glyph_with(world, pos, overlay, &world.map().survey())
+}
+
+/// The same, with the map's spaces already surveyed, so the air overlay
+/// can draw venting spaces in red (decision D65).
+fn glyph_with(
+    world: &World,
+    pos: Pos,
+    overlay: Option<Overlay>,
+    survey: &Survey,
+) -> (String, Style) {
     if pos == world.player() {
         let style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
         return ("@".into(), style);
     }
     // Off the map is never in sight, so it goes the way of the unseen.
     match world.map().get(pos).filter(|_| world.is_visible(pos)) {
-        Some(tile) => visible_glyph(world, pos, tile, overlay),
+        Some(tile) => visible_glyph(world, pos, tile, (overlay, survey)),
         None => remembered_glyph(world, pos),
     }
 }
 
 /// How a tile in sight looks: the top item lying on it, an overlay's
-/// shading, or the structure.
-fn visible_glyph(world: &World, pos: Pos, tile: Tile, overlay: Option<Overlay>) -> (String, Style) {
+/// shading, or what stands there.
+fn visible_glyph(
+    world: &World,
+    pos: Pos,
+    tile: Tile,
+    (overlay, survey): (Option<Overlay>, &Survey),
+) -> (String, Style) {
     let map = world.map();
     // Items lying on the floor show on top, unless an overlay is shading it.
     if overlay.is_none()
@@ -295,20 +403,43 @@ fn visible_glyph(world: &World, pos: Pos, tile: Tile, overlay: Option<Overlay>) 
     {
         return item_glyph(world, item);
     }
-    // Overlays shade the open spaces: walkable tiles, except ladders, which
-    // stay visible so you can find your way.
-    let open_space = tile.walkable && tile.climb.is_none();
+    // Overlays shade the open spaces: walkable tiles with nothing in the
+    // way, except ladders, which stay visible so you can find your way.
+    let in_the_way = world.furniture_kind_at(pos).is_some_and(|k| !k.walkable);
+    let open_space = tile.walkable && tile.climb.is_none() && !in_the_way;
     let shaded = match overlay {
-        Some(Overlay::Air) if open_space => air_glyph(map.air(pos).unwrap_or(Mix::VACUUM)),
+        Some(Overlay::Air) if open_space => {
+            let mix = map.air(pos).unwrap_or(Mix::VACUUM);
+            air_glyph(mix, survey.is_venting(pos))
+        }
         Some(Overlay::Heat) if open_space => heat_glyph(map.temperature(pos)),
-        _ => return structure_glyph(world, pos, tile),
+        _ => return standing_glyph(world, pos, tile),
     };
     (shaded.0.to_string(), shaded.1)
 }
 
+/// How what stands on a tile looks: furniture if there is any, else the
+/// structure.
+fn standing_glyph(world: &World, pos: Pos, tile: Tile) -> (String, Style) {
+    match world.furniture_at(pos) {
+        Some(piece) => furniture_glyph(world, piece),
+        None => structure_glyph(world, pos, tile),
+    }
+}
+
+/// How a piece of furniture looks: its kind's glyph on every tile it
+/// covers, in its kind's own colour if it has one, else its material's.
+fn furniture_glyph(world: &World, piece: &Piece) -> (String, Style) {
+    let kind = world.content().furniture().get(usize::from(piece.kind));
+    let made_of = world.materials().get(usize::from(piece.material));
+    let shade = kind.and_then(|k| k.colour).or(made_of.map(|m| m.colour));
+    let style = shade.map_or(Style::new(), |c| Style::new().fg(colour(c)));
+    (kind.map_or('?', |k| k.glyph).to_string(), style)
+}
+
 /// How a tile out of sight looks: what was last seen there (the top item
-/// if there was one, else the structure), all in one dim colour so it's
-/// clearly memory, not sight. Never seen: blank.
+/// if there was one, else the furniture, else the structure), all in one
+/// dim colour so it's clearly memory, not sight. Never seen: blank.
 fn remembered_glyph(world: &World, pos: Pos) -> (String, Style) {
     let Some(seen) = world.remembered(pos) else {
         return (" ".into(), Style::new());
@@ -317,8 +448,15 @@ fn remembered_glyph(world: &World, pos: Pos) -> (String, Style) {
         .item
         .and_then(|kind| world.item_types().get(usize::from(kind)))
         .map(|t| t.glyph);
+    let furniture = seen
+        .furniture
+        .and_then(|kind| world.content().furniture().get(usize::from(kind)))
+        .map(|f| f.glyph);
     let structure = world.structures().get(usize::from(seen.structure));
-    let glyph = item.or(structure.map(|s| s.glyph)).unwrap_or('?');
+    let glyph = item
+        .or(furniture)
+        .or(structure.map(|s| s.glyph))
+        .unwrap_or('?');
     (glyph.to_string(), REMEMBERED)
 }
 
@@ -349,7 +487,10 @@ fn structure_glyph(world: &World, pos: Pos, tile: Tile) -> (String, Style) {
     let glyph = world.structure_at(pos).map_or('?', |s| s.glyph);
     let own = world.structure_at(pos).and_then(|s| s.colour);
     let plain_solid = !tile.walkable && tile.leak_cm2 == 0;
+    // A lamp on a dead circuit is dark grey (D66).
+    let dark_lamp = tile.light > 0 && world.is_unpowered(pos);
     let style = match (own, world.material_at(pos)) {
+        _ if dark_lamp => Style::new().fg(Color::DarkGray),
         (Some(c), _) => tile_style(tile).fg(colour(c)),
         (None, Some(material)) if plain_solid => Style::new().fg(colour(material.colour)),
         _ => tile_style(tile),
@@ -405,16 +546,20 @@ const HOT: (u32, &str, Color) = (u32::MAX, "█", Color::Red);
 /// How full of air a floor tile looks on the air overlay: solid for normal
 /// pressure, fading through lighter shades to `.` for near vacuum. The
 /// shape alone tells the story; colour (cyan for air, red for vacuum) helps.
-fn air_glyph(mix: Mix) -> (&'static str, Style) {
+fn air_glyph(mix: Mix, venting: bool) -> (&'static str, Style) {
     // Pressure in eighths of normal ship air, so 8 is normal.
     let eighths = mix.total() * 8 / Mix::STANDARD.total();
-    let air = Style::new().fg(Color::Cyan);
+    // A space open to space is drawn in red, however much air is still in
+    // it: it's losing it (D65). Vacuum that's sealed is grey: empty, but
+    // air let in would stay.
+    let air = Style::new().fg(if venting { Color::Red } else { Color::Cyan });
+    let vacuum = Style::new().fg(if venting { Color::Red } else { Color::Gray });
     match eighths {
         7.. => ("█", air),
         5..=6 => ("▓", air),
         3..=4 => ("▒", air),
         1..=2 => ("░", air),
-        0 => (".", Style::new().fg(Color::Red)),
+        0 => (".", vacuum),
     }
 }
 
@@ -464,19 +609,19 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
             world.now().time_text()
         )),
         Line::raw(format!("Seed  {}", world.seed())),
-        Line::raw(""),
+        suit_line(world),
         meter_line("Breath", world.breath(), BREATH_FULL),
         meter_line("Warmth", world.warmth(), WARMTH_FULL),
     ];
-    lines.extend(air_lines(world.map().air(p).unwrap_or(Mix::VACUUM)));
+    lines.extend(air_lines_at(world, p));
     lines.push(temperature_line(world.map().temperature(p)));
     lines.extend([
         Line::raw(""),
         Line::styled("move hjkl yubn  wait .", dim),
         Line::styled(format!("climb < >{}", shortcut_hints(world)), dim),
         Line::styled("look V  use e  items i", dim),
-        Line::styled("air a  heat t  save S", dim),
-        Line::styled("menu q/Q", dim),
+        Line::styled("wear W  craft C  air a", dim),
+        Line::styled("heat t  menu q  help ?", dim),
     ]);
     lines
 }
@@ -496,7 +641,33 @@ fn shortcut_hints(world: &World) -> String {
 /// One of the player's meters (breath, warmth): a percentage and a
 /// five-block gauge, green when it's fine, yellow when it's dropping, red
 /// when it's nearly gone.
+/// The air left in the sealed suit you wear, as a countdown and a gauge
+/// coloured like the meters below it ("Suit 3:42 █████"), or that it has
+/// no canister; blank with no sealed suit on (D67). It fills the
+/// sidebar's spare line, so the panel still fits 80×24.
+fn suit_line(world: &World) -> Line<'static> {
+    if world.worn_suit().is_none() {
+        return Line::raw("");
+    }
+    let (Some((left, full)), Some(seconds)) = (world.suit_o2(), world.suit_seconds_left()) else {
+        return Line::styled("Suit   no canister", Style::new().fg(Color::Red));
+    };
+    let (_, blocks, colour) = gauge(left, full.max(1));
+    let text = format!("Suit  {:>5} {blocks}", text::minutes_seconds(seconds));
+    Line::styled(text, Style::new().fg(colour))
+}
+
 fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
+    let (percent, blocks, colour) = gauge(value, full);
+    Line::styled(
+        format!("{label} {percent:>3}% {blocks}"),
+        Style::new().fg(colour),
+    )
+}
+
+/// A meter's percentage, its five-block gauge ("███░░") and its colour:
+/// green from 75%, yellow from 25%, red below.
+fn gauge(value: u32, full: u32) -> (u64, String, Color) {
     // Worked in u64: warmth counts in millionths, and five times a million
     // is fine, but a percentage of it is safer with room to spare.
     let (value, full) = (u64::from(value), u64::from(full));
@@ -508,10 +679,7 @@ fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
         25..=74 => Color::Yellow,
         _ => Color::Red,
     };
-    Line::styled(
-        format!("{label} {percent:>3}% {gauge}"),
-        Style::new().fg(colour),
-    )
+    (percent, gauge, colour)
 }
 
 /// The temperature where the player stands, in the colour the heat
@@ -535,7 +703,10 @@ fn celsius(mk: u32) -> String {
 /// The air where the player stands: pressure, then each gas's share.
 /// The shares always add up to exactly 100.0% (see `Mix::per_mille`).
 fn air_lines(mix: Mix) -> [Line<'static>; 3] {
-    let Some([o2, n2, co2]) = mix.per_mille() else {
+    // Under 50 Pa shows as 0.0 kPa: a mix of so little would read oddly
+    // ("N2 100.0%"), so it's vacuum.
+    let shares = mix.per_mille().filter(|_| mix.total() >= 50);
+    let Some([o2, n2, co2]) = shares else {
         return [
             Line::styled("Air   vacuum", Style::new().fg(Color::Red)),
             Line::raw("O2 --    N2 --"),
@@ -595,7 +766,7 @@ fn look_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
 fn seen_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
     let tile = world.map().get(at).unwrap_or_default();
     let mut lines = vec![Line::raw(tile_name(world, at, tile))];
-    if let Some(material) = world.material_at(at) {
+    if let Some(material) = material_here(world, at) {
         lines.extend(material_lines(world, material));
     }
     lines.push(Line::raw(""));
@@ -611,10 +782,17 @@ fn memory_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
     let Some(seen) = world.remembered(at) else {
         return vec![Line::styled("You haven't seen this.", dim)];
     };
-    let name = world
+    let furniture = seen
+        .furniture
+        .and_then(|k| world.content().furniture().get(usize::from(k)))
+        .map(|f| f.name.as_str());
+    let structure = world
         .structures()
         .get(usize::from(seen.structure))
-        .map_or_else(|| "Something".into(), |s| capitalised(&s.name));
+        .map(|s| s.name.as_str());
+    let name = furniture
+        .or(structure)
+        .map_or_else(|| "Something".into(), capitalised);
     let mut lines = vec![Line::raw(name)];
     if let Some(t) = seen
         .item
@@ -683,26 +861,84 @@ fn worked_by(m: &Material, action: &str) -> String {
         .iter()
         .map(|(quality, level)| format!("{quality} {level}"))
         .collect();
-    each.join(", ")
+    // Any one of them will do: "LASER 1/SAW 2".
+    each.join("/")
 }
 
 /// The air at a looked-at tile: its pressure and temperature, or that
 /// it's solid.
 fn air_here(world: &World, at: Pos, tile: Tile) -> Vec<Line<'static>> {
+    let has_gauges = world
+        .structure_at(at)
+        .is_some_and(|s| s.interlock_tiles.is_some());
+    if has_gauges {
+        return gauge_lines(world, at);
+    }
     if !tile.holds_air() {
         return vec![Line::raw("Solid: no air")];
     }
-    let mix = world.map().air(at).unwrap_or(Mix::VACUUM);
-    let [pressure, ..] = air_lines(mix);
+    let [pressure, ..] = air_lines_at(world, at);
     vec![pressure, temperature_line(world.map().temperature(at))]
 }
 
-/// What to call the tile at `at`: its structure's name ("Open door" is a
-/// structure of its own).
+/// The air lines for the tile at `at`. A space open to space says so in
+/// place of "Air", in red (D65).
+fn air_lines_at(world: &World, at: Pos) -> [Line<'static>; 3] {
+    let mix = world.map().air(at).unwrap_or(Mix::VACUUM);
+    let mut lines = air_lines(mix);
+    if world.map().survey().is_venting(at) {
+        let kpa = kilopascals(mix.total());
+        lines[0] = Line::styled(format!("Venting {kpa} kPa"), Style::new().fg(Color::Red));
+    }
+    lines
+}
+
+/// A pressure door's gauges (decision D65): the air on each side of it,
+/// and whether that side is venting to space, one line per side, in the
+/// two lines a floor tile uses for its air. Real hatches have them, so you
+/// can tell what's behind one before you open it.
+fn gauge_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for (dir, side) in world.map().survey().beside(at) {
+        let kpa = kilopascals(side.pressure_pa);
+        let reading = format!("{} {kpa:>5} kPa", side_letter(dir));
+        lines.push(if side.is_venting() {
+            Line::styled(format!("{reading} venting"), Style::new().fg(Color::Red))
+        } else {
+            Line::raw(reading)
+        });
+    }
+    lines
+}
+
+/// "N", "E", "S" or "W": which side of a door a gauge reads.
+fn side_letter(dir: Dir) -> &'static str {
+    match dir {
+        Dir::North => "N",
+        Dir::East => "E",
+        Dir::South => "S",
+        _ => "W",
+    }
+}
+
+/// What to call the tile at `at`: the furniture standing there, or its
+/// structure's name ("Open door" is a structure of its own).
 fn tile_name(world: &World, at: Pos, tile: Tile) -> String {
+    if let Some(kind) = world.furniture_kind_at(at) {
+        return capitalised(&kind.name);
+    }
     world
         .structure_at(at)
         .map_or_else(|| solid_or_open(tile).into(), |s| capitalised(&s.name))
+}
+
+/// What the thing at `at` is made of: the furniture standing there, or
+/// else the tile itself.
+fn material_here(world: &World, at: Pos) -> Option<&Material> {
+    let piece = world.furniture_at(at);
+    piece
+        .and_then(|p| world.materials().get(usize::from(p.material)))
+        .or_else(|| world.material_at(at))
 }
 
 /// What to call a tile with no structure to name it (which a map never
@@ -755,7 +991,7 @@ fn interact_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
 fn option_list(world: &World, at: Pos) -> Vec<Line<'static>> {
     let tile = world.map().get(at).unwrap_or_default();
     let mut lines = vec![Line::raw(tile_name(world, at, tile))];
-    if let Some(material) = world.material_at(at) {
+    if let Some(material) = material_here(world, at) {
         lines.push(Line::styled(
             material.name.clone(),
             Style::new().fg(colour(material.colour)),
@@ -774,45 +1010,50 @@ fn option_list(world: &World, at: Pos) -> Vec<Line<'static>> {
 }
 
 /// One option: "o  Open", or for a recipe that uses items, what it uses
-/// ("r  Repair: 2 scrap"); and if it can't be done, greyed with the reason
-/// on the next line.
+/// ("r  Repair: 2 scrap"); for a recipe, how long it takes on the next
+/// line ("   takes 40 s"); and if it can't be done, greyed, with the
+/// reason on the line after that.
 fn option_lines(world: &World, at: Pos, option: ActionOption) -> Vec<Line<'static>> {
     let action = &world.content().actions()[usize::from(option.action)];
-    let label = format!(
-        "{}  {}{}",
-        action.key,
-        action.name,
-        uses(world, at, &action.id)
-    );
-    match option.blocked {
-        None => vec![Line::styled(label, Style::new().fg(Color::Yellow))],
-        Some(blocked) => {
-            let dim = Style::new().fg(Color::DarkGray);
-            vec![
-                Line::styled(label, dim),
-                Line::styled(
-                    format!(
-                        "   {}",
-                        text::blocked_short(blocked, option.action, Some(world))
-                    ),
-                    dim,
-                ),
-            ]
-        }
+    let uses = uses(world, at, &action.id);
+    let label = format!("{}  {}{uses}", action.key, action.name);
+    // Too wide for the panel ("r  Repair: 1 hull patch kit"): what it
+    // uses goes on a line of its own.
+    let (label, uses_line) = match uses.strip_prefix(": ") {
+        Some(items) if label.chars().count() > usize::from(SIDEBAR_WIDTH - 2) => (
+            format!("{}  {}:", action.key, action.name),
+            Some(format!("   {items}")),
+        ),
+        _ => (label, None),
+    };
+    let dim = Style::new().fg(Color::DarkGray);
+    let takes = world
+        .recipe_for(&action.id, at)
+        .map(|r| format!("   takes {}", duration(r.seconds)));
+    let (first, rest) = match option.blocked {
+        None => (Style::new().fg(Color::Yellow), Style::new()),
+        Some(_) => (dim, dim),
+    };
+    let reason = option
+        .blocked
+        .map(|b| format!("   {}", text::blocked_short(b, option.action, Some(world))));
+    let mut lines = vec![Line::styled(label, first)];
+    lines.extend(uses_line.map(|items| Line::styled(items, rest)));
+    lines.extend(takes.map(|takes| Line::styled(takes, dim)));
+    // An airlock door that will cycle says so (D69).
+    if cycles_first(world, at, option.action) {
+        lines.push(Line::styled("   shuts the other door first", dim));
     }
+    lines.extend(reason.map(|reason| Line::styled(reason, dim)));
+    lines
 }
 
 /// What the recipe for the action with id `action` at `at` uses up, like
-/// ": 2 scrap", or "" if it uses nothing or there's no recipe.
+/// ": 2 metal scrap", or "" if it uses nothing or there's no recipe.
 fn uses(world: &World, at: Pos, action: &str) -> String {
     let recipe = world.recipe_for(action, at);
     let parts: Vec<String> = recipe
-        .map(|r| {
-            r.uses
-                .iter()
-                .map(|u| format!("{} {}", u.count, item_name(world, &u.item)))
-                .collect()
-        })
+        .map(|r| r.uses.iter().map(|u| use_text(world, u)).collect())
         .unwrap_or_default();
     if parts.is_empty() {
         return String::new();
@@ -820,9 +1061,290 @@ fn uses(world: &World, at: Pos, action: &str) -> String {
     format!(": {}", parts.join(", "))
 }
 
+/// Some items a recipe or craft uses: "2 metal scrap".
+pub(crate) fn use_text(world: &World, used: &Use) -> String {
+    let tag = used.tag.as_ref().map_or(String::new(), |t| format!("{t} "));
+    format!("{} {tag}{}", used.count, item_name(world, &used.item))
+}
+
+/// The wear screen's lines, as what choosing each does: what you wear (to
+/// take off), then what you could put on, carried or within reach. The
+/// app and the screen both use it, so they always agree.
+pub fn wear_entries(world: &World) -> Vec<Dress> {
+    let off = (0..world.worn().len()).map(Dress::TakeOff);
+    let wearables = world.wearables_at_hand().into_iter();
+    off.chain(wearables.map(|(at, _)| Dress::PutOn(at)))
+        .collect()
+}
+
+/// The wear screen (`W`), in the map's place (decision D61).
+fn wear_panel(world: &World, selected: usize) -> Paragraph<'static> {
+    Paragraph::new(wear_lines(world, selected)).block(Block::bordered().title(" Wear "))
+}
+
+fn wear_lines(world: &World, selected: usize) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let chosen = Style::new().add_modifier(Modifier::REVERSED);
+    let style = |i: usize| if i == selected { chosen } else { Style::new() };
+    let mut lines = vec![Line::styled("Wearing", dim)];
+    for (i, item) in world.worn().iter().enumerate() {
+        let text = format!(
+            "  {}  {}",
+            text::item_name(world, item.id()),
+            slot_of(world, item)
+        );
+        lines.push(Line::styled(text, style(i)));
+    }
+    lines.push(Line::styled("To put on", dim));
+    let worn = world.worn().len();
+    let wearables = world.wearables_at_hand();
+    if wearables.is_empty() {
+        lines.push(Line::styled("  nothing within reach", dim));
+    }
+    for (n, (at, item)) in wearables.into_iter().enumerate() {
+        let name = text::item_name(world, item.id());
+        let text = format!("  {name}  {}, {}", slot_of(world, item), place(world, at));
+        lines.push(Line::styled(text, style(worn + n)));
+        if let Some(blocked) = world.put_on_blocked(at) {
+            let why = text::cannot_dress_text(Some(world), blocked);
+            lines.push(Line::styled(format!("    {why}"), dim));
+        }
+    }
+    lines.extend([
+        Line::raw(""),
+        Line::styled("j/k choose   Enter put on or take off   Esc close", dim),
+    ]);
+    lines
+}
+
+/// Where something you could put on is: "carried", "on the floor", or
+/// "in the locker".
+fn place(world: &World, at: ItemAt) -> String {
+    match at {
+        ItemAt::Carried(_) => "carried".into(),
+        ItemAt::Floor(_) => "on the floor".into(),
+        ItemAt::Inside { piece, .. } => {
+            let kind = world.furniture().get(piece).map(|p| p.kind);
+            let furniture = kind.and_then(|k| world.content().furniture().get(usize::from(k)));
+            format!(
+                "in the {}",
+                furniture.map_or("container", |f| f.name.as_str())
+            )
+        }
+    }
+}
+
+/// Where `item` is worn, like "feet": its slot.
+fn slot_of(world: &World, item: &Item) -> String {
+    let kind = world.item_types().get(usize::from(item.kind));
+    kind.and_then(|k| k.wear.as_ref())
+        .map_or_else(String::new, |w| w.slot.clone())
+}
+
+/// Draws the help, inventory, crafting or wear screen in the map's place,
+/// if one is open (the help over the others), and says whether one was.
+fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
+    match (view.help, view.inventory, view.crafting, view.wearing) {
+        (Some(help), ..) => help::render_help(world, help, area, frame),
+        (None, Some(inventory), ..) => {
+            frame.render_widget(inventory_panel(world, inventory, area.height), area);
+        }
+        (None, None, Some(selected), _) => {
+            frame.render_widget(crafting_panel(world, selected, area), area)
+        }
+        (None, None, None, Some(selected)) => {
+            frame.render_widget(wear_panel(world, selected), area)
+        }
+        (None, None, None, None) => return false,
+    }
+    true
+}
+
+/// The crafting screen: every craft you know, with what it uses and how
+/// long it takes, greyed with the reason if you can't make it now; then
+/// what the highlighted one makes. It takes the map's place, like the
+/// inventory, and its title names the workbench you're at, if any.
+fn crafting_panel(world: &World, selected: usize, area: Rect) -> Paragraph<'static> {
+    let title = match world.workbench() {
+        Some(bench) => format!(" Crafting at the {} ", bench.name),
+        None => " Crafting ".into(),
+    };
+    let block = Block::bordered().title(title);
+    Paragraph::new(crafting_lines(world, selected, block.inner(area)))
+        .wrap(Wrap { trim: false })
+        .block(block)
+}
+
+fn crafting_lines(world: &World, selected: usize, area: Rect) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let known = world.known_crafts();
+    let mut lines = Vec::new();
+    if known.is_empty() {
+        lines.extend([
+            Line::raw("You don't know how to make anything yet."),
+            Line::styled("Pick things up, and ideas will come.", dim),
+        ]);
+    }
+    let mut details = Vec::new();
+    if let Some(&number) = known.get(selected) {
+        details.push(Line::raw(""));
+        details.extend(made_lines(world, number));
+    }
+    details.extend([
+        Line::raw(""),
+        Line::styled("j/k choose   Enter make   Esc close", dim),
+    ]);
+    if selected < known.len() {
+        let entries: Vec<_> = known
+            .iter()
+            .enumerate()
+            .map(|(i, &number)| craft_lines(world, number, i == selected))
+            .collect();
+        lines.extend(visible_crafts(entries, selected, &details, area));
+    }
+    lines.extend(details);
+    lines
+}
+
+/// Reserve the wrapped detail and key rows. Keep the selection even on
+/// terminals too small to show an entire recipe.
+fn visible_crafts(
+    entries: Vec<Vec<Line<'static>>>,
+    selected: usize,
+    details: &[Line<'static>],
+    area: Rect,
+) -> Vec<Line<'static>> {
+    let height = |lines: &[Line<'static>]| {
+        Paragraph::new(lines.to_vec())
+            .wrap(Wrap { trim: false })
+            .line_count(area.width)
+    };
+    let mut room =
+        usize::from(area.height).saturating_sub(height(details) + height(&entries[selected]));
+    let mut fits = |entry: &&Vec<Line<'static>>| {
+        let Some(left) = room.checked_sub(height(entry)) else {
+            return false;
+        };
+        room = left;
+        true
+    };
+    let before = entries[..selected]
+        .iter()
+        .rev()
+        .take_while(&mut fits)
+        .count();
+    let after = entries[selected + 1..].iter().take_while(fits).count();
+    entries
+        .into_iter()
+        .skip(selected - before)
+        .take(before + 1 + after)
+        .flatten()
+        .collect()
+}
+
+/// One known craft: "shiv  1 rigid scrap  5 min", yellow if you can make
+/// it now, grey with the reason on the next line if not, and reversed if
+/// it's the highlighted one.
+fn craft_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'static>> {
+    let craft = &world.content().crafts()[usize::from(number)];
+    let blocked = world.craft_blocked(number);
+    let dim = Style::new().fg(Color::DarkGray);
+    let style = blocked.map_or(Style::new().fg(Color::Yellow), |_| dim);
+    let style = match chosen {
+        true => style.add_modifier(Modifier::REVERSED),
+        false => style,
+    };
+    let uses: Vec<String> = craft.uses.iter().map(|u| use_text(world, u)).collect();
+    let label = format!(
+        "{}  {}  {}",
+        made_name(world, &craft.makes, craft.count),
+        uses.join(", "),
+        duration(world.craft_seconds(craft))
+    );
+    let mut lines = vec![Line::styled(label, style)];
+    if let Some(blocked) = blocked {
+        // The whole reason: the crafting screen has room for it.
+        let why = text::blocked_reason(blocked, u16::MAX, Some(world));
+        lines.push(Line::styled(format!("    {why}"), dim));
+    }
+    lines
+}
+
+/// What craft number `number` makes, for under the list: how many and of
+/// what, the tools it needs, the qualities the made item has, and its
+/// description.
+fn made_lines(world: &World, number: u16) -> Vec<Line<'static>> {
+    let craft = &world.content().crafts()[usize::from(number)];
+    let of = match craft.material {
+        CraftMaterial::FromUsed => ", of the material used",
+        CraftMaterial::Own => "",
+    };
+    let made = made_name(world, &craft.makes, craft.count);
+    let mut lines = vec![Line::raw(format!("Makes {made}{of}."))];
+    if !craft.needs.is_empty() {
+        lines.push(Line::raw(format!(
+            "Needs a tool with {}.",
+            levels_text(&craft.needs)
+        )));
+    }
+    let here = world.craft_seconds(craft);
+    if let Some(bench) = world.workbench()
+        && here < craft.seconds
+    {
+        lines.push(Line::raw(format!(
+            "At the {} it takes {}, not {}.",
+            bench.name,
+            duration(here),
+            duration(craft.seconds)
+        )));
+    }
+    let kind = world
+        .item_type_index(&craft.makes)
+        .and_then(|k| world.item_types().get(usize::from(k)));
+    if let Some(kind) = kind {
+        if !kind.qualities.is_empty() {
+            lines.push(Line::raw(format!(
+                "It has {}.",
+                levels_text(&kind.qualities)
+            )));
+        }
+        lines.push(Line::styled(
+            kind.description.clone(),
+            Style::new().fg(Color::Gray),
+        ));
+    }
+    lines
+}
+
+/// Tool levels, like "CUT 1, SCREW 1".
+fn levels_text(levels: &Levels) -> String {
+    let each: Vec<String> = levels.iter().map(|(q, l)| format!("{q} {l}")).collect();
+    each.join(", ")
+}
+
+/// "shiv", or "2 × rag": the name of the item type with id `id`, after
+/// how many if more than one.
+pub(crate) fn made_name(world: &World, id: &str, count: u32) -> String {
+    let name = item_name(world, id);
+    match count {
+        1 => name,
+        _ => format!("{count} × {name}"),
+    }
+}
+
+/// A time in seconds as a person would say it: "45 s", "5 min", "1 min
+/// 30 s".
+fn duration(seconds: u32) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
 /// The display name of the item type with id `id` ("scrap" → "metal
 /// scrap"), or the id itself if there's no such type.
-fn item_name(world: &World, id: &str) -> String {
+pub(crate) fn item_name(world: &World, id: &str) -> String {
     world
         .item_type_index(id)
         .and_then(|k| world.item_types().get(usize::from(k)))
@@ -843,84 +1365,412 @@ fn description(world: &World, at: Pos) -> Paragraph<'static> {
         .block(Block::bordered().title(" About "))
 }
 
-/// The About text for a tile in sight.
+/// The About text for a tile in sight: what lies there, then what stands
+/// there (furniture, or else the structure) and what that's made of.
 fn seen_description(world: &World, at: Pos) -> String {
-    let structure = world
-        .structure_at(at)
-        .map_or("", |s| s.description.as_str());
-    let material = world
-        .material_at(at)
+    let furniture = world.furniture_kind_at(at).map(|k| k.description.as_str());
+    // A lamp or readout on a dead circuit says so (D66).
+    let structure = world.structure_description(at);
+    let standing = furniture.or(structure).unwrap_or("");
+    let material = material_here(world, at)
         .map_or(String::new(), |m| format!("{}: {}", m.name, m.description));
     let items = items_here(world, at);
-    format!("{items}{structure} {material}")
+    let inside = inside_here(world, at);
+    format!("{items}{standing} {inside}{material}")
 }
 
-/// The About text for a tile out of sight: the remembered structure's
-/// description, or nothing.
+/// For a container standing at `at`: "Inside: basic laser cutter
+/// (Aluminium Alloy), hand lamp (Aluminium Alloy). ", or "It's empty. ".
+/// Nothing for anything else.
+fn inside_here(world: &World, at: Pos) -> String {
+    let container = world.furniture_kind_at(at).is_some_and(|k| k.holds_ml > 0);
+    let contents = world.furniture_at(at).map_or(&[][..], |p| &p.contents[..]);
+    match (container, contents) {
+        (false, _) => String::new(),
+        (true, []) => "It's empty. ".into(),
+        (true, items) => format!(
+            "Inside: {}. ",
+            counted_names(world, items.iter()).join(", ")
+        ),
+    }
+}
+
+/// The About text for a tile out of sight: the description of the
+/// furniture or structure remembered there, or nothing.
 fn remembered_description(world: &World, at: Pos) -> String {
-    world
-        .remembered(at)
-        .and_then(|seen| world.structures().get(usize::from(seen.structure)))
-        .map_or_else(String::new, |s| s.description.clone())
+    let Some(seen) = world.remembered(at) else {
+        return String::new();
+    };
+    let furniture = seen
+        .furniture
+        .and_then(|k| world.content().furniture().get(usize::from(k)))
+        .map(|f| f.description.as_str());
+    let structure = world.structures().get(usize::from(seen.structure));
+    // What a readout or lamp on a circuit says depends on the circuit
+    // now, which you can't see from here (D66).
+    if furniture.is_none()
+        && let Some(s) = structure.filter(|s| s.unpowered_description.is_some())
+    {
+        return format!("The {}. You can't read it from here.", s.name);
+    }
+    let structure = structure.map(|s| s.description.as_str());
+    furniture.or(structure).unwrap_or("").to_string()
 }
 
 /// "On the floor: basic laser cutter (Aluminium Alloy), 4 × scrap
 /// (Steel). ", or nothing if the floor is bare. Identical items are
 /// counted together, in the order they first appear.
 fn items_here(world: &World, at: Pos) -> String {
+    let names = counted_names(world, world.items_at(at));
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("On the floor: {}. ", names.join(", "))
+}
+
+/// The names of `items`, with identical ones counted together in the
+/// order they first appear: "basic laser cutter (Aluminium Alloy)",
+/// "4 × scrap (Steel)".
+///
+/// `'a` is a lifetime: it says the items are borrowed from somewhere that
+/// lives at least as long as the iterator does.
+fn counted_names<'a>(world: &World, items: impl Iterator<Item = &'a Item>) -> Vec<String> {
     let mut counted: Vec<(ItemRef, usize)> = Vec::new();
-    for item in world.items_at(at) {
+    for item in items {
         match counted.iter_mut().find(|(id, _)| *id == item.id()) {
             Some((_, n)) => *n += 1,
             None => counted.push((item.id(), 1)),
         }
     }
-    if counted.is_empty() {
-        return String::new();
-    }
-    let names: Vec<String> = counted
+    counted
         .iter()
         .map(|&(id, n)| match n {
             1 => text::item_name(world, id),
             _ => format!("{n} × {}", text::item_name(world, id)),
         })
-        .collect();
-    format!("On the floor: {}. ", names.join(", "))
+        .collect()
 }
 
-/// The inventory screen: what you're wearing, each of its pockets with how
-/// full it is, and what's in them, with the highlighted item in reverse.
-fn inventory_panel(world: &World, selected: usize) -> Paragraph<'static> {
-    Paragraph::new(inventory_lines(world, selected)).block(Block::bordered().title(" Inventory "))
+/// One line of the inventory you can highlight: something you wear (by
+/// its place in [`World::worn`]), or something in one of its pockets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvEntry {
+    Worn(usize),
+    Carried(ItemPath),
 }
 
-fn inventory_lines(world: &World, selected: usize) -> Vec<Line<'static>> {
+/// Every line of the inventory you can highlight, in screen order: each
+/// thing you wear, then what's in its pockets. The app and the screen
+/// both use it, so they always agree.
+pub fn inventory_entries(world: &World) -> Vec<InvEntry> {
+    let carried = world.carried();
+    let mut entries = Vec::new();
+    for worn in 0..world.worn().len() {
+        entries.push(InvEntry::Worn(worn));
+        let inside = carried.iter().filter(|(path, _)| path.worn == worn);
+        entries.extend(inside.map(|&(path, _)| InvEntry::Carried(path)));
+    }
+    entries
+}
+
+/// Where the inventory opens: on the first thing you carry, since that's
+/// what you usually want, or at the top if you carry nothing.
+pub fn first_carried(world: &World) -> usize {
+    let entries = inventory_entries(world);
+    let first = entries
+        .iter()
+        .position(|e| matches!(e, InvEntry::Carried(_)));
+    first.unwrap_or(0)
+}
+
+/// What the inventory screen shows, and which line is highlighted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InventoryView {
+    pub selected: usize,
+    pub mode: InventoryMode,
+}
+
+/// The inventory's three faces (decision D62): the list, a closer look
+/// at the highlighted thing (`e`), or choosing a pocket to move the
+/// carried `item` to (`i`), with pocket number `chosen` of
+/// [`pockets_to_move_to`] highlighted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InventoryMode {
+    List,
+    Examine,
+    Moving { item: ItemPath, chosen: usize },
+}
+
+/// The inventory screen in the map's place, `height` rows tall: the list,
+/// scrolled to keep the highlight in view, or one of its other faces.
+fn inventory_panel(world: &World, view: InventoryView, height: u16) -> Paragraph<'static> {
+    let block = Block::bordered().title(" Inventory ");
+    let entry = inventory_entries(world).get(view.selected).copied();
+    match (view.mode, entry) {
+        (InventoryMode::Examine, Some(entry)) => Paragraph::new(examine_lines(world, entry))
+            .wrap(Wrap { trim: false })
+            .block(block),
+        (InventoryMode::Moving { item, chosen }, _) => {
+            Paragraph::new(move_lines(world, item, chosen)).block(block)
+        }
+        _ => {
+            let (lines, at) = inventory_lines(world, view.selected);
+            // Scroll so the highlighted line, and a little below it, shows.
+            let rows = usize::from(height.saturating_sub(2));
+            let offset = (at + 3).saturating_sub(rows);
+            let offset = u16::try_from(offset).unwrap_or(u16::MAX);
+            Paragraph::new(lines).scroll((offset, 0)).block(block)
+        }
+    }
+}
+
+/// The inventory list: what you wear, each of its pockets with how full
+/// it is, and what's in them, with the highlighted line in reverse. Also
+/// returns which line that is, to scroll to.
+fn inventory_lines(world: &World, selected: usize) -> (Vec<Line<'static>>, usize) {
     let ctx = world.item_context();
     let dim = Style::new().fg(Color::DarkGray);
+    let reversed = |on: bool| {
+        if on {
+            Style::new().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::new()
+        }
+    };
     let mut lines = Vec::new();
-    // `next` counts carried items in the same order as `World::carried`,
-    // so it matches the highlighted index.
-    let mut next = 0;
+    // Which line each highlightable entry is on, in the same order as
+    // `inventory_entries`, so the highlighted index finds its line.
+    let mut entry_lines: Vec<usize> = Vec::new();
     for wearing in world.worn() {
         let name = text::item_name(world, wearing.id());
-        lines.push(Line::raw(format!(
-            "Wearing {name}  {}",
-            kilograms(ctx.mass_g(wearing))
-        )));
+        let mass = kilograms(ctx.mass_g(wearing));
+        let style = reversed(entry_lines.len() == selected);
+        entry_lines.push(lines.len());
+        lines.push(Line::styled(format!("Wearing {name}  {mass}"), style));
         let pocket_types = world.item_types()[usize::from(wearing.kind)].pockets();
         for (pocket, held) in pocket_types.iter().zip(&wearing.pockets) {
             lines.push(Line::styled(pocket_line(world, pocket, held), dim));
             for item in held {
-                lines.push(carried_line(world, item, next == selected));
-                next += 1;
+                let chosen = entry_lines.len() == selected;
+                entry_lines.push(lines.len());
+                lines.push(carried_line(world, item, chosen));
+                // Its charge on a line of its own, so long names still fit.
+                let power = power_text(world, item);
+                lines.extend(power.map(|p| Line::styled(format!("      {p}"), dim)));
             }
         }
     }
+    let at = entry_lines.get(selected).copied().unwrap_or(0);
     let total: u64 = world.worn().iter().map(|w| ctx.mass_g(w)).sum();
     lines.extend([
         Line::raw(format!("Carrying {} in all", kilograms(total))),
         Line::raw(""),
-        Line::styled("j/k choose   d drop   Esc close", dim),
+        Line::styled("j/k choose   e examine and use   Esc close", dim),
+        Line::styled("d drop   p put away   i move   W put on/take off", dim),
+    ]);
+    (lines, at)
+}
+
+/// A closer look at the inventory line `entry`: what it is, everything
+/// about it, where it is, and the keys for what you can do with it.
+fn examine_lines(world: &World, entry: InvEntry) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let (item, place) = match entry {
+        InvEntry::Worn(i) => (&world.worn()[i], "You're wearing it.".to_string()),
+        InvEntry::Carried(path) => {
+            let in_pocket = world.carried().into_iter().find(|&(p, _)| p == path);
+            let item = in_pocket.map_or(&world.worn()[path.worn], |(_, item)| item);
+            let pocket = text::pocket_name(world, path.worn, path.pocket);
+            (item, format!("In your {pocket}."))
+        }
+    };
+    let kind = &world.item_types()[usize::from(item.kind)];
+    let mut lines = vec![
+        Line::raw(capitalised(&text::item_name(world, item.id()))),
+        Line::styled(kind.description.clone(), dim),
+        Line::raw(""),
+    ];
+    lines.extend(item_facts(world, item).into_iter().map(Line::raw));
+    lines.extend([Line::raw(place), Line::raw("")]);
+    let keys = action_keys(world, entry, item);
+    lines.extend(keys.into_iter().map(|k| Line::styled(k, dim)));
+    lines
+}
+
+/// Everything worth knowing about `item`, a sentence each: weight and
+/// size, tool qualities, light, power and what wearing it gives.
+fn item_facts(world: &World, item: &Item) -> Vec<String> {
+    let ctx = world.item_context();
+    let kind = &world.item_types()[usize::from(item.kind)];
+    let (mass, volume) = (kilograms(ctx.mass_g(item)), litres(ctx.volume_ml(item)));
+    let mut facts = vec![format!("It weighs {mass} and takes up {volume} L.")];
+    if !kind.qualities.is_empty() {
+        facts.push(format!("It has {}.", levels_text(&kind.qualities)));
+    }
+    if kind.light > 0 {
+        facts.push(format!("It lights {} tiles around it.", kind.light));
+    }
+    let charge = power_text(world, item);
+    if let Some(power) = &kind.power {
+        let cell = charge.clone().unwrap_or_default();
+        facts.push(format!(
+            "It runs on a power cell, drawing {} W: {cell}.",
+            power.watts
+        ));
+    }
+    if kind.cell.is_some() {
+        facts.push(format!(
+            "A power cell, holding {}.",
+            charge.unwrap_or_default()
+        ));
+    }
+    facts.extend(air_fact(world, item));
+    if let Some(canister) = &kind.canister {
+        facts.push(format!(
+            "An oxygen canister, holding {} of {} L.",
+            litres(u64::from(item.o2_ml)),
+            litres(u64::from(canister.capacity_ml))
+        ));
+    }
+    if kind.canister.is_some() || kind.air().is_some() {
+        facts.extend(refill_fact(world, kind.canister.is_some()));
+    }
+    facts.extend(kind.wear.as_ref().map(wear_fact));
+    facts
+}
+
+/// Where a canister refills (D69): "Its canister refills beside a stasis
+/// chamber." `None` if nothing on this ship refills one.
+fn refill_fact(world: &World, loose: bool) -> Option<String> {
+    let refillers: Vec<&str> = world
+        .content()
+        .furniture()
+        .iter()
+        .filter(|k| k.refills_ml_per_s > 0)
+        .map(|k| k.name.as_str())
+        .collect();
+    let (first, rest) = refillers.split_first()?;
+    let names = rest
+        .iter()
+        .fold(format!("a {first}"), |all, n| format!("{all} or a {n}"));
+    Some(if loose {
+        format!("Put it inside {names} to refill it.")
+    } else {
+        format!("Its canister refills beside {names} while you wear it, or inside with the suit.")
+    })
+}
+
+/// What a sealed suit breathes from (D67): "Sealed, it breathes 36 ml of
+/// oxygen a second from its canister: 6.2 of 8.0 L, 2:52 left." `None`
+/// for anything else.
+fn air_fact(world: &World, item: &Item) -> Option<String> {
+    let kind = &world.item_types()[usize::from(item.kind)];
+    let air = kind.air()?;
+    let start = format!(
+        "Sealed, it breathes {} ml of oxygen a second from its canister",
+        air.ml_per_s
+    );
+    let Some(canister) = item.cell.as_deref() else {
+        return Some(format!("{start}, but there's none in it."));
+    };
+    let full = world.item_types()[usize::from(canister.kind)]
+        .canister
+        .as_ref()
+        .map_or(0, |c| c.capacity_ml);
+    let left = canister.o2_ml / air.ml_per_s.max(1);
+    Some(format!(
+        "{start}: {} of {} L, {} left.",
+        litres(u64::from(canister.o2_ml)),
+        litres(u64::from(full)),
+        text::minutes_seconds(left)
+    ))
+}
+
+/// What wearing something gives: "Worn on the feet, with a boot sheath
+/// of 0.2 L."
+fn wear_fact(wear: &Wear) -> String {
+    match wear.pockets.as_slice() {
+        [] => format!("Worn on the {}.", wear.slot),
+        [one] => format!(
+            "Worn on the {}, with a {} of {} L.",
+            wear.slot,
+            one.name,
+            litres(u64::from(one.volume_ml))
+        ),
+        many => format!("Worn on the {}, with {} pockets.", wear.slot, many.len()),
+    }
+}
+
+/// The keys for what you can do with the inventory line `entry`, showing
+/// only those that apply.
+fn action_keys(world: &World, entry: InvEntry, item: &Item) -> Vec<String> {
+    let kind = &world.item_types()[usize::from(item.kind)];
+    let mut keys = Vec::new();
+    match entry {
+        InvEntry::Worn(_) => {
+            keys.push("W take it off".to_string());
+        }
+        InvEntry::Carried(_) => {
+            keys.push("d drop it   p put it in a locker   i move it".into());
+            if kind.wear.is_some() {
+                keys.push("W put it on".into());
+            }
+        }
+    }
+    if kind.power.is_some() {
+        keys.push("r load a cell   u take the cell out".into());
+    }
+    if kind.air().is_some() {
+        keys.push("r load a canister   u take it out".into());
+    }
+    if kind.light > 0 && kind.power.is_some() {
+        keys.push("a switch it on or off".into());
+    }
+    keys.push("Esc back to the list".into());
+    keys
+}
+
+/// Every pocket you could move the item at `from` to: all your pockets but
+/// the one it's in, as (worn item, pocket) numbers.
+pub fn pockets_to_move_to(world: &World, from: ItemPath) -> Vec<(usize, usize)> {
+    let types = world.item_types();
+    let all = world.worn().iter().enumerate().flat_map(|(w, wearing)| {
+        let pockets = types[usize::from(wearing.kind)].pockets().len();
+        (0..pockets).map(move |p| (w, p))
+    });
+    all.filter(|&place| place != (from.worn, from.pocket))
+        .collect()
+}
+
+/// Choosing a pocket to move the item at `path` to, with number `chosen`
+/// of [`pockets_to_move_to`] highlighted.
+fn move_lines(world: &World, path: ItemPath, chosen: usize) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let in_pocket = world.carried().into_iter().find(|&(p, _)| p == path);
+    let name = in_pocket.map_or_else(String::new, |(_, item)| text::item_name(world, item.id()));
+    let mut lines = vec![Line::raw(format!("Move the {name} to:"))];
+    let pockets = pockets_to_move_to(world, path);
+    if pockets.is_empty() {
+        lines.push(Line::styled("  You have no other pocket.", dim));
+    }
+    for (n, &(worn, pocket)) in pockets.iter().enumerate() {
+        let wearing = &world.worn()[worn];
+        // A heading for what the pockets below belong to, before its first.
+        if n == 0 || pockets[n - 1].0 != worn {
+            lines.push(Line::styled(text::item_name(world, wearing.id()), dim));
+        }
+        let pocket_type = &world.item_types()[usize::from(wearing.kind)].pockets()[pocket];
+        let fill = pocket_line(world, pocket_type, &wearing.pockets[pocket]);
+        let style = if n == chosen {
+            Style::new().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::new()
+        };
+        lines.push(Line::styled(fill, style));
+    }
+    lines.extend([
+        Line::raw(""),
+        Line::styled("j/k choose   Enter move it there   Esc cancel", dim),
     ]);
     lines
 }
@@ -953,6 +1803,22 @@ fn carried_line(world: &World, item: &Item, chosen: bool) -> Line<'static> {
     Line::styled(text, style)
 }
 
+/// What the inventory says about an item's power: a cell's charge ("180/300
+/// kJ"); for something that runs on a cell, whether it's on and its cell's
+/// charge ("on, cell 120/300 kJ"), or "no cell"; nothing for anything else.
+fn power_text(world: &World, item: &Item) -> Option<String> {
+    let kind = world.item_types().get(usize::from(item.kind))?;
+    let charge = world
+        .charge(item)
+        .map(|(have, full)| format!("{}/{} kJ", have / 1000, full / 1000));
+    if kind.cell.is_some() {
+        return charge;
+    }
+    kind.power.as_ref()?;
+    let on = if item.on { "on, " } else { "" };
+    Some(charge.map_or_else(|| "no cell".into(), |c| format!("{on}cell {c}")))
+}
+
 /// Grams as kilograms with one decimal place, rounded: 785 → "0.8 kg".
 fn kilograms(grams: u64) -> String {
     let tenths = (grams + 50) / 100;
@@ -978,7 +1844,7 @@ fn log(entries: &[String], lines: u16) -> Paragraph<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nighthawk_sim::{Command, Dir, parse_map};
+    use nighthawk_sim::{Command, Dir, Gear, parse_map};
 
     /// A 7×5 room with the player in the middle, lit by an emergency
     /// light in the top wall.
@@ -1061,7 +1927,7 @@ mod tests {
         assert!(screen.contains("Deck 0/1  Pos 3, 2"));
         assert!(screen.contains("Seed  1"));
         assert!(screen.contains("look V  use e  items i"));
-        assert!(screen.contains("menu q/Q"));
+        assert!(screen.contains("menu q") && screen.contains("wear W"));
         assert!(screen.contains("You wake in the stasis bay."));
     }
 
@@ -1165,21 +2031,30 @@ mod tests {
     }
 
     #[test]
-    fn an_open_door_draws_its_open_glyph() {
+    fn an_open_door_draws_its_open_glyph_and_a_jammed_one_stays_shut() {
         let mut world = real_world();
-        // Up the ladder and along to the cabin door at (5, 4) on deck 1.
+        // Up the ladder and along to the cabin door at (22, 4) on deck 1,
+        // which opens as you walk into it.
         use nighthawk_sim::Command::{Climb, Move};
         let route = std::iter::repeat_n(Move(Dir::North), 5)
             .chain(std::iter::repeat_n(Move(Dir::East), 23))
             .chain([Climb(nighthawk_sim::Vertical::Up)])
             .chain(std::iter::repeat_n(Move(Dir::South), 3))
-            .chain(std::iter::repeat_n(Move(Dir::West), 22))
+            .chain(std::iter::repeat_n(Move(Dir::West), 11))
             .chain([Move(Dir::North)]);
         for command in route {
             world.apply(command);
         }
+        assert_eq!(world.player(), Pos::new(22, 5, 1));
+        assert_eq!(glyph_at(&world, Pos::new(22, 4, 1), None).0, "'");
+        // Along to the jammed one at (11, 4): walking into it does nothing.
+        for command in std::iter::repeat_n(Move(Dir::West), 11).chain([Move(Dir::North)]) {
+            world.apply(command);
+        }
         assert_eq!(world.player(), Pos::new(11, 5, 1));
-        assert_eq!(glyph_at(&world, Pos::new(11, 4, 1), None).0, "'");
+        assert_eq!(glyph_at(&world, Pos::new(11, 4, 1), None).0, "+");
+        let lines = look_texts(&world, Pos::new(11, 4, 1));
+        assert_eq!(lines[2], "Jammed door");
     }
 
     #[test]
@@ -1230,13 +2105,83 @@ mod tests {
     }
 
     #[test]
+    fn furniture_draws_on_every_tile_it_covers_and_look_mode_names_it() {
+        let world = real_world();
+        // Your own chamber: green, for its status light.
+        let chamber = Pos::new(11, 6, 0);
+        let green = Style::new().fg(Color::Green);
+        assert_eq!(glyph_at(&world, chamber, None), ("0".into(), green));
+        assert_eq!(glyph_at(&world, Pos::new(12, 6, 0), None).0, "0");
+        assert_eq!(
+            glyph_at(&world, chamber, Some(Overlay::Air)).0,
+            "0",
+            "overlays shade the floor around it, not it"
+        );
+        let lines = look_texts(&world, chamber);
+        assert_eq!(
+            (lines[2].as_str(), lines[3].as_str()),
+            ("Stasis chamber", "Steel")
+        );
+        assert!(seen_description(&world, chamber).starts_with("Your own: the pod you woke in"));
+        let options = interact_texts(&world, chamber);
+        assert_eq!(options[1], "Stasis chamber");
+        let locker = Pos::new(7, 4, 0);
+        assert_eq!(
+            glyph_at(&world, locker, None),
+            ("{".into(), Style::new().fg(Color::Gray))
+        );
+    }
+
+    #[test]
+    fn look_mode_says_what_is_inside_a_container() {
+        let mut world = real_world();
+        let locker = Pos::new(7, 4, 0);
+        let about = seen_description(&world, locker);
+        assert!(
+            about.contains(
+                "Inside: basic laser cutter (Aluminium Alloy), hand lamp (Aluminium Alloy), \
+                 screwdriver (Steel). Steel:"
+            ),
+            "{about}"
+        );
+        world.apply(Command::Move(Dir::NorthWest));
+        world.apply(Command::Move(Dir::NorthWest));
+        world.apply(Command::Interact {
+            at: locker,
+            action: number(&world, "take_out"),
+        });
+        assert!(seen_description(&world, locker).contains("It's empty. "));
+        assert_eq!(
+            inside_here(&world, Pos::new(11, 6, 0)),
+            "It's empty. ",
+            "your own chamber holds what it charges"
+        );
+        assert_eq!(
+            inside_here(&world, Pos::new(13, 1, 0)),
+            "",
+            "the others hold nothing"
+        );
+        let options = interact_texts(&world, Pos::new(12, 6, 0));
+        assert_eq!(options[1], "Stasis chamber");
+    }
+
+    #[test]
+    fn remembered_furniture_is_drawn_and_described_from_memory() {
+        let world = upstairs_world();
+        let chamber = Pos::new(11, 6, 0);
+        assert_eq!(glyph_at(&world, chamber, None), ("0".into(), REMEMBERED));
+        assert_eq!(look_texts(&world, chamber)[2], "Stasis chamber");
+        assert!(remembered_description(&world, chamber).starts_with("Your own: the pod"));
+    }
+
+    #[test]
     fn remembered_items_show_where_they_were_last_seen() {
         let world = upstairs_world();
-        let cutter = Pos::new(12, 7, 0);
-        let kind = world.items_at(cutter).next().unwrap().kind;
+        let scraps = Pos::new(9, 9, 0);
+        let kind = world.items_at(scraps).next().unwrap().kind;
         let glyph = world.item_types()[usize::from(kind)].glyph;
-        assert_eq!(glyph_at(&world, cutter, None), (glyph.into(), REMEMBERED));
-        let lines = look_texts(&world, cutter);
+        assert_eq!(glyph_at(&world, scraps, None), (glyph.into(), REMEMBERED));
+        let lines = look_texts(&world, scraps);
         let name = &world.item_types()[usize::from(kind)].name;
         assert_eq!(lines[2], "Deck plating");
         assert_eq!(lines[3], "Last seen here:");
@@ -1363,7 +2308,7 @@ mod tests {
 
     #[test]
     fn the_overlay_shades_floor_by_pressure() {
-        let shade = |percent| air_glyph(Mix::STANDARD.scaled(percent)).0;
+        let shade = |percent| air_glyph(Mix::STANDARD.scaled(percent), false).0;
         assert_eq!(shade(100), "█");
         assert_eq!(shade(150), "█", "over-pressure is still full");
         assert_eq!(shade(70), "▓");
@@ -1443,6 +2388,10 @@ mod tests {
             overlay: Some(Overlay::Heat),
             cursor: None,
             inventory: None,
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
         };
         let bay = draw_screen(80, 24, |f| render_game(&world, &[], heat, f));
         assert!(bay.contains("[heat overlay]"));
@@ -1484,22 +2433,112 @@ mod tests {
             overlay: Some(Overlay::Air),
             cursor: None,
             inventory: None,
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
         }
+    }
+
+    /// A little airlock on the real content, lit by two emergency lights:
+    /// a bay, an airlock door, a one-tile lock where you stand, another
+    /// airlock door, and a passage with a hull breach at its end.
+    fn airlock_world() -> World {
+        airlock_world_with(["HHHEHHEHH", "H..A@B..X", "HHHHHHHHH"])
+    }
+
+    /// The same, drawn by `rows`.
+    fn airlock_world_with(rows: [&str; 3]) -> World {
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "legend": {{ "H": "hull_plating", ".": "deck_plating", "@": "deck_plating",
+                             "A": "airlock_door", "B": "airlock_door", "X": "hull_breach",
+                             "E": "emergency_light" }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        World::new(parse_map(&json, &content).unwrap(), 1)
+    }
+
+    #[test]
+    fn the_interact_menu_says_an_airlock_door_will_cycle_the_other_first() {
+        // A bay of five tiles: more than an airlock door may open a
+        // breach onto.
+        let rows = ["HHHHHHEHHEHH", "H.....A@B..X", "HHHHHHHHHHHH"];
+        let mut world = airlock_world_with(rows);
+        let (inner, outer) = (Pos::new(6, 1, 0), Pos::new(8, 1, 0));
+        let open = number(&world, "open");
+        world.apply(Command::Interact {
+            at: inner,
+            action: open,
+        });
+        let lines = interact_texts(&world, outer);
+        assert!(
+            lines.contains(&"   shuts the other door first".to_string()),
+            "{lines:?}"
+        );
+        let shut = interact_texts(&airlock_world_with(rows), outer);
+        assert!(!shut.contains(&"   shuts the other door first".to_string()));
+    }
+
+    #[test]
+    fn an_airlock_doors_gauges_read_the_air_on_each_side() {
+        let mut world = airlock_world();
+        let outer = Pos::new(5, 1, 0);
+        let texts = |world: &World| -> Vec<String> {
+            look_lines(world, outer)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        let before = texts(&world);
+        assert!(before.contains(&"W 101.3 kPa".to_string()), "{before:?}");
+        assert!(
+            before.contains(&"E 101.3 kPa venting".to_string()),
+            "{before:?}"
+        );
+        world.apply(Command::Wait);
+        assert!(texts(&world).contains(&"E   0.0 kPa venting".to_string()));
+        let passage = look_lines(&world, Pos::new(6, 1, 0));
+        let said: Vec<String> = passage.iter().map(ToString::to_string).collect();
+        assert!(said.contains(&"Venting 0.0 kPa".to_string()), "{said:?}");
+        look_panel_fits(&world);
+    }
+
+    #[test]
+    fn the_air_overlay_draws_a_venting_space_in_red() {
+        let world = airlock_world();
+        let shade = |x| glyph_at(&world, Pos::new(x, 1, 0), Some(Overlay::Air));
+        assert_eq!(
+            shade(6),
+            ("█".into(), Style::new().fg(Color::Red)),
+            "venting"
+        );
+        assert_eq!(
+            shade(1),
+            ("█".into(), Style::new().fg(Color::Cyan)),
+            "the bay"
+        );
+        let (_, sealed_vacuum) = air_glyph(Mix::VACUUM, false);
+        let (_, open_vacuum) = air_glyph(Mix::VACUUM, true);
+        assert_eq!(sealed_vacuum.fg, Some(Color::Gray));
+        assert_eq!(open_vacuum.fg, Some(Color::Red));
     }
 
     #[test]
     fn the_air_overlay_shows_thin_air_upstairs_and_is_labelled() {
-        let mut world = with_the_lamp();
+        let mut world = with_the_gear();
         let full = draw_screen(80, 24, |f| render_game(&world, &[], air(), f));
-        assert!(full.contains("[air overlay]"));
+        assert!(full.contains("[air overlay, red: venting]"));
         assert!(full.contains("███"), "the stasis bay is at full pressure");
 
         // Climb to the crew deck, which starts at 60% pressure.
         use nighthawk_sim::Command::{Climb, Move};
         // The corridor soon fills from the shaft, so go along it and open
         // a cabin door to look in by the lamp's light.
-        let route = std::iter::repeat_n(Move(Dir::North), 6)
-            .chain(std::iter::repeat_n(Move(Dir::East), 22))
+        let route = std::iter::repeat_n(Move(Dir::North), 3)
+            .chain(std::iter::repeat_n(Move(Dir::East), 25))
             .chain([Climb(nighthawk_sim::Vertical::Up)])
             .chain(std::iter::repeat_n(Move(Dir::South), 3))
             .chain(std::iter::repeat_n(Move(Dir::West), 11))
@@ -1530,17 +2569,27 @@ mod tests {
         World::new(crate::content::load_start_map().unwrap(), 1)
     }
 
-    /// The real world, after picking up the hand lamp at (11, 8) beside
-    /// the start: the player stands there, with light to see by anywhere.
-    fn with_the_lamp() -> World {
+    /// The real world, after taking the gear (the cutter and the lamp)
+    /// out of the gear locker at (7, 4): the player stands beside it at
+    /// (8, 5), with light to see by anywhere.
+    fn with_the_gear() -> World {
         let mut world = real_world();
-        world.apply(Command::Move(Dir::SouthEast));
+        world.apply(Command::Move(Dir::NorthWest));
+        world.apply(Command::Move(Dir::NorthWest));
         world.apply(Command::Interact {
-            at: Pos::new(11, 8, 0),
-            action: number(&world, "pick_up"),
+            at: Pos::new(7, 4, 0),
+            action: number(&world, "take_out"),
         });
         let lamp = world.item_type_index("hand_lamp").unwrap();
-        assert_eq!(world.carried_count(lamp), 1);
+        let (path, _) = world
+            .carried()
+            .into_iter()
+            .find(|(_, item)| item.kind == lamp)
+            .unwrap();
+        world.apply(Command::Power {
+            item: Gear::Carried(path),
+            act: nighthawk_sim::PowerAct::Switch,
+        });
         world
     }
 
@@ -1598,6 +2647,12 @@ mod tests {
         let steel = world.materials().iter().find(|m| m.id == "steel").unwrap();
         let mut material = steel.clone();
         assert_eq!(worked_by(&material, "cut"), "LASER 2");
+        let aluminium = world.materials().iter().find(|m| m.id == "aluminium_alloy");
+        assert_eq!(
+            worked_by(aluminium.unwrap(), "cut"),
+            "LASER 1/SAW 2",
+            "either will do"
+        );
         material.worked_by.clear();
         assert_eq!(worked_by(&material, "cut"), "nothing");
         let texts: Vec<String> = material_lines(&world, &material)
@@ -1622,6 +2677,10 @@ mod tests {
                 mode: CursorMode::Look,
             }),
             inventory: None,
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains("[looking]"));
@@ -1653,10 +2712,105 @@ mod tests {
     }
 
     #[test]
+    fn a_lamp_on_a_dead_circuit_is_dark_grey_and_the_readout_shows_the_fault() {
+        let world = real_world();
+        let lamp = Pos::new(33, 10, 0);
+        assert!(world.is_unpowered(lamp));
+        let (glyph, style) = structure_glyph(&world, lamp, world.map().get(lamp).unwrap());
+        assert_eq!((glyph.as_str(), style.fg), ("¤", Some(Color::DarkGray)));
+        let readout = seen_description(&world, Pos::new(15, 5, 0));
+        assert!(readout.contains("MAIN FUSE BLOWN"), "{readout}");
+    }
+
+    /// You, wearing the jumpsuit and the rescue suit (its canister full),
+    /// in a lit room with no air on the real content (D67).
+    fn suited() -> World {
+        let rows = ["HHHEHHH", "H.....H", "H..@..H", "HHHHHHH"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "player_wears": [ {{ "item": "jumpsuit" }},
+                                   {{ "item": "rescue_suit", "charge_percent": 100 }} ],
+                 "legend": {{ "H": "hull_plating", ".": "deck_plating", "@": "deck_plating",
+                             "E": "emergency_light" }},
+                 "decks": [ {{ "rows": {rows:?}, "pressure": 0 }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        World::new(parse_map(&json, &content).unwrap(), 1)
+    }
+
+    #[test]
+    fn the_sidebar_counts_down_the_suit_air_and_says_when_there_is_no_canister() {
+        let mut world = suited();
+        let suit_line = |world: &World| sidebar_lines(world)[3].to_string();
+        assert_eq!(suit_line(&world), "Suit   3:42 █████", "8 L at 36 ml/s");
+        world.apply(Command::Wait);
+        assert_eq!(suit_line(&world), "Suit   3:37 █████");
+        assert!(sidebar_lines(&world).len() <= 16, "still fits 80×24");
+        world.apply(Command::Power {
+            item: Gear::Worn(1),
+            act: nighthawk_sim::PowerAct::Unload,
+        });
+        assert_eq!(suit_line(&world), "Suit   no canister");
+        assert_eq!(
+            sidebar_lines(&real_world())[3].to_string(),
+            "",
+            "no suit on"
+        );
+    }
+
+    #[test]
+    fn a_closer_look_at_the_suit_says_what_it_breathes_and_how_long_it_lasts() {
+        let world = suited();
+        let said: Vec<String> = examine_lines(&world, InvEntry::Worn(1))
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let air = "Sealed, it breathes 36 ml of oxygen a second from its canister: \
+                   8.0 of 8.0 L, 3:42 left.";
+        assert!(said.contains(&air.to_string()), "{said:?}");
+        let refill = "Its canister refills beside a stasis chamber while you wear it, or inside with the suit.".to_string();
+        assert!(said.contains(&refill), "{said:?}");
+        assert!(said.contains(&"r load a canister   u take it out".to_string()));
+    }
+
+    #[test]
+    fn a_loose_canister_says_to_put_it_inside_the_chamber() {
+        let world = suited();
+        let canister = world.worn()[1].cell.as_deref().unwrap();
+        let facts = item_facts(&world, canister);
+        assert!(
+            facts
+                .iter()
+                .any(|fact| fact == "Put it inside a stasis chamber to refill it.")
+        );
+    }
+
+    #[test]
+    fn a_readout_out_of_sight_cannot_be_read_from_memory() {
+        let mut world = real_world();
+        let readout = Pos::new(15, 5, 0);
+        assert!(seen_description(&world, readout).contains("FUSE BLOWN"));
+        // Up the ladder, out of sight of it.
+        let route = std::iter::repeat_n(Command::Move(Dir::North), 5)
+            .chain(std::iter::repeat_n(Command::Move(Dir::East), 23))
+            .chain([Command::Climb(nighthawk_sim::Vertical::Up)]);
+        for command in route {
+            world.apply(command);
+        }
+        assert!(!world.is_visible(readout) && world.remembered(readout).is_some());
+        assert_eq!(
+            remembered_description(&world, readout),
+            "The power readout. You can't read it from here."
+        );
+    }
+
+    #[test]
     fn walls_are_drawn_in_their_materials_colour() {
         let world = real_world();
         let hull = glyph_at(&world, Pos::new(10, 0, 0), None);
-        let pillar = glyph_at(&world, Pos::new(15, 5, 0), None);
+        // The side room's bulkhead, beside its door.
+        let pillar = glyph_at(&world, Pos::new(6, 6, 0), None);
         assert_eq!(hull, ("#".to_string(), Style::new().fg(Color::DarkGray)));
         assert_eq!(pillar, ("#".to_string(), Style::new().fg(Color::Gray)));
     }
@@ -1705,9 +2859,11 @@ mod tests {
         assert_eq!(lines[1], "Door");
         assert_eq!(lines[2], "Aluminium Alloy");
         assert_eq!(lines[4], "o  Open");
-        assert_eq!(lines[5], "   too far: reach 1");
-        assert_eq!(lines[6], "x  Cut");
-        assert_eq!(lines[7], "   too far: reach 2");
+        assert_eq!(lines[5], "   takes 2 s", "how long it takes");
+        assert_eq!(lines[6], "   too far: reach 1");
+        assert_eq!(lines[7], "x  Cut");
+        assert_eq!(lines[8], "   takes 2 min");
+        assert_eq!(lines[9], "   too far: reach 2");
     }
 
     #[test]
@@ -1736,8 +2892,11 @@ mod tests {
         }
         assert_eq!(world.player(), Pos::new(23, 1, 1));
         let lines = interact_texts(&world, Pos::new(23, 0, 1));
-        assert_eq!(lines[4], "r  Repair: 1 scrap");
-        assert_eq!(lines[5], "   needs 1 scrap");
+        // Too wide for one line, so what it uses gets its own.
+        assert_eq!(lines[4], "r  Repair:");
+        assert_eq!(lines[5], "   1 metal scrap");
+        assert_eq!(lines[6], "   takes 1 min");
+        assert_eq!(lines[7], "   needs 1 metal scrap");
     }
 
     #[test]
@@ -1794,6 +2953,10 @@ mod tests {
                 mode: CursorMode::Interact,
             }),
             inventory: None,
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
         };
         let log = ["You need a tool with LASER 1 for that.".to_string()];
         let screen = draw_screen(80, 24, |f| render_game(&world, &log, view, f));
@@ -1807,13 +2970,18 @@ mod tests {
     #[test]
     fn items_on_the_floor_draw_over_it_in_their_materials_colour() {
         let world = real_world();
-        let (laser, style) = glyph_at(&world, Pos::new(12, 7, 0), None);
-        assert_eq!(laser, "(");
-        assert_eq!(style.fg, Some(Color::White), "aluminium is white");
+        let (scrap, style) = glyph_at(&world, Pos::new(9, 9, 0), None);
+        assert_eq!(scrap, "*");
+        assert_eq!(style.fg, Some(Color::Gray), "steel is grey");
         assert!(style.add_modifier.contains(Modifier::BOLD));
-        assert_eq!(glyph_at(&world, Pos::new(9, 9, 0), None).0, "*");
+        let (bones, style) = glyph_at(&world, Pos::new(22, 11, 0), None);
         assert_eq!(
-            glyph_at(&world, Pos::new(12, 7, 0), Some(Overlay::Air)).0,
+            (bones.as_str(), style.fg),
+            ("*", Some(Color::White)),
+            "bone is white"
+        );
+        assert_eq!(
+            glyph_at(&world, Pos::new(9, 9, 0), Some(Overlay::Air)).0,
             "█",
             "an overlay shades the floor instead"
         );
@@ -1827,14 +2995,15 @@ mod tests {
             "On the floor: 4 × scrap (Steel). "
         );
         assert_eq!(
-            items_here(&world, Pos::new(12, 7, 0)),
-            "On the floor: basic laser cutter (Aluminium Alloy). "
+            items_here(&world, Pos::new(14, 2, 0)),
+            "On the floor: 2 × scrap (Bone). "
         );
         assert_eq!(items_here(&world, Pos::new(5, 5, 0)), "");
     }
 
     fn inventory_texts(world: &World, selected: usize) -> Vec<String> {
         inventory_lines(world, selected)
+            .0
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -1849,31 +3018,518 @@ mod tests {
             lines[1],
             "  Left hip pocket  0.0/1.0 L  0.0/2.5 kg  (empty)"
         );
-        assert_eq!(lines.len(), 8, "four pockets, total, blank, help");
-        assert_eq!(lines[5], "Carrying 0.9 kg in all");
+        assert_eq!(
+            lines.len(),
+            10,
+            "four pockets, shoes, total, blank, two of help"
+        );
+        assert_eq!(lines[5], "Wearing deck shoes (Polyester)  0.2 kg");
+        assert_eq!(lines[6], "Carrying 1.2 kg in all");
     }
 
     #[test]
     fn carried_items_show_under_their_pocket_with_the_chosen_one_reversed() {
-        let mut world = real_world();
-        // Step beside the laser cutter and pick it up.
-        world.apply(Command::Move(Dir::East));
-        world.apply(Command::Interact {
-            at: Pos::new(12, 7, 0),
-            action: number(&world, "pick_up"),
-        });
-        let lines = inventory_lines(&world, 0);
+        let world = with_the_gear();
+        // Line 0 is the jumpsuit you wear; the cutter is the first carried.
+        let (lines, at) = inventory_lines(&world, 1);
+        assert_eq!(at, 2, "the cutter's line");
+        // The cutter weighs 1.1 kg, and its cell 0.3 kg more.
         assert_eq!(
             lines[1].to_string(),
-            "  Left hip pocket  0.8/1.0 L  1.1/2.5 kg"
+            "  Left hip pocket  0.9/1.0 L  1.9/2.5 kg"
         );
         assert_eq!(
             lines[2].to_string(),
-            "    basic laser cutter (Aluminium Alloy)  1.1 kg"
+            "    basic laser cutter (Aluminium Alloy)  1.4 kg"
+        );
+        assert_eq!(lines[3].to_string(), "      cell 150/300 kJ", "under it");
+        assert_eq!(
+            lines[6].to_string(),
+            "    hand lamp (Aluminium Alloy)  0.8 kg"
+        );
+        assert_eq!(
+            lines[7].to_string(),
+            "      on, cell 119/300 kJ",
+            "a second on: 120 kJ less 20 J"
         );
         assert!(lines[2].style.add_modifier.contains(Modifier::REVERSED));
-        let unchosen = inventory_lines(&world, 5);
+        let (unchosen, _) = inventory_lines(&world, 0);
         assert!(!unchosen[2].style.add_modifier.contains(Modifier::REVERSED));
+        assert!(
+            unchosen[0].style.add_modifier.contains(Modifier::REVERSED),
+            "the jumpsuit"
+        );
+    }
+
+    fn examine_texts(world: &World, entry: InvEntry) -> Vec<String> {
+        examine_lines(world, entry)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_closer_look_at_a_tool_says_all_about_it_and_what_you_can_do() {
+        let world = with_the_gear();
+        let cutter = inventory_entries(&world)[1];
+        let texts = examine_texts(&world, cutter);
+        assert_eq!(texts[0], "Basic laser cutter (Aluminium Alloy)");
+        assert!(texts[1].starts_with("A handheld fibre-laser cutter"));
+        assert_eq!(texts[3], "It weighs 1.4 kg and takes up 0.8 L.");
+        assert_eq!(texts[4], "It has LASER 1.");
+        assert_eq!(
+            texts[5],
+            "It runs on a power cell, drawing 1000 W: cell 150/300 kJ."
+        );
+        assert_eq!(texts[6], "In your left hip pocket.");
+        assert_eq!(texts[8], "d drop it   p put it in a locker   i move it");
+        assert_eq!(texts[9], "r load a cell   u take the cell out");
+        assert_eq!(texts.last().unwrap(), "Esc back to the list");
+        let lamp = inventory_entries(&world)[3];
+        let lamp_texts = examine_texts(&world, lamp);
+        assert!(lamp_texts.contains(&"It lights 4 tiles around it.".to_string()));
+        assert!(lamp_texts.contains(&"a switch it on or off".to_string()));
+    }
+
+    #[test]
+    fn a_closer_look_at_clothes_says_where_they_go_and_to_take_them_off() {
+        let world = boots_at_your_feet();
+        let jumpsuit = examine_texts(&world, InvEntry::Worn(0));
+        assert!(jumpsuit.contains(&"Worn on the body, with 4 pockets.".to_string()));
+        assert!(jumpsuit.contains(&"You're wearing it.".to_string()));
+        assert!(jumpsuit.contains(&"W take it off".to_string()));
+        let shoes = examine_texts(&world, InvEntry::Worn(1));
+        assert!(shoes.contains(&"Worn on the feet.".to_string()));
+        let boots = world
+            .item_types()
+            .iter()
+            .find(|t| t.id == "work_boots")
+            .unwrap();
+        assert_eq!(
+            wear_fact(boots.wear.as_ref().unwrap()),
+            "Worn on the feet, with a boot sheath of 0.2 L."
+        );
+    }
+
+    #[test]
+    fn a_closer_look_at_a_cell_and_a_wearable_you_carry() {
+        let mut world = with_the_gear();
+        let lamp = world.item_type_index("hand_lamp").unwrap();
+        let (path, _) = world
+            .carried()
+            .into_iter()
+            .find(|(_, item)| item.kind == lamp)
+            .unwrap();
+        world.apply(Command::Power {
+            item: Gear::Carried(path),
+            act: nighthawk_sim::PowerAct::Unload,
+        });
+        world.apply(Command::Dress(Dress::TakeOff(1)));
+        let entries = inventory_entries(&world);
+        let cell = examine_texts(&world, entries[4]);
+        assert!(
+            cell.contains(&"A power cell, holding 119/300 kJ.".to_string()),
+            "{cell:?}"
+        );
+        let shoes = examine_texts(&world, entries[5]);
+        assert!(shoes.contains(&"W put it on".to_string()), "{shoes:?}");
+    }
+
+    #[test]
+    fn choosing_a_pocket_lists_all_the_others_with_the_chosen_one_reversed() {
+        let world = with_the_gear();
+        let cutter = world.carried()[0].0;
+        let pockets = pockets_to_move_to(&world, cutter);
+        assert_eq!(pockets, [(0, 1), (0, 2), (0, 3)], "not the one it's in");
+        let lines = move_lines(&world, cutter, 1);
+        let texts: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            texts[0],
+            "Move the basic laser cutter (Aluminium Alloy) to:"
+        );
+        assert_eq!(texts[1], "jumpsuit (Cotton Fabric)", "whose pockets");
+        assert_eq!(
+            texts[3],
+            "  Left leg pocket  0.0/1.0 L  0.0/2.5 kg  (empty)"
+        );
+        assert!(lines[3].style.add_modifier.contains(Modifier::REVERSED));
+        assert!(!lines[2].style.add_modifier.contains(Modifier::REVERSED));
+        // With boots on, their sheath comes under a heading of its own.
+        let mut booted = boots_at_your_feet();
+        booted.apply(Command::Dress(Dress::TakeOff(1)));
+        booted.apply(Command::Dress(Dress::PutOn(ItemAt::Floor(0))));
+        let shoes = booted.carried()[0].0;
+        let texts: Vec<String> = move_lines(&booted, shoes, 0)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(texts[5], "work boots (Polyester)");
+        assert!(texts[6].starts_with("  Boot sheath"));
+    }
+
+    #[test]
+    fn with_no_other_pocket_the_chooser_says_so() {
+        // Wearing nothing but the work boots, with a shiv in their sheath:
+        // the only pocket you have.
+        let rows = ["###E###", "#..@..#", "#######"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "work_boots" }} ],
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "E": "emergency_light",
+                     "@": {{ "structure": "deck_plating", "items": [ {{ "item": "shiv" }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(parse_map(&json, &content).unwrap(), 1);
+        let here = world.player();
+        world.apply(Command::Interact {
+            at: here,
+            action: number(&world, "pick_up"),
+        });
+        let shiv = world.carried()[0].0;
+        assert_eq!(pockets_to_move_to(&world, shiv), []);
+        let texts: Vec<String> = move_lines(&world, shiv, 0)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(texts[1], "  You have no other pocket.");
+    }
+
+    #[test]
+    fn the_app_draws_its_inventory_in_whichever_face_it_is_in() {
+        use crate::keys::GameAction;
+        let mut app = crate::app::App::new(
+            crate::content::load_start_map().unwrap(),
+            None,
+            Some(7),
+            || 7,
+        );
+        app.on_game(GameAction::Inventory);
+        app.inventory_mode = InventoryMode::Examine;
+        let screen = draw_screen(80, 24, |f| render(&app, f));
+        assert!(screen.contains(" Inventory ") && screen.contains("You're wearing it."));
+    }
+
+    #[test]
+    fn the_inventory_scrolls_to_keep_the_highlight_in_view() {
+        let world = with_the_gear();
+        let view = |selected, mode| View {
+            overlay: None,
+            cursor: None,
+            inventory: Some(InventoryView { selected, mode }),
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
+        };
+        // Only 12 rows: the shoes, last of 4 lines, sit 14 lines down.
+        let shoes = draw_screen(80, 18, |f| {
+            render_game(&world, &[], view(4, InventoryMode::List), f)
+        });
+        assert!(shoes.contains("Wearing deck shoes"), "{shoes}");
+        let top = draw_screen(80, 18, |f| {
+            render_game(&world, &[], view(0, InventoryMode::List), f)
+        });
+        assert!(top.contains("Wearing jumpsuit"));
+        let examining = draw_screen(80, 24, |f| {
+            render_game(&world, &[], view(1, InventoryMode::Examine), f)
+        });
+        assert!(examining.contains("It runs on a power cell"), "{examining}");
+        let item = world.carried()[0].0; // the cutter
+        let moving = draw_screen(80, 24, |f| {
+            render_game(
+                &world,
+                &[],
+                view(1, InventoryMode::Moving { item, chosen: 0 }),
+                f,
+            )
+        });
+        assert!(moving.contains("Move the basic laser cutter"));
+    }
+
+    #[test]
+    fn a_cell_shows_its_charge_and_an_empty_lamp_says_so() {
+        let mut world = with_the_gear();
+        let lamp = world.item_type_index("hand_lamp").unwrap();
+        let (path, _) = world
+            .carried()
+            .into_iter()
+            .find(|(_, item)| item.kind == lamp)
+            .unwrap();
+        world.apply(Command::Power {
+            item: Gear::Carried(path),
+            act: nighthawk_sim::PowerAct::Unload,
+        });
+        let lines = inventory_texts(&world, 9);
+        assert_eq!(lines[6], "    hand lamp (Aluminium Alloy)  0.4 kg");
+        assert_eq!(lines[7], "      no cell");
+        assert_eq!(lines[8], "    power cell (Aluminium Alloy)  0.3 kg");
+        assert_eq!(lines[9], "      119/300 kJ");
+    }
+
+    fn crafting_texts(world: &World, selected: usize) -> Vec<String> {
+        crafting_lines(world, selected, Rect::new(0, 0, 120, 100))
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// The real world after picking up the four steel scraps at (9, 9).
+    fn with_scrap() -> World {
+        let mut world = real_world();
+        world.apply(Command::Move(Dir::SouthWest));
+        world.apply(Command::Interact {
+            at: Pos::new(9, 9, 0),
+            action: number(&world, "pick_up"),
+        });
+        world
+    }
+
+    #[test]
+    fn the_crafting_screen_lists_what_you_know_and_why_you_cannot_make_it() {
+        assert_eq!(
+            crafting_texts(&real_world(), 0)[0],
+            "You don't know how to make anything yet."
+        );
+        let world = with_scrap();
+        let lines = crafting_lines(&world, 0, Rect::new(0, 0, 120, 100));
+        let texts = crafting_texts(&world, 0);
+        assert_eq!(texts[0], "shiv  1 rigid scrap  5 min");
+        assert_eq!(lines[0].style.fg, Some(Color::Yellow), "can be made");
+        assert!(lines[0].style.add_modifier.contains(Modifier::REVERSED));
+        assert_eq!(texts[1], "2 × rag  1 fabric scrap  1 min");
+        assert_eq!(lines[1].style.fg, Some(Color::DarkGray));
+        assert_eq!(texts[2], "    needs CUT 1", "the reason, under it");
+        assert_eq!(texts[3], "2 × wire  1 ductile scrap  5 min");
+        assert_eq!(texts[4], "    needs HAMMER 1");
+        assert_eq!(texts[5], "metal plate  4 metal scrap  15 min");
+    }
+
+    #[test]
+    fn under_the_list_the_crafting_screen_says_what_the_chosen_craft_makes() {
+        let world = with_scrap();
+        let texts = crafting_texts(&world, 0);
+        assert_eq!(texts[9], "", "after the five crafts and their reasons");
+        assert_eq!(texts[10], "Makes shiv, of the material used.");
+        assert_eq!(texts[11], "It has CUT 1.");
+        assert!(texts[12].starts_with("A shard of scrap"));
+        let rags = crafting_texts(&world, 1);
+        assert_eq!(rags[10], "Makes 2 × rag, of the material used.");
+        assert_eq!(rags[11], "Needs a tool with CUT 1.");
+    }
+
+    /// A small lit room on the real content: you wear a jumpsuit and deck
+    /// shoes, standing on a pair of work boots.
+    fn boots_at_your_feet() -> World {
+        let rows = ["###E###", "#..@..#", "#######"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "player_wears": [ {{ "item": "jumpsuit" }}, {{ "item": "deck_shoes" }} ],
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "E": "emergency_light",
+                     "@": {{ "structure": "deck_plating",
+                             "items": [ {{ "item": "work_boots" }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        World::new(parse_map(&json, &content).unwrap(), 1)
+    }
+
+    /// A small lit room on the real content with a workbench (`WW`): you
+    /// stand beside it in a jumpsuit, carrying the four steel scraps that
+    /// lay at your feet.
+    fn at_the_workbench() -> World {
+        let rows = ["###E###", "#.WW..#", "#..@..#", "#######"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "E": "emergency_light",
+                     "W": {{ "structure": "deck_plating", "furniture": "workbench" }},
+                     "@": {{ "structure": "deck_plating",
+                             "items": [ {{ "item": "scrap", "count": 4 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(parse_map(&json, &content).unwrap(), 1);
+        world.apply(Command::Interact {
+            at: world.player(),
+            action: number(&world, "pick_up"),
+        });
+        world
+    }
+
+    #[test]
+    fn at_a_workbench_the_crafting_screen_shows_the_shorter_times() {
+        let world = at_the_workbench();
+        let texts = crafting_texts(&world, 0);
+        assert_eq!(texts[0], "shiv  1 rigid scrap  2 min 30 s", "half of 5 min");
+        assert!(texts.contains(&"At the workbench it takes 2 min 30 s, not 5 min.".into()));
+        let view = View {
+            overlay: None,
+            cursor: None,
+            inventory: None,
+            crafting: Some(0),
+            wearing: None,
+            blackout: 0,
+            help: None,
+        };
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        assert!(screen.contains(" Crafting at the workbench "));
+        // Away from it, the usual times and title.
+        let away = with_scrap();
+        assert!(
+            !crafting_texts(&away, 0)
+                .iter()
+                .any(|t| t.starts_with("At the"))
+        );
+    }
+
+    fn wear_texts(world: &World, selected: usize) -> Vec<String> {
+        wear_lines(world, selected)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_wear_screen_lists_what_you_wear_then_what_you_could_put_on() {
+        let world = boots_at_your_feet();
+        let lines = wear_lines(&world, 2);
+        let texts = wear_texts(&world, 2);
+        assert_eq!(texts[0], "Wearing");
+        assert_eq!(texts[1], "  jumpsuit (Cotton Fabric)  body");
+        assert_eq!(texts[2], "  deck shoes (Polyester)  feet");
+        assert_eq!(texts[3], "To put on");
+        assert_eq!(texts[4], "  work boots (Polyester)  feet, on the floor");
+        assert!(lines[4].style.add_modifier.contains(Modifier::REVERSED));
+        assert!(!lines[1].style.add_modifier.contains(Modifier::REVERSED));
+        assert_eq!(texts[5], "    Take off your deck shoes first.");
+        assert_eq!(wear_entries(&world).len(), 3);
+        let mut world = real_world();
+        let nothing = wear_texts(&world, 0);
+        assert_eq!(nothing[4], "  nothing within reach");
+        world.apply(Command::Dress(Dress::TakeOff(1)));
+        let carried = wear_texts(&world, 0);
+        assert_eq!(carried[3], "  deck shoes (Polyester)  feet, carried");
+        let in_locker = ItemAt::Inside { piece: 0, index: 0 };
+        assert_eq!(place(&world, in_locker), "in the stasis chamber");
+        let nowhere = ItemAt::Inside {
+            piece: 999,
+            index: 0,
+        };
+        assert_eq!(place(&world, nowhere), "in the container");
+    }
+
+    /// A blacked-out world on a deck with no air, two steps from your
+    /// stasis chamber, or with none (`pod`).
+    fn blacked_out(pod: bool) -> World {
+        let row = if pod { "H@.PPH" } else { "H@...H" };
+        let rows = ["HHHHHH", row, "HHHHHH"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "legend": {{ "H": "hull_plating", ".": "deck_plating", "@": "deck_plating",
+                     "P": {{ "structure": "deck_plating", "furniture": "your_stasis_chamber" }} }},
+                 "decks": [ {{ "rows": {rows:?}, "pressure": 0 }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(parse_map(&json, &content).unwrap(), 1);
+        for _ in 0..50 {
+            world.apply(Command::Wait);
+        }
+        assert!(!world.is_conscious());
+        world
+    }
+
+    #[test]
+    fn blacked_out_a_box_over_the_game_offers_to_wake_up_or_quit() {
+        let view = |blackout| View {
+            overlay: None,
+            cursor: None,
+            inventory: None,
+            crafting: None,
+            wearing: None,
+            blackout,
+            help: None,
+        };
+        let world = blacked_out(true);
+        assert_eq!(
+            blackout_options(&world),
+            [BlackoutOption::WakeUp, BlackoutOption::Quit]
+        );
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view(0), f));
+        assert!(screen.contains(" You blacked out "), "{screen}");
+        assert!(screen.contains("You blacked out from lack of air at"));
+        assert!(screen.contains("> Wake up beside the stasis chamber <"));
+        assert!(screen.contains("Quit to the title menu (saves the game)"));
+        let nothing = blacked_out(false);
+        assert_eq!(blackout_options(&nothing), [BlackoutOption::Quit]);
+        let screen = draw_screen(80, 24, |f| render_game(&nothing, &[], view(0), f));
+        assert!(screen.contains("> Quit to the title menu (saves the game) <"));
+        assert!(screen.contains("Nothing is left that could pull you back."));
+    }
+
+    #[test]
+    fn the_wear_screen_replaces_the_map() {
+        let world = real_world();
+        let view = View {
+            overlay: None,
+            cursor: None,
+            inventory: None,
+            crafting: None,
+            wearing: Some(0),
+            blackout: 0,
+            help: None,
+        };
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        assert!(screen.contains(" Wear ") && screen.contains("Enter put on or take off"));
+        assert!(!screen.contains(" Stasis bay "), "no map while it's open");
+    }
+
+    #[test]
+    fn the_last_craft_and_its_details_fit_even_with_wrapped_costs() {
+        let entries: Vec<_> = (1..=25)
+            .map(|n| {
+                vec![Line::raw(format!(
+                    "Recipe {n}  two metal plates, six scraps, one lens, two rolls of tape"
+                ))]
+            })
+            .collect();
+        let details = vec![Line::raw("Makes the final tool.")];
+        let screen = draw_screen(80, 24, |f| {
+            let area = Rect::new(0, 0, 48, 14);
+            let mut lines = visible_crafts(entries, 24, &details, area);
+            lines.extend(details);
+            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+        });
+        assert!(screen.contains("Recipe 25"));
+        assert!(screen.contains("Makes the final tool."));
+        assert!(!screen.contains("Recipe 1 "));
+    }
+
+    #[test]
+    fn the_crafting_screen_replaces_the_map() {
+        let world = with_scrap();
+        let view = View {
+            overlay: None,
+            cursor: None,
+            inventory: None,
+            crafting: Some(0),
+            wearing: None,
+            blackout: 0,
+            help: None,
+        };
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        assert!(screen.contains(" Crafting ") && screen.contains("Enter make"));
+        assert!(!screen.contains(" Stasis bay "), "no map while it's open");
+    }
+
+    #[test]
+    fn times_read_as_a_person_would_say_them() {
+        assert_eq!(duration(45), "45 s");
+        assert_eq!(duration(300), "5 min");
+        assert_eq!(duration(90), "1 min 30 s");
     }
 
     #[test]
@@ -1882,7 +3538,14 @@ mod tests {
         let view = View {
             overlay: None,
             cursor: None,
-            inventory: Some(0),
+            inventory: Some(InventoryView {
+                selected: 0,
+                mode: InventoryMode::List,
+            }),
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
         };
         let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
         assert!(screen.contains(" Inventory "));
@@ -1911,15 +3574,9 @@ mod tests {
 
     #[test]
     fn a_cut_door_draws_as_a_red_frame() {
-        let mut world = real_world();
-        world.apply(Command::Move(Dir::East));
-        world.apply(Command::Interact {
-            at: Pos::new(12, 7, 0),
-            action: number(&world, "pick_up"),
-        });
-        for _ in 0..3 {
-            world.apply(Command::Move(Dir::West));
-        }
+        let mut world = with_the_gear();
+        world.apply(Command::Move(Dir::South));
+        world.apply(Command::Move(Dir::South)); // to (8, 7), two from the door
         world.apply(Command::Interact {
             at: Pos::new(6, 7, 0),
             action: number(&world, "cut"),

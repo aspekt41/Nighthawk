@@ -19,7 +19,10 @@ JSON in `data/`. Design history and every decision are in `docs/`.
    the owner, then record the new decision there.
 2. Find the current milestone step in
    [`docs/scoping/02-scope-and-roadmap.md`](docs/scoping/02-scope-and-roadmap.md)
-   (the M0–M6 table).
+   (the M0–M6 table). Starting M3? Read
+   [`docs/scoping/04-m3-handoff.md`](docs/scoping/04-m3-handoff.md) first:
+   where M2 left the game, a proposed plan and the questions to ask the
+   owner before the first step.
 3. Run `git status` and `scripts/check.sh` so you start from a known-good state.
 
 ## Commands
@@ -56,7 +59,7 @@ rather than accepting a skipped step.
    `NIGHTHAWK_WRITE_SCHEMAS=1 cargo test -p nighthawk-sim --test schemas`.
    Never give Rust code knowledge of a particular piece of content (an id
    like `"door"` or `"weld"`): `tests/new_content.rs` fails if non-test
-   code mentions welding, and the same rule holds for everything else.
+   code mentions riveting, and the same rule holds for everything else.
 2. **The sim is deterministic (D22).** Randomness only via `GameRng`
    (`crates/nighthawk-sim/src/rng.rs`): add a new `Stream` variant with a
    new number for each new system; never renumber or reuse one; never use
@@ -192,21 +195,45 @@ precise error and exits with code 1 before entering raw mode.
   complexity problem. Keep `'` out of raw strings in code it checks.
 - **Test maps and content.** In the sim's unit tests, import
   `crate::map_file::parse_map_for_tests as parse_map`: it parses with a
-  small test set (`Content::for_tests()`) of qualities (`LASER`, `WELD`),
-  actions (open, close, cut, repair, pick up, weld; their numbers are
-  `OPEN`, `CLOSE`, `CUT`… in `crate::action::tests`), materials,
+  small test set (`Content::for_tests()`) of qualities (`LASER`, `WELD`,
+  `SCREW`), actions (open, close, cut, repair, pick up, weld, take out,
+  smash, dismantle; their numbers are `OPEN`, `CLOSE`, `CUT`…
+  `DISMANTLE` in `crate::action::tests`), materials (steel and a hard
+  alloy, both tagged `metal`),
   structures (one for each kind of tile, named for it
   it: `"wall"`, `"floor"`, `"door"`, `"open_door"`…, plus `"frame"`, a
-  floor, and `"lamp"`, a wall with light 20) and items
-  (`"suit"` with two 1 L pockets, `"cutter"` with LASER 1, `"scrap"`,
-  `"lamp"` with light 2) and
+  floor, `"lamp"`, a wall with light 20, `"airlock"`, a door with a
+  breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which feeds the `"mains"`
+  circuit, `"dead_generator"`, and `"bulb"`, a light 20 on `"mains"`,
+  dark while nothing feeds it) and items
+  (`"suit"`, worn on the `"body"`, with two 1 L pockets, `"cutter"` with LASER 1, `"scrap"`,
+  `"lamp"` with light 2 and no cell; then `"cell"`, a 10 kJ power cell,
+  `"torch"`, a light 3 lamp drawing 10 W, and `"saw"`, LASER 2 drawing
+  100 W, both taking the cell; then `"boots"`, worn on the `"feet"`, 1.5 L,
+  with a 100 ml pocket; then `"hood"`, worn on the `"head"`, a sealed suit
+  using 10 ml a second, and `"canister"`, the 1 L oxygen canister it takes)
+  and
   recipes (cutting a `"door"` or a `"wall"` leaves `"floor"`, in 60 s;
-  repairing a `"hull_crack"` with 2 scrap makes a `"wall"` of the scrap's
-  material, in 30 s; repairing a `"frame"` with 1 scrap makes a `"door"`,
+  repairing a `"hull_crack"` with 2 metal scrap makes a `"wall"` of the
+  scrap's material, in 30 s; smashing a `"crate"` gives 0 to 2 scrap
+  and dismantling it (SCREW 1) gives 3 steel and 1 hard-alloy scrap;
+  smashing a `"cabinet"` gives nothing; repairing a `"frame"` with 1 scrap makes a `"door"`,
   in 20 s; welding a `"hull_crack"` with WELD 2 makes a `"wall"`, in 40 s;
-  opening a `"door"` makes an `"open_door"` and closing turns it back, 2 s),
-  and puts the player on
-  `"floor"` if the legend doesn't say what `@` is. Test rooms are dark
+  opening a `"door"` makes an `"open_door"` and closing turns it back, 2 s;
+  opening an `"airlock"` makes an `"airlock_open"` and closing turns it
+  back, 2 s each, and welding
+  one with WELD 2 makes a `"wall"`, 40 s; repairing a `"dead_generator"`
+  with 1 scrap makes a `"generator"`, 10 s)
+  and crafts (craft 0 makes a `"cutter"` from 2 metal scrap, of the scrap's
+  material, 60 s; craft 1 makes 2 `"lamp"`s from a scrap and a cutter
+  with LASER 1, 30 s), and puts the player on
+  `"floor"` if the legend doesn't say what `@` is. Test furniture: a
+  `"crate"` in the way, a `"bench"` two tiles across that makes crafts
+  within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"`,
+  a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
+  1 L, charges cells in it at 100 W and refills canisters at 100 ml a
+  second, and a `"pod"` two tiles across
+  that revives you. Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
   `crates/nighthawk-sim/tests/common/mod.rs`, which loads the real `data/`;

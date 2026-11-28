@@ -19,12 +19,16 @@
 
 mod action;
 mod air;
+mod airlock;
 mod body;
 mod calendar;
 mod content;
+mod craft;
 mod fov;
+mod furniture;
 mod hash;
 mod heat;
+mod ingredients;
 mod interact;
 mod item;
 mod light;
@@ -32,23 +36,31 @@ mod map;
 mod map_file;
 mod material;
 mod pos;
+mod power;
 mod quality;
 mod recipe;
 mod rng;
 mod save;
 mod schema;
 mod sight;
+mod space;
 mod structure;
+mod suit;
 mod world;
 
 pub use action::{Action, ActionError, Effect};
 pub use air::{Gas, Mix, TILE_VOLUME_CM3, VENT_SPEED_CM_PER_S, vent_ppm, vented_amount};
+pub use airlock::cycles_first;
 pub use body::{
     BREATH_FULL, BreathLevel, COMFORT_MK, Cause, SAFE_O2_PA, VACUUM_FEELS_LIKE_MK, WARMTH_FULL,
     WarmthLevel,
 };
 pub use calendar::{DateTime, SHIP_START};
 pub use content::{CONTENT_FOLDERS, Content, ContentError, ContentFile, FileError};
+pub use craft::{Craft, CraftError, CraftMaterial};
+pub use furniture::{
+    FurnitureError, FurnitureType, MAX_CRAFTING_SPEED_PERCENT, MAX_FURNITURE_SIDE, Piece,
+};
 pub use heat::{
     HULL_LOSS_PER_BILLION, MAX_CELSIUS, MIN_CELSIUS, MIXING_PER_MILLE, ROOM_TEMPERATURE_MK,
     SPACE_TEMPERATURE_MK, ZERO_CELSIUS_MK, celsius_to_mk, mk_to_tenths_celsius,
@@ -62,14 +74,19 @@ pub use map::{Map, StairsError, Tile};
 pub use map_file::{ItemSpecError, LegendError, LoadedMap, MapError, parse_map};
 pub use material::{Colour, Material, MaterialError};
 pub use pos::{Dir, Pos, Vertical};
+pub use power::{CellType, MAX_CELL_KJ, Power};
 pub use quality::{LevelError, Levels, MAX_QUALITY_LEVEL, Quality, QualityError};
-pub use recipe::{Recipe, RecipeError, RecipeMaterial, Use};
+pub use recipe::{Count, Give, Recipe, RecipeError, RecipeMaterial, Use};
 pub use rng::{GameRng, Stream};
 pub use save::{SAVE_FORMAT, SAVE_VERSION, SaveError, load_from_str, save_to_string};
 pub use schema::data_schemas;
 pub use sight::Remembered;
+pub use space::{Space, Survey};
 pub use structure::{Structure, StructureError};
+pub use suit::{CanisterType, MAX_CANISTER_ML, SuitAir, SuitAirLevel};
 pub use world::{
-    CLIMB_SECONDS, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS, Event, STEP_SECONDS, Sound,
-    WAIT_SECONDS, World,
+    CLIMB_SECONDS, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS, Dress, Event, Gear, ItemAt,
+    POCKET_SECONDS, PUT_ON_SECONDS, Place, PowerAct, REACH, RELOAD_SECONDS, STEP_SECONDS,
+    STORE_SECONDS, SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS, UNLOAD_SECONDS, WAIT_SECONDS,
+    WAKE_SECONDS, World,
 };

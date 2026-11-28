@@ -1,0 +1,183 @@
+{
+  "$schema": "../schema/crafts.schema.json",
+  "crafts": [
+    {
+      "id": "makeshift_hammer",
+      "makes": "makeshift_hammer",
+      "material": "from_used",
+      "seconds": 600,
+      "uses": [
+        { "item": "scrap", "count": 2, "tag": "metal" },
+        { "item": "cordage", "count": 1 }
+      ]
+    },
+    {
+      "id": "pry_bar",
+      "makes": "pry_bar",
+      "material": "from_used",
+      "seconds": 600,
+      "uses": [
+        { "item": "metal_plate", "count": 1 }
+      ],
+      "needs": { "HAMMER": 1 }
+    },
+    {
+      "id": "wrench",
+      "makes": "wrench",
+      "material": "from_used",
+      "seconds": 900,
+      "uses": [
+        { "item": "metal_plate", "count": 1 },
+        { "item": "scrap", "count": 1, "tag": "metal" }
+      ],
+      "needs": { "HAMMER": 1 }
+    },
+    {
+      "id": "knife",
+      "makes": "knife",
+      "material": "from_used",
+      "seconds": 600,
+      "uses": [
+        {
+          "item": "metal_plate",
+          "count": 1
+        },
+        {
+          "item": "cordage",
+          "count": 1
+        }
+      ],
+      "needs": { "HAMMER": 1 }
+    },
+    {
+      "id": "hacksaw",
+      "makes": "hacksaw",
+      "material": "from_used",
+      "seconds": 900,
+      "uses": [
+        {
+          "item": "metal_pipe",
+          "count": 1
+        },
+        {
+          "item": "fasteners",
+          "count": 2
+        },
+        {
+          "item": "scrap",
+          "count": 1,
+          "tag": "metal"
+        }
+      ],
+      "needs": { "HAMMER": 1 }
+    },
+    {
+      "id": "soldering_iron",
+      "makes": "soldering_iron",
+      "seconds": 600,
+      "uses": [
+        {
+          "item": "insulated_cable",
+          "count": 1
+        },
+        {
+          "item": "scrap",
+          "count": 1,
+          "tag": "metal"
+        },
+        {
+          "item": "rag",
+          "count": 1
+        }
+      ],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "welding_torch",
+      "makes": "welding_torch",
+      "seconds": 1800,
+      "uses": [
+        {
+          "item": "metal_pipe",
+          "count": 1
+        },
+        {
+          "item": "insulated_cable",
+          "count": 1
+        },
+        {
+          "item": "glass_lens",
+          "count": 1
+        },
+        {
+          "item": "circuit_board",
+          "count": 1
+        }
+      ],
+      "needs": { "SOLDER": 1, "SCREW": 1 }
+    },
+    {
+      "id": "work_lamp",
+      "makes": "work_lamp",
+      "seconds": 600,
+      "uses": [
+        {
+          "item": "glass_lens",
+          "count": 1
+        },
+        {
+          "item": "insulated_cable",
+          "count": 1
+        },
+        {
+          "item": "fasteners",
+          "count": 2
+        }
+      ],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "makeshift_cell",
+      "makes": "makeshift_cell",
+      "seconds": 1200,
+      "uses": [
+        {
+          "item": "battery_paste",
+          "count": 1
+        },
+        {
+          "item": "wire",
+          "count": 2
+        },
+        {
+          "item": "sealant_tape",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "hand_lamp",
+      "makes": "hand_lamp",
+      "material": "from_used",
+      "seconds": 600,
+      "uses": [
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "glass_lens", "count": 1 },
+        { "item": "insulated_cable", "count": 1 }
+      ],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "oxygen_canister",
+      "makes": "oxygen_canister",
+      "material": "from_used",
+      "seconds": 1200,
+      "uses": [
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "sealant_tape", "count": 1 }
+      ],
+      "needs": { "SCREW": 1 }
+    }
+  ]
+}

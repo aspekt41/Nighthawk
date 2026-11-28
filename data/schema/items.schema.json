@@ -23,10 +23,73 @@
     "items"
   ],
   "$defs": {
+    "CanisterType": {
+      "description": "What makes an item type an O₂ canister: how much oxygen it holds when\nfull.",
+      "type": "object",
+      "properties": {
+        "capacity_ml": {
+          "description": "How much oxygen it holds when full, in millilitres at normal\npressure (1 to [`MAX_CANISTER_ML`]).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "capacity_ml"
+      ]
+    },
+    "CellType": {
+      "description": "What makes an item type a power cell: how much it holds when full.",
+      "type": "object",
+      "properties": {
+        "capacity_kj": {
+          "description": "How much energy it holds when full, in kilojoules (1 to\n[`MAX_CELL_KJ`]).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fits": {
+          "description": "An additional cell slot this replacement fits, named by its standard cell.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "capacity_kj"
+      ]
+    },
     "ItemType": {
       "description": "A kind of item, from `data/items/`.",
       "type": "object",
       "properties": {
+        "canister": {
+          "description": "If it's an O₂ canister, how much it holds (decision D67).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanisterType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cell": {
+          "description": "If it's a power cell, how much it holds (decision D59).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "description": {
           "type": "string"
         },
@@ -41,7 +104,7 @@
           "type": "string"
         },
         "light": {
-          "description": "How many tiles its light reaches, if it gives light (like a hand\nlamp), from 1 to 20: around it where it lies, or around you when\nyou carry it. Optional: it gives no light.",
+          "description": "How many tiles its light reaches, if it gives light (like a hand\nlamp), from 1 to 20: around it where it lies, or around you when\nyou carry it. Optional: it gives no light. With `power`, only while\nit's switched on and its cell isn't flat.",
           "type": "integer",
           "format": "uint8",
           "default": 0,
@@ -55,6 +118,18 @@
         "name": {
           "description": "How it's shown to the player, like \"basic laser cutter\".",
           "type": "string"
+        },
+        "power": {
+          "description": "If it runs on a power cell, what it draws and which cell it takes.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Power"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "qualities": {
           "description": "The tool qualities it has, like `{ \"LASER\": 1 }`.",
@@ -131,19 +206,78 @@
         "max_mass_g"
       ]
     },
-    "Wear": {
-      "description": "What wearing an item gives you. For now, just its pockets.",
+    "Power": {
+      "description": "What makes an item type run on a cell.",
       "type": "object",
       "properties": {
+        "cell": {
+          "description": "The id of the cell item it takes.",
+          "type": "string"
+        },
+        "watts": {
+          "description": "What it draws while it works, in watts (joules a second; at least 1).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "watts",
+        "cell"
+      ]
+    },
+    "SuitAir": {
+      "description": "What makes something you wear a sealed suit: what it draws from its\ncanister each second you can't breathe the air around you, and which\ncanister it takes.",
+      "type": "object",
+      "properties": {
+        "canister": {
+          "description": "The id of the canister item it takes.",
+          "type": "string"
+        },
+        "ml_per_s": {
+          "description": "Oxygen it uses each second while sealed, in millilitres (at least 1).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ml_per_s",
+        "canister"
+      ]
+    },
+    "Wear": {
+      "description": "What wearing an item gives you, and where it goes.",
+      "type": "object",
+      "properties": {
+        "air": {
+          "description": "If it's a sealed suit, what it draws from its O₂ canister while you\ncan't breathe the air around you, and which canister it takes\n(decision D67). Optional: it isn't sealed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SuitAir"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "pockets": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/PocketType"
           }
+        },
+        "slot": {
+          "description": "Where on you it's worn, like `\"body\"`, `\"feet\"` or `\"back\"`: you\ncan wear one thing in each slot (decision D61). Any name will do;\nthe game only compares them.",
+          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
+        "slot",
         "pockets"
       ]
     }

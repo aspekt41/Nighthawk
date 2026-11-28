@@ -15,7 +15,8 @@
         "cut": {
           "LASER": 2
         }
-      }
+      },
+      "tags": ["metal", "rigid"]
     },
     {
       "id": "aluminium_alloy",
@@ -29,9 +30,11 @@
       "hardness": 107,
       "worked_by": {
         "cut": {
-          "LASER": 1
+          "LASER": 1,
+          "SAW": 2
         }
-      }
+      },
+      "tags": ["metal", "rigid", "ductile"]
     },
     {
       "id": "nanocarbon_alloy",
@@ -47,7 +50,25 @@
         "cut": {
           "LASER": 5
         }
-      }
+      },
+      "tags": ["metal", "rigid"]
+    },
+    {
+      "id": "copper",
+      "name": "Copper",
+      "description": "Soft, reddish and the best conductor aboard: wiring, bus bars and heat sinks.",
+      "colour": "light_red",
+      "density": 8960,
+      "melting_point": 1085,
+      "specific_heat": 385,
+      "thermal_conductivity": 401000,
+      "hardness": 50,
+      "worked_by": {
+        "cut": {
+          "LASER": 1
+        }
+      },
+      "tags": ["metal", "rigid", "ductile"]
     }
   ]
 }

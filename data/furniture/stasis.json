@@ -1,0 +1,27 @@
+{
+  "$schema": "../schema/furniture.schema.json",
+  "furniture": [
+    {
+      "id": "stasis_chamber",
+      "name": "stasis chamber",
+      "description": "A coffin-sized pod of steel and scratched glass, its lid hinged open. The padding inside still holds the shape of whoever slept in it. It's empty.",
+      "glyph": "0",
+      "material": "steel",
+      "colour": "cyan",
+      "size": [2, 1]
+    },
+    {
+      "id": "your_stasis_chamber",
+      "name": "stasis chamber",
+      "description": "Your own: the pod you woke in, its lid still hinged open. A green status light blinks on the rim: the lifepod's emergency cell keeps a charging port alive inside, so a power cell left in it slowly fills, and its emergency oxygen line refills a suit's canister while you stand beside it, or one left inside.",
+      "glyph": "0",
+      "material": "steel",
+      "colour": "green",
+      "size": [2, 1],
+      "holds_ml": 2000,
+      "charges_w": 100,
+      "revives": true,
+      "refills_ml_per_s": 20
+    }
+  ]
+}

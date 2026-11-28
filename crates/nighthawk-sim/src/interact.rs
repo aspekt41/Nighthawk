@@ -14,8 +14,12 @@
 //! number: their place in the world's list of actions.
 
 use crate::action::{Action, Effect};
+use crate::airlock;
 use crate::map::Tile;
 use crate::pos::Pos;
+use crate::power;
+use crate::quality::Levels;
+
 use crate::world::World;
 
 /// Why an action can't be done right now.
@@ -39,10 +43,46 @@ pub enum Blocked {
     /// The action doesn't apply to this tile (opening a wall, say).
     NotPossible,
     /// You don't carry enough of an item the recipe uses: `need` of item
-    /// type number `item`, and you have `have`.
-    Missing { item: u16, need: u32, have: u32 },
+    /// type number `item`, and you have `have`. If only items of a material
+    /// with a tag count, `tag` is its number in the world's list of
+    /// material tags (`Content::material_tags`).
+    Missing {
+        item: u16,
+        need: u32,
+        have: u32,
+        tag: Option<u16>,
+    },
     /// Items are lying on it, and would end up inside it.
     Cluttered,
+    /// For a craft: the player hasn't yet carried everything it uses, so
+    /// they don't know how to make it.
+    NotKnown,
+    /// For putting something away: there's no room left inside.
+    Full,
+    /// Every tool good enough runs on a cell, and none holds enough
+    /// charge for the work: item type number `item` is the best charged,
+    /// which needs `need_kj` kJ (rounded up) and has `have_kj` (rounded
+    /// down) (decision D59).
+    LowCharge {
+        item: u16,
+        need_kj: u32,
+        have_kj: u32,
+    },
+    /// For loading a cell: you carry none it takes that's fuller than the
+    /// one already in it.
+    NoFullerCell,
+    /// For taking a cell out, or switching on: there's no cell in it.
+    NoCell,
+    /// For switching on: its cell is flat.
+    Flat,
+    /// For putting something on: you're already wearing item type number
+    /// `item` in its slot (decision D61).
+    Wearing { item: u16 },
+    /// A pressure door's breach interlock holds it shut: the space on one
+    /// side is venting to space, and the space on another holds more air
+    /// than an airlock (decision D65). Close the airlock's other door, or
+    /// seal the breach.
+    Interlocked,
 }
 
 /// One line of the interact menu: an action (its number), and why it can't
@@ -92,6 +132,9 @@ fn applies(world: &World, at: Pos, action: &Action) -> bool {
     match action.effect {
         Effect::Recipe => world.recipe_for(&action.id, at).is_some(),
         Effect::PickUp => world.items_at(at).next().is_some(),
+        Effect::TakeOut => world
+            .furniture_at(at)
+            .is_some_and(|piece| !piece.contents.is_empty()),
     }
 }
 
@@ -105,8 +148,23 @@ fn rules(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
         .or_else(|| too_far(world, at, action.reach))
         .or_else(|| blocked_line(world, at, action))
         .or_else(|| cluttered(world, at, action))
+        .or_else(|| interlocked(world, at, action))
         .or_else(|| tool_needed(world, at, action))
         .or_else(|| missing(world, at, action))
+}
+
+/// `Interlocked` if the recipe for `action` would open a pressure door
+/// (turn it into something you can walk through, and air with you) while
+/// one side of it is venting to space and another side holds more than
+/// its `interlock_tiles` of air (decision D65), unless its airlock can
+/// cycle: shut its partner first, which makes it safe (D69).
+fn interlocked(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
+    let limit = airlock::opening_limit(world, at, action)?;
+    if !airlock::bleeds(&world.map().survey(), at, limit) {
+        return None;
+    }
+    let cycles = !airlock::partners_to_shut(world, at, limit).is_empty();
+    (!cycles).then_some(Blocked::Interlocked)
 }
 
 /// `Unworkable` for an action that needs a tool at the material's level,
@@ -150,10 +208,11 @@ fn in_the_way(world: &World, at: Pos) -> Option<Blocked> {
 }
 
 /// `Cluttered` for an action that needs the tile clear, if items lie
-/// there.
+/// there or furniture stands there.
 fn cluttered(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
     let lying = world.items_at(at).next().is_some();
-    (action.clear_of_items && lying).then_some(Blocked::Cluttered)
+    let standing = world.furniture_at(at).is_some();
+    (action.clear_of_items && (lying || standing)).then_some(Blocked::Cluttered)
 }
 
 /// `Needs` for the first tool level the player is short of: what the
@@ -163,31 +222,98 @@ fn tool_needed(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
     material_tool(world, at, action).or_else(|| recipe_tools(world, at, action))
 }
 
+/// How long the recipe for `action` at `at` takes, which is how long its
+/// tools must work: 0 if there's no recipe.
+fn work_seconds(world: &World, at: Pos, action: &Action) -> u32 {
+    world.recipe_for(&action.id, at).map_or(0, |r| r.seconds)
+}
+
 /// What the material asks: met if any one of its levels for this action
-/// is; if none is, the first is the one asked for.
+/// is; if none is, why not for the first.
 fn material_tool(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
+    let levels = material_levels(world, at, action)?;
+    let seconds = work_seconds(world, at, action);
+    let mut reasons = levels
+        .iter()
+        .map(|(q, &level)| tool_blocked(world, q, level, seconds));
+    // The first level's reason (`None` if it's met), unless a later level
+    // is met.
+    let first = reasons.next()?;
+    if reasons.any(|reason| reason.is_none()) {
+        return None;
+    }
+    first
+}
+
+/// The tool levels the material at `at` lists for `action` (any one is
+/// enough), if the action asks the material.
+fn material_levels<'a>(world: &'a World, at: Pos, action: &Action) -> Option<&'a Levels> {
     if !action.tool_from_material {
         return None;
     }
-    let levels = world.material_at(at)?.worked_by.get(&action.id)?;
-    if levels
-        .iter()
-        .any(|(q, &level)| world.tool_level(q) >= level)
-    {
-        return None;
-    }
-    let (quality, &level) = levels.iter().next()?;
-    Some(needs(world, quality, level))
+    world.material_at(at)?.worked_by.get(&action.id)
 }
 
 /// What the recipe asks: every level it lists.
 fn recipe_tools(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
     let recipe = world.recipe_for(&action.id, at)?;
-    recipe
-        .needs
+    short_of(world, &recipe.needs, recipe.seconds)
+}
+
+/// Why the first of `levels` (tool levels, all needed, for work lasting
+/// `seconds`) that the tools at hand fall short of isn't met. Recipes and
+/// crafts share it.
+pub(crate) fn short_of(world: &World, levels: &Levels, seconds: u32) -> Option<Blocked> {
+    levels
         .iter()
-        .find(|&(quality, &level)| world.tool_level(quality) < level)
-        .map(|(quality, &level)| needs(world, quality, level))
+        .find_map(|(quality, &level)| tool_blocked(world, quality, level, seconds))
+}
+
+/// Why no tool at hand can do `level` of `quality` for `seconds`, if none
+/// can: `Needs` with nothing that good, or `LowCharge` when everything
+/// that good runs on a cell that can't cover the work (decision D59).
+pub(crate) fn tool_blocked(
+    world: &World,
+    quality: &str,
+    level: u8,
+    seconds: u32,
+) -> Option<Blocked> {
+    let types = world.item_types();
+    let tools = world.tools(quality, level);
+    if tools.iter().any(|(_, t)| power::can_run(t, types, seconds)) {
+        return None;
+    }
+    // The best charged, if anything that good is at hand at all.
+    let Some((_, best)) = tools
+        .iter()
+        .max_by_key(|(_, t)| power::charge(t, types).map_or(0, |(j, _)| j))
+    else {
+        return Some(needs(world, quality, level));
+    };
+    let have = power::charge(best, types).map_or(0, |(j, _)| u64::from(j));
+    let need = power::needed_j(best, types, seconds);
+    Some(Blocked::LowCharge {
+        item: best.kind,
+        need_kj: u32::try_from(need.div_ceil(1000)).unwrap_or(u32::MAX),
+        have_kj: u32::try_from(power::kj(have)).unwrap_or(u32::MAX),
+    })
+}
+
+/// The tool levels following the recipe for `action` at `at` puts to
+/// work, so their cells can pay for it: the first of the material's that
+/// a tool at hand can do, and every one the recipe itself needs.
+pub(crate) fn tools_used(world: &World, at: Pos, action: &Action) -> Vec<(String, u8)> {
+    let seconds = work_seconds(world, at, action);
+    let material = material_levels(world, at, action)
+        .into_iter()
+        .flatten()
+        .find(|&(q, &level)| tool_blocked(world, q, level, seconds).is_none());
+    let recipe = world.recipe_for(&action.id, at).map(|r| &r.needs);
+    material
+        .into_iter()
+        .chain(recipe.into_iter().flatten())
+        .map(|(q, &level)| (q.clone(), level))
+        .collect()
 }
 
 /// `Needs` for `quality` (an id, checked on load) at `level`.
@@ -203,15 +329,7 @@ fn needs(world: &World, quality: &str, level: u8) -> Blocked {
 /// carry enough of.
 fn missing(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
     let recipe = world.recipe_for(&action.id, at)?;
-    recipe.uses.iter().find_map(|used| {
-        let item = world.item_type_index(&used.item)?;
-        let have = world.carried_count(item);
-        (have < used.count).then_some(Blocked::Missing {
-            item,
-            need: used.count,
-            have,
-        })
-    })
+    world.ingredients(&recipe.uses).err()
 }
 
 #[cfg(test)]
@@ -219,6 +337,7 @@ mod tests {
     use super::*;
     use crate::action::tests::{CLOSE, CUT, OPEN, PICK_UP, REPAIR, WELD};
     use crate::map_file::parse_map_for_tests as parse_map;
+    use crate::world::Command;
 
     /// A test room. `@` at (1, 1); a closed door `+` at (1, 3) two tiles
     /// south; an open door `'` at (2, 1) beside the player; a hard-alloy
@@ -246,6 +365,120 @@ mod tests {
 
     fn only(world: &World, at: Pos) -> Vec<ActionOption> {
         options_at(world, at)
+    }
+
+    /// A row of three spaces: a 3-tile bay, an airlock door `A`, a
+    /// one-tile lock where you stand, an `outer` door (another airlock
+    /// door `B`, or a plain open door `O`, which no airlock can shut), and
+    /// a one-tile passage with `end` at the far end: a hull breach `X` (the
+    /// passage vents) or a wall `#` (it's sealed).
+    ///
+    /// ```text
+    /// #########
+    /// #...A@B.X
+    /// #########
+    /// ```
+    fn airlock_with(outer: char, end: char) -> World {
+        let rows = [
+            "#########".to_string(),
+            format!("#...A@{outer}.{end}"),
+            "#########".into(),
+        ];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "legend": {{ "#": "wall", ".": "floor", "A": "airlock", "B": "airlock",
+                             "O": "open_door", "X": "hull_breach" }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        World::new(parse_map(&json).unwrap(), 1)
+    }
+
+    fn airlock(end: char) -> World {
+        airlock_with('B', end)
+    }
+
+    fn open(w: &mut World, at: Pos) -> Vec<crate::world::Event> {
+        w.apply(Command::Interact { at, action: OPEN })
+    }
+
+    fn id_at(w: &World, at: Pos) -> &str {
+        &w.structure_at(at).unwrap().id
+    }
+
+    const INNER: Pos = Pos::new(4, 1, 0);
+    const OUTER: Pos = Pos::new(6, 1, 0);
+
+    #[test]
+    fn with_the_inner_door_open_opening_the_outer_one_cycles_the_lock_first() {
+        let mut w = airlock('X');
+        assert!(
+            !airlock::cycles_first(&w, OUTER, OPEN),
+            "from the shut lock"
+        );
+        assert!(!airlock::cycles_first(&w, OUTER, 999), "no such action");
+        open(&mut w, INNER);
+        assert_eq!(blocked(&w, OUTER, OPEN), None, "it can cycle");
+        assert!(airlock::cycles_first(&w, OUTER, OPEN));
+        let before = w.seconds();
+        let events = open(&mut w, OUTER);
+        assert_eq!(
+            events[0],
+            crate::world::Event::Cycled { at: INNER },
+            "{events:?}"
+        );
+        assert_eq!(id_at(&w, INNER), "airlock", "shut, so the bay is safe");
+        assert_eq!(id_at(&w, OUTER), "airlock_open");
+        assert_eq!(w.seconds() - before, 4, "shutting, then opening");
+    }
+
+    #[test]
+    fn with_the_outer_door_open_opening_the_inner_one_shuts_it_first() {
+        // You blacked out in the passage, say, and woke up in the bay with
+        // the outer door still open: you can still get back in.
+        let mut w = airlock('X');
+        open(&mut w, OUTER);
+        let events = open(&mut w, INNER);
+        let cycled = crate::world::Event::Cycled { at: OUTER };
+        assert!(events.contains(&cycled), "{events:?}");
+        assert_eq!(id_at(&w, OUTER), "airlock");
+        assert_eq!(id_at(&w, INNER), "airlock_open");
+    }
+
+    #[test]
+    fn a_door_whose_other_side_no_airlock_can_shut_stays_held() {
+        let mut w = airlock_with('O', 'X');
+        assert_eq!(blocked(&w, INNER, OPEN), Some(Blocked::Interlocked));
+        // Work that leaves it shut (welding it into a wall) isn't held.
+        assert!(matches!(
+            blocked(&w, INNER, WELD),
+            Some(Blocked::Needs { .. })
+        ));
+        // Walking into it says why it won't open, and takes no time.
+        let before = w.seconds();
+        let events = w.apply(Command::Move(crate::pos::Dir::West));
+        let held = crate::world::Event::Unable {
+            action: OPEN,
+            blocked: Blocked::Interlocked,
+        };
+        assert_eq!(events, [held]);
+        assert_eq!(w.seconds(), before);
+    }
+
+    #[test]
+    fn once_nothing_vents_the_interlock_lets_both_doors_open() {
+        let mut w = airlock('#');
+        open(&mut w, INNER);
+        assert_eq!(blocked(&w, OUTER, OPEN), None);
+        assert!(
+            !airlock::cycles_first(&w, OUTER, OPEN),
+            "nothing to cycle for"
+        );
+        let events = open(&mut w, OUTER);
+        assert!(!matches!(events[0], crate::world::Event::Cycled { .. }));
+        assert_eq!(id_at(&w, INNER), "airlock_open", "both stay open");
+        // An interlock only stops a door opening; closing one is never
+        // refused.
+        assert_eq!(blocked(&w, INNER, CLOSE), None);
     }
 
     #[test]
@@ -521,7 +754,8 @@ mod tests {
     fn with_tool(world: World, quality: &str, level: u8) -> World {
         let mut json: serde_json::Value = serde_json::to_value(&world).unwrap();
         json["content"]["item_types"][1]["qualities"] = serde_json::json!({ quality: level });
-        json["content"]["item_types"][1]["wear"] = serde_json::json!({ "pockets": [] });
+        json["content"]["item_types"][1]["wear"] =
+            serde_json::json!({ "slot": "hand", "pockets": [] });
         json["worn"] = serde_json::json!([ { "kind": 1, "material": 0, "pockets": [] } ]);
         let mut world: World = serde_json::from_value(json).unwrap();
         world.finish_loading().unwrap(); // saves don't keep tiles: rebuild them

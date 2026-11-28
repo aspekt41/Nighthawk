@@ -6,6 +6,7 @@ use crate::air::{Mix, vent_ppm, vented_amount};
 use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
 use crate::pos::{Dir, Pos, Vertical};
+use crate::space::{Space, Survey};
 
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
@@ -388,12 +389,35 @@ impl Map {
         let mut venting = Vec::new();
         for space in self.connected_spaces() {
             let hole = self.hole_area_around(&space);
-            self.settle(&space, hole);
-            if hole > 0 {
+            // Only a space that really lost air: one already at vacuum
+            // has nothing left to hiss out.
+            if self.settle(&space, hole) > 0 {
                 venting.extend_from_slice(&space);
             }
         }
         venting
+    }
+
+    /// Every connected open space, summed up, and which one each tile is
+    /// in (decision D65): what the breach interlock on a pressure door,
+    /// its gauges and the air overlay ask about.
+    pub fn survey(&self) -> Survey {
+        let mut space_of = vec![None; self.air.len()];
+        let mut spaces = Vec::new();
+        for (number, tiles) in self.connected_spaces().iter().enumerate() {
+            for &i in tiles {
+                space_of[i] = Some(number);
+            }
+            let air: u64 = tiles.iter().map(|&i| self.air[i].total()).sum();
+            // A space has at least one tile, so the division is safe.
+            let count = tiles.len() as u64;
+            spaces.push(Space {
+                tiles: u32::try_from(tiles.len()).unwrap_or(u32::MAX),
+                hole_cm2: self.hole_area_around(tiles),
+                pressure_pa: air / count,
+            });
+        }
+        Survey::new((self.width, self.height, self.depth), space_of, spaces)
     }
 
     /// The total hole area (cm²) of the hull damage touching `space`: every
@@ -433,8 +457,9 @@ impl Map {
     /// to rounding, tiles differ by at most 1 Pa per gas, and the same
     /// space always splits the same way.
     ///
-    /// Heat moves with the air: see [`heat::carry`].
-    fn settle(&mut self, space: &[usize], hole_cm2: u64) {
+    /// Heat moves with the air: see [`heat::carry`]. Returns how much air
+    /// escaped, in pascal-tiles over all three gases.
+    fn settle(&mut self, space: &[usize], hole_cm2: u64) -> u64 {
         let before: Vec<u64> = space.iter().map(|&i| self.air[i].total()).collect();
         let mut totals = space.iter().fold([0u64; 3], |sum, &i| {
             let amounts = self.air[i].amounts();
@@ -446,10 +471,12 @@ impl Map {
         });
         let count = space.len() as u64;
         let ppm = vent_ppm(hole_cm2, count);
+        let mut escaped = 0;
         for (gas, total) in totals.iter_mut().enumerate() {
             let lost = vented_amount(*total, ppm);
             *total -= lost;
             self.vented[gas] += lost;
+            escaped += lost;
         }
         for (k, &i) in space.iter().enumerate() {
             let share = totals.map(|total| total / count + u64::from((k as u64) < total % count));
@@ -457,6 +484,7 @@ impl Map {
         }
         let after: Vec<u64> = space.iter().map(|&i| self.air[i].total()).collect();
         self.heat_lost += heat::carry(&mut self.heat, space, &before, &after);
+        escaped
     }
 
     /// Every connected open space, as lists of indexes into `air`. Each list
@@ -1054,6 +1082,21 @@ mod tests {
     }
 
     #[test]
+    fn a_survey_sums_up_each_space_its_size_holes_and_pressure() {
+        let holed = holed_room(Tile::BREACH).survey();
+        let room = holed.at(Pos::new(2, 1, 0)).unwrap();
+        assert_eq!(room.tiles, 3);
+        assert_eq!(room.hole_cm2, 400);
+        assert_eq!(room.pressure_pa, Mix::STANDARD.total());
+        assert!(room.is_venting() && holed.is_venting(Pos::new(1, 1, 0)));
+        assert_eq!(holed.at(Pos::new(0, 1, 0)), None, "the breach holds no air");
+        let sealed = holed_room(Tile::WALL).survey();
+        assert!(!sealed.is_venting(Pos::new(2, 1, 0)));
+        let beside_breach = holed.beside(Pos::new(0, 1, 0));
+        assert_eq!(beside_breach, vec![(Dir::East, room)]);
+    }
+
+    #[test]
     fn a_crack_leaks_slowly() {
         let mut map = holed_room(Tile::CRACK);
         for _ in 0..10 {
@@ -1086,6 +1129,14 @@ mod tests {
         assert!(
             holed_room(Tile::WALL).spread_air().is_empty(),
             "sealed rooms report nothing"
+        );
+        for _ in 0..30 {
+            breached.spread_air();
+        }
+        assert_eq!(room_pressure(&breached), 0);
+        assert!(
+            breached.spread_air().is_empty(),
+            "nor do breached ones with nothing left to lose"
         );
     }
 

@@ -10,7 +10,9 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 
-use nighthawk_sim::{Command, Dir, LoadedMap, MapError, Pos, Tile, Vertical, World, parse_map};
+use nighthawk_sim::{
+    Command, Dir, Event, LoadedMap, MapError, Piece, Place, Pos, Tile, Vertical, World, parse_map,
+};
 
 /// The number of the shipped action with this id, like `"cut"`.
 fn action(world: &nighthawk_sim::World, id: &str) -> u16 {
@@ -84,11 +86,15 @@ fn the_starting_map_has_no_way_off_its_edges() {
     }
 }
 
-/// Whether the player can get through the tile at `p`: it's walkable, or
-/// walking into it does something that makes it walkable (a shut door has
-/// an `on_bump` action, open, whose recipe makes an open door).
+/// Whether the player can get through the tile at `p`: no furniture is in
+/// the way, and it's walkable, or some recipe makes it walkable. A shut
+/// door opens when you walk into it (its `on_bump` action, open, makes an
+/// open door); a jammed door takes a pry bar you can make, or a cut.
 fn passable(loaded: &LoadedMap, p: Pos) -> bool {
     let (map, content) = (&loaded.map, &loaded.content);
+    if furniture_in_the_way(loaded, p) {
+        return false;
+    }
     if map.get(p).is_some_and(Tile::is_walkable) {
         return true;
     }
@@ -102,8 +108,17 @@ fn passable(loaded: &LoadedMap, p: Pos) -> bool {
             .expect("recipes name real structures");
         content.structures()[usize::from(to)].walkable
     };
-    content.recipes().iter().any(|r| {
-        &r.from == id && content.action(&r.action).is_some_and(|a| a.on_bump) && walkable(&r.to)
+    content
+        .recipes()
+        .iter()
+        .any(|r| r.from.as_ref() == Some(id) && r.to.as_deref().is_some_and(walkable))
+}
+
+/// Whether a piece of furniture you can't walk through covers `p`.
+fn furniture_in_the_way(loaded: &LoadedMap, p: Pos) -> bool {
+    loaded.furniture.iter().any(|piece| {
+        let kind = &loaded.content.furniture()[usize::from(piece.kind)];
+        !kind.walkable && piece.tiles(kind).any(|t| t == p)
     })
 }
 
@@ -115,7 +130,10 @@ fn the_starting_map_has_hull_damage_to_vent_through() {
         .positions()
         .map(|p| map.get(p).unwrap().hole_cm2())
         .sum();
-    assert_eq!(holes, 404, "one breach (400 cm²) and one crack (4 cm²)");
+    assert_eq!(
+        holes, 804,
+        "two breaches (400 cm² each: the bunk room's and the generator passage's) and one crack (4 cm²)"
+    );
 }
 
 /// Every map file in `data/maps`, loaded.
@@ -190,23 +208,30 @@ fn the_starting_map_has_more_than_one_deck() {
 #[test]
 fn the_hull_is_nanocarbon_hull_structures_and_the_inside_is_neither() {
     // Every tile on the map's border is a hull structure (plating, a crack
-    // or a breach), made of Nanocarbon Alloy; nothing inside the ship is.
+    // or a breach), made of Nanocarbon Alloy. Inside the ship, hull only
+    // thickens the border where it touches it (as at the generator
+    // passage's breach, which sits one tile in, D64); everything else
+    // inside is neither.
     let world = common::start_world(1);
     let map = world.map();
+    let on_edge =
+        |p: Pos| p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
     for p in map.positions() {
-        let on_edge = p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
         let structure = world.structure_at(p).unwrap().id.as_str();
         let material = world.material_at(p).unwrap().id.as_str();
-        assert_eq!(
-            on_edge,
-            structure.starts_with("hull_"),
+        let hull = structure.starts_with("hull_");
+        let thickening = Dir::ALL
+            .iter()
+            .any(|&d| on_edge(p.step(d)) && map.get(p.step(d)).is_some());
+        assert!(
+            if on_edge(p) {
+                hull
+            } else {
+                !hull || thickening
+            },
             "{p:?} is {structure}"
         );
-        assert_eq!(
-            on_edge,
-            material == "nanocarbon_alloy",
-            "{p:?} is {material}"
-        );
+        assert_eq!(hull, material == "nanocarbon_alloy", "{p:?} is {material}");
     }
 }
 
@@ -221,7 +246,7 @@ fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe() {
         .positions()
         .map(|p| world.structure_at(p).unwrap().id.as_str())
         .collect();
-    used.extend(content.recipes().iter().map(|r| r.to.as_str()));
+    used.extend(content.recipes().iter().filter_map(|r| r.to.as_deref()));
     for structure in world.structures() {
         assert!(
             used.contains(structure.id.as_str()),
@@ -250,12 +275,15 @@ fn the_shipped_materials_have_the_agreed_laser_levels() {
 }
 
 #[test]
-fn you_start_in_a_jumpsuit_with_four_one_litre_pockets() {
+fn you_start_in_a_jumpsuit_with_four_one_litre_pockets_and_deck_shoes() {
     let world = common::start_world(1);
-    let worn = world.worn();
-    assert_eq!(worn.len(), 1);
-    let jumpsuit = &world.item_types()[usize::from(worn[0].kind)];
-    assert_eq!(jumpsuit.id, "jumpsuit");
+    let worn: Vec<&str> = world
+        .worn()
+        .iter()
+        .map(|w| world.item_types()[usize::from(w.kind)].id.as_str())
+        .collect();
+    assert_eq!(worn, ["jumpsuit", "deck_shoes"]);
+    let jumpsuit = &world.item_types()[usize::from(world.worn()[0].kind)];
     let pockets: Vec<(&str, u32, u32)> = jumpsuit
         .pockets()
         .iter()
@@ -273,7 +301,7 @@ fn you_start_in_a_jumpsuit_with_four_one_litre_pockets() {
 }
 
 #[test]
-fn a_laser_cutter_a_hand_lamp_and_four_steel_scraps_lie_near_the_start() {
+fn four_steel_scraps_lie_near_the_start() {
     let world = common::start_world(1);
     let ctx = world.item_context();
     let near: Vec<(&str, &str, u64)> = world
@@ -289,18 +317,75 @@ fn a_laser_cutter_a_hand_lamp_and_four_steel_scraps_lie_near_the_start() {
     assert_eq!(
         near,
         vec![
-            ("basic_laser_cutter", "aluminium_alloy", 1080),
-            ("hand_lamp", "aluminium_alloy", 432),
             ("scrap", "steel", 785),
             ("scrap", "steel", 785),
             ("scrap", "steel", 785),
             ("scrap", "steel", 785),
         ]
     );
-    let laser = &world.item_types()[usize::from(world.floor_items()[0].item.kind)];
-    assert_eq!(laser.qualities.get("LASER"), Some(&1));
-    let lamp = &world.item_types()[usize::from(world.floor_items()[1].item.kind)];
-    assert_eq!(lamp.light, 4);
+    let kind = |id: &str| &world.item_types()[usize::from(world.item_type_index(id).unwrap())];
+    assert_eq!(kind("basic_laser_cutter").qualities.get("LASER"), Some(&1));
+    assert_eq!(kind("hand_lamp").light, 4);
+}
+
+#[test]
+fn you_wake_beside_your_own_empty_stasis_chamber_among_others() {
+    let world = common::start_world(1);
+    let chamber = world.content().furniture_index("stasis_chamber").unwrap();
+    let chambers: Vec<&Piece> = world
+        .furniture()
+        .iter()
+        .filter(|p| p.kind == chamber)
+        .collect();
+    assert_eq!(
+        chambers.len(),
+        6,
+        "four on the north wall, two on the south"
+    );
+    let your_kind = world.content().furniture_index("your_stasis_chamber");
+    let yours = world.furniture_at(Pos::new(11, 6, 0)).unwrap();
+    assert_eq!((Some(yours.kind), yours.turned), (your_kind, false));
+    assert!(yours.contents.is_empty());
+    let port = &world.content().furniture()[usize::from(yours.kind)];
+    assert_eq!(
+        (port.charges_w, port.holds_ml),
+        (100, 2000),
+        "a charging port"
+    );
+    assert_eq!(
+        world.player().steps_to(yours.at),
+        Some(1),
+        "right beside you"
+    );
+    let turned = chambers.iter().filter(|p| p.turned).count();
+    assert_eq!(turned, 2);
+    assert!(
+        world.is_visible(Pos::new(7, 4, 0)),
+        "the locker, in view from the start"
+    );
+}
+
+#[test]
+fn bones_and_torn_padding_lie_about_the_stasis_bay() {
+    let world = common::start_world(1);
+    let lying = |material: &str| {
+        let m = world.content().material_index(material).unwrap();
+        let on_deck_0 = world.floor_items().iter().filter(|f| f.at.z == 0);
+        on_deck_0.filter(|f| f.item.material == m).count()
+    };
+    assert_eq!(lying("bone"), 4, "Scrap (Bone)");
+    assert_eq!(lying("polyester"), 2, "Scrap (Polyester)");
+}
+
+#[test]
+fn every_kind_of_furniture_is_somewhere_in_the_ship() {
+    let world = common::start_world(1);
+    for (kind, furniture) in (0..).zip(world.content().furniture()) {
+        let placed = world.furniture().iter().any(|p| p.kind == kind);
+        assert!(placed, "no {} anywhere", furniture.id);
+    }
+    let crew = world.furniture().iter().filter(|p| p.at.z == 1).count();
+    assert!(crew >= 20, "the crew deck is furnished: {crew} pieces");
 }
 
 #[test]
@@ -332,22 +417,279 @@ fn emergency_lights_light_the_stasis_bay_and_one_end_of_the_crew_hall() {
     assert!(!lit(&world, 23, 2, 1) && !lit(&world, 10, 10, 1), "cabins");
 }
 
-#[test]
-fn the_basic_laser_cuts_the_side_room_door_into_a_damaged_door() {
-    // Pick up the laser cutter two steps east, walk back to two tiles from
-    // the side room's door at (6, 7), and cut it.
-    use nighthawk_sim::{Command, Event};
-    let mut world = common::start_world(1);
-    let laser = Pos::new(12, 7, 0);
-    world.apply(Command::Move(Dir::East));
+/// The gear locker, in view of where you wake.
+const GEAR_LOCKER: Pos = Pos::new(7, 4, 0);
+
+/// From the start, two steps north-west to the gear locker; take
+/// everything out of it; then two steps south, to (8, 7), two tiles from
+/// the side room's door.
+fn fetch_the_gear(world: &mut World) {
+    world.apply(Command::Move(Dir::NorthWest));
+    world.apply(Command::Move(Dir::NorthWest));
     world.apply(Command::Interact {
-        at: laser,
+        at: GEAR_LOCKER,
+        action: action(world, "take_out"),
+    });
+    world.apply(Command::Move(Dir::South));
+    world.apply(Command::Move(Dir::South));
+    assert_eq!(world.player(), Pos::new(8, 7, 0));
+    let cutter = world.item_type_index("basic_laser_cutter").unwrap();
+    assert_eq!(world.carried_count(cutter), 1);
+}
+
+#[test]
+fn the_gear_locker_in_view_of_the_start_holds_a_cutter_a_lamp_and_a_screwdriver() {
+    let mut world = common::start_world(1);
+    assert!(world.is_visible(GEAR_LOCKER));
+    let inside: Vec<&str> = world
+        .furniture_at(GEAR_LOCKER)
+        .unwrap()
+        .contents
+        .iter()
+        .map(|item| world.item_types()[usize::from(item.kind)].id.as_str())
+        .collect();
+    assert_eq!(inside, ["basic_laser_cutter", "hand_lamp", "screwdriver"]);
+    fetch_the_gear(&mut world);
+    let lamp = world.item_type_index("hand_lamp").unwrap();
+    assert_eq!(world.carried_count(lamp), 1);
+    assert!(world.furniture_at(GEAR_LOCKER).unwrap().contents.is_empty());
+}
+
+#[test]
+fn the_cutter_runs_on_its_cell_and_your_own_chamber_charges_it() {
+    let mut world = common::start_world(1);
+    fetch_the_gear(&mut world); // to (8, 7), two tiles from a door
+    let cutter_kind = world.item_type_index("basic_laser_cutter").unwrap();
+    let cutter_charge = |world: &World| {
+        let (_, cutter) = world
+            .carried()
+            .into_iter()
+            .find(|(_, item)| item.kind == cutter_kind)
+            .unwrap();
+        world.charge(cutter)
+    };
+    assert_eq!(cutter_charge(&world), Some((150_000, 300_000)), "half full");
+    let door = Pos::new(6, 7, 0);
+    let cut = action(&world, "cut");
+    world.apply(Command::Interact {
+        at: door,
+        action: cut,
+    });
+    assert_eq!(world.structure_at(door).unwrap().id, "damaged_door");
+    assert_eq!(
+        cutter_charge(&world),
+        Some((30_000, 300_000)),
+        "a kilowatt for two minutes"
+    );
+    // Back east, beside your own chamber; leave the cutter in it a minute.
+    world.apply(Command::Move(Dir::East));
+    world.apply(Command::Move(Dir::East));
+    let yours = Pos::new(11, 6, 0);
+    let (path, _) = world
+        .carried()
+        .into_iter()
+        .find(|(_, item)| item.kind == cutter_kind)
+        .unwrap();
+    world.apply(Command::Store {
+        item: path,
+        into: Place::Furniture(yours),
+    });
+    for _ in 0..12 {
+        world.apply(Command::Wait);
+    }
+    let inside = &world.furniture_at(yours).unwrap().contents[0];
+    assert_eq!(
+        world.charge(inside),
+        Some((36_200, 300_000)),
+        "100 W for 62 s"
+    );
+}
+
+#[test]
+fn beside_the_gear_locker_its_tools_are_at_hand_and_things_can_go_back_in() {
+    let mut world = common::start_world(1);
+    assert_eq!(world.tool_level("SCREW"), 0, "where you wake");
+    world.apply(Command::Move(Dir::NorthWest));
+    world.apply(Command::Move(Dir::NorthWest));
+    assert_eq!(world.containers_in_reach(), [GEAR_LOCKER], "the only one");
+    assert_eq!(world.tool_level("SCREW"), 1, "the screwdriver inside");
+    world.apply(Command::Interact {
+        at: GEAR_LOCKER,
+        action: action(&world, "take_out"),
+    });
+    let (first, _) = world.carried()[0];
+    let events = world.apply(Command::Store {
+        item: first,
+        into: Place::Furniture(GEAR_LOCKER),
+    });
+    assert!(events.iter().any(|e| matches!(e, Event::Stored { .. })));
+    assert_eq!(world.furniture_at(GEAR_LOCKER).unwrap().contents.len(), 1);
+}
+
+#[test]
+fn every_kind_of_furniture_can_be_smashed_or_dismantled_with_a_tool() {
+    let world = common::start_world(1);
+    let recipes = world.content().recipes();
+    for furniture in world.content().furniture() {
+        let id = Some(furniture.id.as_str());
+        let recipe = |action: &str| {
+            recipes
+                .iter()
+                .find(|r| r.action == action && r.furniture.as_deref() == id)
+                .unwrap_or_else(|| panic!("no {action} recipe for {}", furniture.id))
+        };
+        assert!(recipe("smash").needs.is_empty(), "smashing needs no tool");
+        // Bunks, lockers and the workbench are bolted to the deck; the
+        // rest are screwed together.
+        let bolted = ["bunk", "locker", "workbench"].contains(&furniture.id.as_str());
+        let tool = if bolted { "WRENCH" } else { "SCREW" };
+        let needs: Vec<(&str, u8)> = recipe("dismantle")
+            .needs
+            .iter()
+            .map(|(q, &level)| (q.as_str(), level))
+            .collect();
+        assert_eq!(needs, [(tool, 1)], "{}", furniture.id);
+        let most = |action| {
+            recipe(action)
+                .gives
+                .iter()
+                .map(|g| g.count.range().1)
+                .sum::<u32>()
+        };
+        assert!(most("dismantle") >= most("smash"), "{}", furniture.id);
+    }
+}
+
+#[test]
+fn only_metal_patches_the_hull_or_mends_a_door() {
+    // Metal scrap, or a hull patch kit, whose plate is hammered out of
+    // metal scrap.
+    let world = common::start_world(1);
+    let made_from = |item: &str| -> Vec<(String, Option<String>)> {
+        let craft = world.content().crafts().iter().find(|c| c.makes == item);
+        let uses = craft
+            .unwrap_or_else(|| panic!("nothing makes {item}"))
+            .uses
+            .iter();
+        uses.map(|u| (u.item.clone(), u.tag.clone())).collect()
+    };
+    let metal = Some("metal".to_string());
+    // Recipes that make hull plating or a door, that is: fixing the
+    // generator takes a fuse instead.
+    let makes_hull_or_door = |to: Option<&str>| matches!(to, Some("hull_plating" | "door"));
+    for recipe in world
+        .content()
+        .recipes()
+        .iter()
+        .filter(|r| r.action == "repair" && makes_hull_or_door(r.to.as_deref()))
+    {
+        for used in &recipe.uses {
+            let kit = used.item == "hull_patch_kit";
+            assert!(kit || used.tag == metal, "{}", recipe.id);
+        }
+    }
+    assert!(made_from("hull_patch_kit").contains(&("metal_plate".into(), None)));
+    assert_eq!(made_from("metal_plate"), [("scrap".into(), metal)]);
+    let bone = world.content().material_index("bone").unwrap();
+    assert!(!world.materials()[usize::from(bone)].has_tag("metal"));
+}
+
+#[test]
+fn dismantling_your_own_stasis_chamber_gives_steel_glass_padding_copper_circuitry_and_its_cell() {
+    let mut world = common::start_world(1);
+    fetch_the_gear(&mut world); // the screwdriver too
+    world.apply(Command::Move(Dir::East));
+    world.apply(Command::Move(Dir::East));
+    let yours = Pos::new(11, 6, 0);
+    let before = world.seconds();
+    world.apply(Command::Interact {
+        at: yours,
+        action: action(&world, "dismantle"),
+    });
+    assert_eq!(world.seconds() - before, 240, "four minutes");
+    assert!(world.furniture_at(yours).is_none());
+    assert!(
+        world.furniture_at(Pos::new(12, 6, 0)).is_none(),
+        "both halves"
+    );
+    let mut made_of: Vec<&str> = world
+        .items_at(yours)
+        .map(|i| world.materials()[usize::from(i.material)].id.as_str())
+        .collect();
+    made_of.dedup();
+    assert_eq!(
+        made_of,
+        ["steel", "glass", "polyester", "copper", "aluminium_alloy"]
+    );
+    assert_eq!(world.items_at(yours).count(), 11);
+    let cell = world.items_at(yours).last().unwrap();
+    assert_eq!(world.item_types()[usize::from(cell.kind)].id, "power_cell");
+    assert_eq!(cell.charge_j, 0, "the emergency cell, drained");
+}
+
+/// The number of the shipped craft with this id.
+fn craft_number(world: &World, id: &str) -> u16 {
+    let i = world.content().crafts().iter().position(|c| c.id == id);
+    u16::try_from(i.unwrap_or_else(|| panic!("no craft {id:?}"))).unwrap()
+}
+
+#[test]
+fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
+    let mut world = common::start_world(1);
+    assert!(world.known_crafts().is_empty(), "you know nothing at first");
+    // Pick up the four steel scraps at (9, 9): five crafts come to mind,
+    // the shiv and rags, and wire, plate and fasteners (which need a
+    // hammer).
+    world.apply(Command::Move(Dir::SouthWest));
+    world.apply(Command::Interact {
+        at: Pos::new(9, 9, 0),
         action: action(&world, "pick_up"),
     });
-    for _ in 0..3 {
-        world.apply(Command::Move(Dir::West));
+    let (shiv, rags) = (craft_number(&world, "shiv"), craft_number(&world, "rags"));
+    let (wire, plate) = (
+        craft_number(&world, "wire"),
+        craft_number(&world, "metal_plate"),
+    );
+    let fasteners = craft_number(&world, "fasteners");
+    assert_eq!(world.known_crafts(), [shiv, rags, wire, plate, fasteners]);
+    let before = world.seconds();
+    world.apply(Command::Craft(shiv));
+    assert_eq!(world.seconds() - before, 300, "five minutes");
+    assert_eq!(world.tool_level("CUT"), 1, "the shiv cuts");
+    let made = world.carried().into_iter().map(|(_, item)| item);
+    let shiv_kind = world.item_type_index("shiv").unwrap();
+    let steel = world.content().material_index("steel").unwrap();
+    assert!(
+        made.clone()
+            .any(|i| (i.kind, i.material) == (shiv_kind, steel))
+    );
+    // Up to the torn padding at (18, 2), and cut a scrap of it into rags.
+    for (dir, steps) in [(Dir::North, 6), (Dir::East, 8)] {
+        for _ in 0..steps {
+            world.apply(Command::Move(dir));
+        }
     }
-    assert_eq!(world.player(), Pos::new(8, 7, 0));
+    world.apply(Command::Interact {
+        at: Pos::new(18, 2, 0),
+        action: action(&world, "pick_up"),
+    });
+    world.apply(Command::Craft(rags));
+    let rag = world.item_type_index("rag").unwrap();
+    let polyester = world.content().material_index("polyester").unwrap();
+    let carried = world.carried();
+    let rags_made = carried
+        .iter()
+        .filter(|(_, i)| (i.kind, i.material) == (rag, polyester));
+    assert_eq!(rags_made.count(), 2);
+}
+
+#[test]
+fn the_basic_laser_cuts_the_side_room_door_into_a_damaged_door() {
+    // Fetch the laser cutter from the gear locker, and from two tiles
+    // away, cut the side room's door at (6, 7).
+    use nighthawk_sim::Event;
+    let mut world = common::start_world(1);
+    fetch_the_gear(&mut world);
     let door = Pos::new(6, 7, 0);
     let before = world.seconds();
     let cut = action(&world, "cut");
@@ -370,7 +712,7 @@ fn the_basic_laser_cuts_the_side_room_door_into_a_damaged_door() {
 
 #[test]
 fn two_scraps_repair_the_cut_side_room_door() {
-    use nighthawk_sim::{Command, Event};
+    use nighthawk_sim::Event;
     let mut world = common::start_world(1);
     let door = Pos::new(6, 7, 0);
     let (pick_up, cut, repair) = (
@@ -378,16 +720,9 @@ fn two_scraps_repair_the_cut_side_room_door() {
         action(&world, "cut"),
         action(&world, "repair"),
     );
-    // Pick up the laser, cut the door from two tiles away (as above), then
+    // Fetch the laser, cut the door from two tiles away (as above), then
     // fetch the scrap at (9, 9) and come back to stand beside the door.
-    world.apply(Command::Move(Dir::East));
-    world.apply(Command::Interact {
-        at: Pos::new(12, 7, 0),
-        action: pick_up,
-    });
-    for _ in 0..3 {
-        world.apply(Command::Move(Dir::West));
-    }
+    fetch_the_gear(&mut world);
     world.apply(Command::Interact {
         at: door,
         action: cut,
@@ -421,4 +756,32 @@ fn two_scraps_repair_the_cut_side_room_door() {
         "a repaired door keeps its own material"
     );
     assert!(!world.map().get(door).unwrap().is_walkable(), "shut");
+}
+
+#[test]
+fn every_shipped_item_can_be_had_on_the_ship() {
+    // Lying about, inside furniture, worn at the start (and whatever is in
+    // their pockets and slots), given by salvage, or made by a craft:
+    // an item nothing provides is probably a typo or a forgotten source.
+    let world = common::start_world(1);
+    let mut placed: Vec<&nighthawk_sim::Item> = world.worn().iter().collect();
+    placed.extend(world.floor_items().iter().map(|f| &f.item));
+    placed.extend(world.furniture().iter().flat_map(|p| p.contents.iter()));
+    let mut had: HashSet<String> = HashSet::new();
+    while let Some(item) = placed.pop() {
+        had.insert(world.item_types()[usize::from(item.kind)].id.clone());
+        placed.extend(item.pockets.iter().flatten());
+        placed.extend(item.cell.as_deref());
+    }
+    let content = world.content();
+    had.extend(
+        content
+            .recipes()
+            .iter()
+            .flat_map(|r| r.gives.iter().map(|g| g.item.clone())),
+    );
+    had.extend(content.crafts().iter().map(|c| c.makes.clone()));
+    for kind in world.item_types() {
+        assert!(had.contains(&kind.id), "nothing provides a {}", kind.id);
+    }
 }

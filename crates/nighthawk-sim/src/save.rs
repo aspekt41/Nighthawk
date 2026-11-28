@@ -6,7 +6,7 @@
 //! ```json
 //! {
 //!   "format": "nighthawk-save",
-//!   "version": 18,
+//!   "version": 21,
 //!   "world": { "deck_names": ["Stasis bay"], "seconds": 36, ... }
 //! }
 //! ```
@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 18;
+pub const SAVE_VERSION: u32 = 30;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -56,7 +56,7 @@ impl fmt::Display for SaveError {
             SaveError::NotASave => write!(f, "this is not a Nighthawk save file"),
             SaveError::UnsupportedVersion { found } => write!(
                 f,
-                "save file is version {found}, but this build only reads version {SAVE_VERSION}"
+                "save file is version {found}, but this build reads versions 29 and {SAVE_VERSION}"
             ),
             SaveError::Inconsistent(why) => write!(f, "save file is inconsistent: {why}"),
         }
@@ -126,7 +126,8 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        Some(SAVE_VERSION) => Ok(()),
+        // Version 30 adds only optional cell compatibility to embedded content.
+        Some(29 | SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
     }
@@ -189,13 +190,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 18"#));
+        assert!(text.contains(r#""version": 30"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 18,
+  "version": 30,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -246,6 +247,10 @@ mod tests {
       "state": 8301130017339275205,
       "increment": 3
     },
+    "salvage_rng": {
+      "state": 2582658391323309601,
+      "increment": 5
+    },
     "breath": 1000,
     "warmth": 1000000,
     "content": {
@@ -288,7 +293,8 @@ mod tests {
             "cut": {
               "LASER": 2
             }
-          }
+          },
+          "tags": []
         }
       ],
       "structures": [
@@ -303,9 +309,14 @@ mod tests {
           "leak_cm2": 0,
           "climb": null,
           "see_through": false,
-          "light": 0
+          "light": 0,
+          "interlock_tiles": null,
+          "supplies": null,
+          "circuit": null,
+          "unpowered_description": null
         }
       ],
+      "furniture": [],
       "item_types": [
         {
           "id": "smock",
@@ -317,19 +328,32 @@ mod tests {
           "solid_percent": 1,
           "qualities": {},
           "wear": {
-            "pockets": []
+            "slot": "body",
+            "pockets": [],
+            "air": null
           },
-          "light": 0
+          "light": 0,
+          "cell": null,
+          "power": null,
+          "canister": null
         }
       ],
-      "recipes": []
+      "recipes": [],
+      "crafts": []
     },
     "floor_items": [],
+    "furniture": {
+      "pieces": []
+    },
     "worn": [
       {
         "kind": 0,
         "material": 0,
-        "pockets": []
+        "pockets": [],
+        "charge_j": 0,
+        "cell": null,
+        "on": false,
+        "o2_ml": 0
       }
     ],
     "view": {
@@ -337,11 +361,19 @@ mod tests {
         0,
         0
       ],
+      "seen_furniture": [
+        65535,
+        65535
+      ],
       "seen_item": [
         65535,
         65535
       ]
-    }
+    },
+    "carried_kinds": [
+      0
+    ],
+    "suit_sealed": false
   }
 }"#;
 
@@ -374,7 +406,7 @@ mod tests {
                 "items" => {
                     r#"{ "items": [ { "id": "smock", "name": "smock", "description": "A smock.",
                          "glyph": "[", "material": "steel", "volume_ml": 1, "solid_percent": 1,
-                         "wear": { "pockets": [] } } ] }"#
+                         "wear": { "slot": "body", "pockets": [] } } ] }"#
                 }
                 _ => return Vec::new(),
             };
@@ -421,21 +453,27 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 18,", "");
+        let text = save_with("\"version\": 30,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
     #[test]
+    fn a_version_29_world_without_cell_compatibility_still_loads() {
+        let text = save_with(r#""version": 30"#, r#""version": 29"#);
+        assert!(load_from_str(&text).is_ok());
+    }
+
+    #[test]
     fn saves_from_other_versions_are_rejected_clearly() {
-        // A save from before structures and items could give light:
-        // exactly what an old save file on disk looks like after this
-        // build is installed.
-        let text = save_with(r#""version": 18"#, r#""version": 17"#);
+        // A save from before furniture could be a workbench: exactly what
+        // an old save file on disk looks like after this build is
+        // installed.
+        let text = save_with(r#""version": 30"#, r#""version": 28"#);
         let err = load_from_str(&text).unwrap_err();
-        assert!(matches!(err, SaveError::UnsupportedVersion { found: 17 }));
+        assert!(matches!(err, SaveError::UnsupportedVersion { found: 28 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 17, but this build only reads version 18"
+            "save file is version 28, but this build reads versions 29 and 30"
         );
     }
 

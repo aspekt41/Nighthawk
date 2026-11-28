@@ -5,7 +5,7 @@
 //! decides what an action does. That keeps this file a simple lookup that is
 //! easy to test and, later, to make remappable.
 
-use nighthawk_sim::{Action, Command, Dir, Vertical};
+use nighthawk_sim::{Action, Command, Dir, PowerAct, Vertical};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::title::MenuItem;
@@ -36,6 +36,10 @@ pub enum GameAction {
     Interact,
     /// Show what you're wearing and carrying (`i`).
     Inventory,
+    /// Show what you know how to make (`C`).
+    Crafting,
+    /// Show what you wear and what you could put on (`W`).
+    Wear,
 }
 
 /// Something the player wants on the inventory screen.
@@ -46,20 +50,152 @@ pub enum InventoryAction {
     Down,
     /// Drop the highlighted item.
     Drop,
+    /// Put the highlighted item into a container within reach.
+    PutAway,
+    /// Load a cell into the highlighted item, take its cell out, or
+    /// switch it on or off.
+    Power(PowerAct),
+    /// Look closer at the highlighted item: everything about it, and what
+    /// you can do with it (decision D62).
+    Examine,
+    /// Move the highlighted item to another of your pockets.
+    MovePocket,
+    /// Put the highlighted item on, or take it off if you're wearing it.
+    Dress,
+    /// Close the inventory, or go back from a closer look to the list.
     Close,
 }
 
+/// The inventory's letter keys, each with what it does for the help
+/// screen (decision D72). A table, not a long `match`, keeps
+/// `inventory_action` simple however many there are, and the help can't
+/// miss one.
+pub(crate) const INVENTORY_KEYS: &[(char, InventoryAction, &str)] = &[
+    ('e', InventoryAction::Examine, "look closer at it"),
+    ('d', InventoryAction::Drop, "drop it"),
+    (
+        'p',
+        InventoryAction::PutAway,
+        "put it in a locker beside you",
+    ),
+    (
+        'i',
+        InventoryAction::MovePocket,
+        "move it to another pocket",
+    ),
+    ('W', InventoryAction::Dress, "put it on or take it off"),
+    (
+        'r',
+        InventoryAction::Power(PowerAct::Reload),
+        "load a cell (or a canister) into it",
+    ),
+    (
+        'u',
+        InventoryAction::Power(PowerAct::Unload),
+        "take its cell (or canister) out",
+    ),
+    (
+        'a',
+        InventoryAction::Power(PowerAct::Switch),
+        "switch a lamp on or off",
+    ),
+    ('q', InventoryAction::Close, "close"),
+];
+
 /// The action for a key pressed on the inventory screen: up and down
-/// movement keys choose, `d` drops, Esc, `i` or `q` close.
+/// movement keys choose, Esc closes, and the letters in
+/// [`INVENTORY_KEYS`]. The letters come first, so `u` means unload here,
+/// not north-east.
 pub fn inventory_action(key: KeyEvent) -> Option<InventoryAction> {
     if !is_press(key) {
         return None;
     }
+    if key.code == KeyCode::Esc {
+        return Some(InventoryAction::Close);
+    }
+    let letter = INVENTORY_KEYS
+        .iter()
+        .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
+        .map(|&(_, action, _)| action);
+    letter.or(match direction(key) {
+        Some(Dir::North) => Some(InventoryAction::Up),
+        Some(Dir::South) => Some(InventoryAction::Down),
+        _ => None,
+    })
+}
+
+/// Something the player wants from the box shown while they're blacked
+/// out (decision D63).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlackoutAction {
+    Up,
+    Down,
+    /// Do the highlighted option.
+    Choose,
+    /// Wake up, if anything can still revive you.
+    Wake,
+    /// Save and go back to the title menu.
+    Quit,
+}
+
+/// The action for a key pressed while blacked out: up and down choose,
+/// Enter does the highlighted option, `w` wakes up and `q` quits.
+pub fn blackout_action(key: KeyEvent) -> Option<BlackoutAction> {
+    if !is_press(key) {
+        return None;
+    }
     match (key.code, direction(key)) {
-        (KeyCode::Esc | KeyCode::Char('i' | 'q'), _) => Some(InventoryAction::Close),
-        (KeyCode::Char('d'), _) => Some(InventoryAction::Drop),
-        (_, Some(Dir::North)) => Some(InventoryAction::Up),
-        (_, Some(Dir::South)) => Some(InventoryAction::Down),
+        (KeyCode::Enter, _) => Some(BlackoutAction::Choose),
+        (KeyCode::Char('w'), _) => Some(BlackoutAction::Wake),
+        (KeyCode::Char('q'), _) => Some(BlackoutAction::Quit),
+        (_, Some(Dir::North)) => Some(BlackoutAction::Up),
+        (_, Some(Dir::South)) => Some(BlackoutAction::Down),
+        _ => None,
+    }
+}
+
+/// The action for a key pressed while choosing a pocket to move an item
+/// to: up and down choose, Enter moves it, Esc, `i` or `q` cancel.
+pub fn pocket_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, 'i')
+}
+
+/// Something the player wants on a screen that's a list to choose from:
+/// the crafting and wear screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListAction {
+    /// Highlight the line above or below.
+    Up,
+    Down,
+    /// Do the highlighted line: make the craft, put on or take off.
+    Choose,
+    Close,
+}
+
+/// The action for a key pressed on the crafting screen: up and down
+/// movement keys choose, Enter makes, Esc, `C` or `q` close.
+pub fn crafting_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, 'C')
+}
+
+/// The action for a key pressed on the wear screen: up and down movement
+/// keys choose, Enter puts on or takes off, Esc, `W` or `q` close.
+pub fn wear_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, 'W')
+}
+
+/// The keys every list screen shares; `own` (the key that opened it)
+/// closes it again.
+fn list_action(key: KeyEvent, own: char) -> Option<ListAction> {
+    if !is_press(key) {
+        return None;
+    }
+    match (key.code, direction(key)) {
+        (KeyCode::Esc | KeyCode::Char('q'), _) => Some(ListAction::Close),
+        (KeyCode::Char(c), _) if c == own => Some(ListAction::Close),
+        (KeyCode::Enter, _) => Some(ListAction::Choose),
+        (_, Some(Dir::North)) => Some(ListAction::Up),
+        (_, Some(Dir::South)) => Some(ListAction::Down),
         _ => None,
     }
 }
@@ -98,7 +234,9 @@ pub fn check_action_keys(actions: &[Action]) -> Result<(), String> {
             Some("a movement key")
         } else if CURSOR_STOP_KEYS.contains(&key) {
             Some("a key that puts the cursor away")
-        } else if action.shortcut && GAME_KEYS.iter().any(|&(c, _)| c == key) {
+        } else if key == HELP_KEY {
+            Some("the help key")
+        } else if action.shortcut && GAME_KEYS.iter().any(|&(c, _, _)| c == key) {
             Some("already used while playing")
         } else {
             None
@@ -159,19 +297,38 @@ const KEYMAP: &[(KeyCode, Command)] = &[
     (KeyCode::Char('<'), Command::Climb(Vertical::Down)),
 ];
 
-/// The keys that aren't moves, while playing. `S` saves, `q` saves and
-/// returns to the menu, `Q` returns without saving. The saving keys are
-/// capitals so they're hard to hit by accident. A table, like `KEYMAP`, so
-/// adding a key is one line.
-const GAME_KEYS: &[(char, GameAction)] = &[
-    ('q', GameAction::ToTitle),
-    ('Q', GameAction::ToTitleWithoutSaving),
-    ('S', GameAction::Save),
-    ('a', GameAction::ToggleOverlay(Overlay::Air)),
-    ('t', GameAction::ToggleOverlay(Overlay::Heat)),
-    ('V', GameAction::Look),
-    ('e', GameAction::Interact),
-    ('i', GameAction::Inventory),
+/// The keys that aren't moves, while playing, each with what it does for
+/// the help screen (decision D72). `S` saves, `q` saves and returns to the
+/// menu, `Q` returns without saving. The saving keys are capitals so
+/// they're hard to hit by accident. A table, like `KEYMAP`, so adding a
+/// key is one line, and the help lists it.
+pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
+    (
+        'e',
+        GameAction::Interact,
+        "interact: open, cut, repair, take out...",
+    ),
+    ('V', GameAction::Look, "look at any tile"),
+    ('i', GameAction::Inventory, "inventory"),
+    ('C', GameAction::Crafting, "craft"),
+    ('W', GameAction::Wear, "wear: put on and take off"),
+    (
+        'a',
+        GameAction::ToggleOverlay(Overlay::Air),
+        "show or hide the air overlay",
+    ),
+    (
+        't',
+        GameAction::ToggleOverlay(Overlay::Heat),
+        "show or hide the heat overlay",
+    ),
+    ('S', GameAction::Save, "save"),
+    ('q', GameAction::ToTitle, "save and return to the menu"),
+    (
+        'Q',
+        GameAction::ToTitleWithoutSaving,
+        "return to the menu without saving",
+    ),
 ];
 
 /// The action for a key pressed while playing, if any: the game's own
@@ -186,8 +343,8 @@ pub fn game_action(key: KeyEvent, actions: &[Action]) -> Option<GameAction> {
     }
     let other = GAME_KEYS
         .iter()
-        .find(|&&(c, _)| key.code == KeyCode::Char(c))
-        .map(|&(_, action)| action);
+        .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
+        .map(|&(_, action, _)| action);
     let shortcut = || {
         action_for(key.code, actions)
             .filter(|&n| actions[usize::from(n)].shortcut)
@@ -221,7 +378,45 @@ pub fn title_action(key: KeyEvent) -> Option<TitleAction> {
 }
 
 /// The keys (besides Esc) that put the look or interact cursor away.
-const CURSOR_STOP_KEYS: [char; 3] = ['V', 'e', 'q'];
+pub(crate) const CURSOR_STOP_KEYS: [char; 3] = ['V', 'e', 'q'];
+
+/// The key that opens the help screen (decision D72), wherever you are in
+/// a game: playing, looking, or on the inventory, crafting or wear screen.
+pub(crate) const HELP_KEY: char = '?';
+
+/// Whether `key` is a press of [`HELP_KEY`].
+pub fn is_help(key: KeyEvent) -> bool {
+    is_press(key) && key.code == KeyCode::Char(HELP_KEY)
+}
+
+/// Something the player wants on the help screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpAction {
+    /// Go to the next tab (or the one before).
+    NextTab,
+    PreviousTab,
+    /// Scroll the tab up or down a line.
+    Up,
+    Down,
+    Close,
+}
+
+/// The action for a key pressed on the help screen: Tab or a right
+/// movement key goes to the next tab, Shift-Tab or a left one to the one
+/// before; up and down scroll; Esc, `q` or `?` close.
+pub fn help_action(key: KeyEvent) -> Option<HelpAction> {
+    if !is_press(key) {
+        return None;
+    }
+    match (key.code, direction(key)) {
+        (KeyCode::Esc | KeyCode::Char('q' | HELP_KEY), _) => Some(HelpAction::Close),
+        (KeyCode::Tab, _) | (_, Some(Dir::East)) => Some(HelpAction::NextTab),
+        (KeyCode::BackTab, _) | (_, Some(Dir::West)) => Some(HelpAction::PreviousTab),
+        (_, Some(Dir::North)) => Some(HelpAction::Up),
+        (_, Some(Dir::South)) => Some(HelpAction::Down),
+        _ => None,
+    }
+}
 
 /// The action for a key pressed while the cursor is up: a movement key
 /// moves it; Esc, `V`, `e` or `q` put it away; an action's key (from
@@ -439,7 +634,7 @@ mod tests {
     fn the_shipped_action_keys_are_the_agreed_ones_and_clash_with_nothing() {
         let actions = actions();
         let keys: Vec<char> = actions.iter().map(|a| a.key).collect();
-        assert_eq!(keys, vec!['o', 'c', 'x', 'r', 'g']);
+        assert_eq!(keys, vec!['o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w']);
         assert_eq!(check_action_keys(&actions), Ok(()));
     }
 
@@ -466,6 +661,29 @@ mod tests {
                 .unwrap_err()
                 .contains("already used while playing")
         );
+        assert!(with_key('?', false).unwrap_err().contains("the help key"));
+    }
+
+    #[test]
+    fn on_the_help_screen_tab_or_left_and_right_change_tabs_and_up_and_down_scroll() {
+        let cases = [
+            (KeyCode::Tab, Some(HelpAction::NextTab)),
+            (KeyCode::Char('l'), Some(HelpAction::NextTab)),
+            (KeyCode::BackTab, Some(HelpAction::PreviousTab)),
+            (KeyCode::Left, Some(HelpAction::PreviousTab)),
+            (KeyCode::Char('k'), Some(HelpAction::Up)),
+            (KeyCode::Down, Some(HelpAction::Down)),
+            (KeyCode::Esc, Some(HelpAction::Close)),
+            (KeyCode::Char('q'), Some(HelpAction::Close)),
+            (KeyCode::Char('?'), Some(HelpAction::Close)),
+            (KeyCode::Char('x'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(help_action(press(code)), action, "{code:?}");
+        }
+        assert_eq!(help_action(release(KeyCode::Esc)), None);
+        assert!(is_help(press(KeyCode::Char('?'))));
+        assert!(!is_help(release(KeyCode::Char('?'))) && !is_help(press(KeyCode::Char('/'))));
     }
 
     #[test]
@@ -550,8 +768,23 @@ mod tests {
             (KeyCode::Char('j'), Some(InventoryAction::Down)),
             (KeyCode::Down, Some(InventoryAction::Down)),
             (KeyCode::Char('d'), Some(InventoryAction::Drop)),
+            (KeyCode::Char('p'), Some(InventoryAction::PutAway)),
+            (
+                KeyCode::Char('r'),
+                Some(InventoryAction::Power(PowerAct::Reload)),
+            ),
+            (
+                KeyCode::Char('u'),
+                Some(InventoryAction::Power(PowerAct::Unload)),
+            ),
+            (
+                KeyCode::Char('a'),
+                Some(InventoryAction::Power(PowerAct::Switch)),
+            ),
             (KeyCode::Esc, Some(InventoryAction::Close)),
-            (KeyCode::Char('i'), Some(InventoryAction::Close)),
+            (KeyCode::Char('i'), Some(InventoryAction::MovePocket)),
+            (KeyCode::Char('e'), Some(InventoryAction::Examine)),
+            (KeyCode::Char('W'), Some(InventoryAction::Dress)),
             (KeyCode::Char('q'), Some(InventoryAction::Close)),
             (KeyCode::Char('l'), None),
             (KeyCode::Char('.'), None),
@@ -560,5 +793,58 @@ mod tests {
             assert_eq!(inventory_action(press(code)), action, "{code:?}");
         }
         assert_eq!(inventory_action(release(KeyCode::Char('d'))), None);
+    }
+
+    #[test]
+    fn capital_c_opens_crafting_where_up_down_choose_and_enter_makes() {
+        assert_eq!(game(press(KeyCode::Char('C'))), Some(GameAction::Crafting));
+        let cases = [
+            (KeyCode::Char('k'), Some(ListAction::Up)),
+            (KeyCode::Up, Some(ListAction::Up)),
+            (KeyCode::Char('j'), Some(ListAction::Down)),
+            (KeyCode::Down, Some(ListAction::Down)),
+            (KeyCode::Enter, Some(ListAction::Choose)),
+            (KeyCode::Esc, Some(ListAction::Close)),
+            (KeyCode::Char('C'), Some(ListAction::Close)),
+            (KeyCode::Char('q'), Some(ListAction::Close)),
+            (KeyCode::Char('l'), None),
+            (KeyCode::Char('d'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(crafting_action(press(code)), action, "{code:?}");
+        }
+        assert_eq!(crafting_action(release(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn blacked_out_you_choose_with_the_movement_keys_and_enter_or_w_and_q() {
+        let cases = [
+            (KeyCode::Char('k'), Some(BlackoutAction::Up)),
+            (KeyCode::Down, Some(BlackoutAction::Down)),
+            (KeyCode::Enter, Some(BlackoutAction::Choose)),
+            (KeyCode::Char('w'), Some(BlackoutAction::Wake)),
+            (KeyCode::Char('q'), Some(BlackoutAction::Quit)),
+            (KeyCode::Esc, None),
+            (KeyCode::Char('l'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(blackout_action(press(code)), action, "{code:?}");
+        }
+        assert_eq!(blackout_action(release(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn capital_w_opens_the_wear_screen_which_w_also_closes() {
+        assert_eq!(game(press(KeyCode::Char('W'))), Some(GameAction::Wear));
+        assert_eq!(
+            wear_action(press(KeyCode::Char('W'))),
+            Some(ListAction::Close)
+        );
+        assert_eq!(wear_action(press(KeyCode::Char('C'))), None);
+        assert_eq!(wear_action(press(KeyCode::Enter)), Some(ListAction::Choose));
+        assert_eq!(
+            wear_action(press(KeyCode::Char('j'))),
+            Some(ListAction::Down)
+        );
     }
 }

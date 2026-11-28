@@ -16,13 +16,16 @@ the files in its folder. Mistakes name the folder and the file, for example
 `data/structures: invalid structures file doors.json: missing field "name"`.
 
 The folders load in this order, and each may refer to the ones before it:
-`qualities`, `actions`, `materials`, `structures`, `items`, `recipes`.
+`qualities`, `actions`, `materials`, `structures`, `furniture`, `items`,
+`recipes`, `crafts`.
 
 Every tile on a map is a **structure** (what it is: a bulkhead, a door)
-made of a **material** (what it's made of: steel, Nanocarbon Alloy).
+made of a **material** (what it's made of: steel, Nanocarbon Alloy). A tile
+can also have a piece of **furniture** standing on it (a bunk, a stasis
+chamber), which may cover several tiles.
 
 **Everything about a thing is here, not in Rust** (decision D43): which
-structures, materials, items, tool qualities, actions and recipes exist,
+structures, furniture, materials, items, tool qualities, actions and recipes exist,
 what they're called, what keys do what, how long things take and what the
 log says. The game's code only knows what each *field* means. See [How to
 add things](#how-to-add-things) for worked examples.
@@ -48,7 +51,11 @@ What tools can do (decision D9). A tool has a quality at a level from 1 to
 10 (`LASER 1` is a small laser cutter), and actions ask for a quality at a
 level, never for a particular tool, so there can be many ways to get one.
 Materials and items may only name qualities listed here. There may be none
-at all.
+at all. Shipped: `LASER` (the laser cutter), `SCREW` (the screwdriver),
+`CUT` (the shiv, and at 2 the knife), `HAMMER` (a makeshift hammer),
+`PRY` (a pry bar), `WRENCH` (a wrench), `SAW` (a hacksaw), `SOLDER` (a
+soldering iron) and `WELD` (a welding torch); all but the first two are
+made, not found (decisions D60, D70).
 
 ```json
 {
@@ -91,9 +98,9 @@ usually following a recipe (below). The menu lists actions in file order.
 | `clear_line` | Optional. Something solid on the straight line to the tile blocks it (a laser). |
 | `on_own_tile` | Optional. It can be done to the tile you stand on (picking up). Otherwise you're told to step out first. |
 | `clear_of_items` | Optional. Items lying on the tile block it (they'd end up inside a repair). |
-| `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` to cut). A material that lists none can't have it done at all. |
-| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or the built-in `pick_up`. (Opening and closing doors are recipes: `recipes/doors.json`.) |
-| `seconds` | Only for built-in effects: how long it takes (for picking up, per item). A recipe action takes its time from the recipe. |
+| `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` or `SAW 2` to cut). A material that lists none can't have it done at all. |
+| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) |
+| `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe. |
 | `done` | Only for recipe actions, and required: the log line when it's done. `{was}` is the structure's name before, `{now}` after: "You cut through the {was}." |
 | `on_bump` | Optional. Walking into a solid tile does this action, if it can be done there (walking into a shut door opens it). |
 | `shortcut` | Optional. Its key also works while playing, followed by a direction (`c` then `l` closes the door to the east). It may not be a key the game already uses while playing (`a t V e i S q Q`). |
@@ -130,7 +137,8 @@ Each material has real physical properties, in whole numbers:
 | `specific_heat` | J/(kg·K) |
 | `thermal_conductivity` | **mW**/(m·K), thousandths of a W/(m·K), so insulators like cotton (40) aren't rounded to zero. Steel is 45000. |
 | `hardness` | Vickers hardness (HV); 0 for soft things like fabric. |
-| `worked_by` | Optional. For each action with `tool_from_material`, the tool qualities that can do it to this material and the level each needs (1 to 10); any one is enough. `{ "cut": { "LASER": 2 } }`: cutting it needs `LASER 2`. Leave an action out and nothing can do it to this material. Actions must be from `actions/`, qualities from `qualities/`. |
+| `worked_by` | Optional. For each action with `tool_from_material`, the tool qualities that can do it to this material and the level each needs (1 to 10); any one is enough. `{ "cut": { "LASER": 2 } }`: cutting it needs `LASER 2`; aluminium alloy's `{ "cut": { "LASER": 1, "SAW": 2 } }` lets a laser cutter or a hacksaw cut it. Leave an action out and nothing can do it to this material. Actions must be from `actions/`, qualities from `qualities/`. |
+| `tags` | Optional. What kind of stuff it is, like `["metal"]`. A recipe can ask for items of a material with a tag (`"tag"` in `uses`): hull patches take metal scrap, so Scrap (Bone) won't do. Shipped tags: `metal` (steel, aluminium, nanocarbon, copper), `rigid` (the metals, glass and bone: anything that holds an edge), `ductile` (copper and aluminium, soft enough to draw into wire), `fabric` (cotton, polyester), `plastic` (polyester), `organic` (bone), `glass`. |
 
 Mistakes are reported precisely: a duplicate id, or a level out of range.
 
@@ -166,20 +174,64 @@ other change.
 | `climb` | Optional. A ladder: `"up"` to the deck above or `"down"` to the one below (see [Stairs](#stairs)). Walkable structures only. |
 | `see_through` | Optional. You can see through it though it's solid, like a window. Left out, solid structures block sight. Walkable structures never block it, so it's for solid ones only. |
 | `light` | Optional. It gives light, reaching this many tiles (1 to 20) in a circle, with walls casting shadows; the emergency lights reach 10. Without light the ship is dark: you see only the tiles right around you. A light set into a wall shines out of every side of it. |
+| `interlock_tiles` | Optional, solid structures only. A pressure door's breach interlock: it won't open while the space on one side is venting to space and the space on another side holds more than this many tiles of air, so only a small sealed airlock can open onto a breach. An airlock cycles: if the door is held only because another open door in the spaces on either side of it could shut (some recipe turns it into a door with `interlock_tiles`, and nothing is in its way), opening this one shuts that one first, by its own closing recipe. Look mode shows such a door's gauges, the air on each side. The airlock doors use 4. |
+| `supplies` | Optional. The circuit it feeds while it stands, like `"emergency"`: it's a running power source, like a working generator. Until the power network (M3) a circuit is only a name: anything supplying it powers everything on it, anywhere on the ship. |
+| `circuit` | Optional. The circuit it's on: its `light` shines only while something feeds that circuit, and it's drawn dark grey while nothing does. Some structure must supply the circuit (a typo is a load error); a structure can't both feed a circuit and be on one. |
+| `unpowered_description` | Optional, only with `circuit`. What look mode says about it while its circuit has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
 | `material` | The material it's made of, unless a map legend says otherwise. |
 | `colour` | Optional. Draw it in this colour (same names as materials). Otherwise ladders are cyan, leaks red (bold from 100 cm²), floor dark grey, and solid structures their material's colour. Doors are `light_red`; a damaged door is `red`. |
 
+## Furniture (`furniture/*.json`)
+
+Things that stand on the floor: stasis chambers, bunks, tables, chairs,
+lockers. Furniture is its own layer on top of a tile's structure, so the
+deck plating is still there underneath. A piece can cover more than one
+tile, and it's still one thing: a stasis chamber is two tiles long.
+
+```json
+{ "furniture": [
+  { "id": "stasis_chamber", "name": "stasis chamber",
+    "description": "A coffin-sized pod of steel and scratched glass...",
+    "glyph": "0", "material": "steel", "colour": "cyan", "size": [2, 1] } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | How map legends refer to it. |
+| `name`, `description` | Shown in look mode and in messages ("You bump into the stasis chamber."). |
+| `glyph` | The character drawn on every tile it covers. |
+| `material` | What it's mostly made of. |
+| `colour` | Optional. Draw it in this colour (same names as materials) instead of its material's. |
+| `size` | Optional. Its width and height in tiles, 1 to 4 each, as it stands unturned: `[2, 1]` is two across and one down. Default `[1, 1]`. A map can turn a piece a quarter (see `turned` under [Maps](#maps-mapsjson)), which swaps them. |
+| `walkable` | Optional. You can walk through it, like a chair. Left out, it's in the way: walking into it bumps it. Air always flows past furniture. |
+| `blocks_sight` | Optional. It's tall enough to hide what's behind it (and to cast a shadow), like a locker. Left out, you can see over it. |
+| `holds_ml` | Optional. It's a container holding this many millilitres, like a locker (60000, 60 L). Maps can put items inside it (`contents`, under [Maps](#maps-mapsjson)), look mode lists what's inside, and the `take_out` action (`t` in the interact menu) takes them out into your pockets; `p` on the inventory screen puts things back in while it has room. What's inside one within reach (beside you) counts for recipes and crafts, tools included, as if it were in your pockets. Left out, it holds nothing. |
+| `charges_w` | Optional. It charges power cells put in it at this many watts, like the charging port in your own stasis chamber (100 W): each second, the first cell inside that isn't full, on its own or in something that runs on one, gains that many joules. Needs `holds_ml`. Left out, it charges nothing. |
+| `revives` | Optional. It's a lifepod, like your own stasis chamber: after blacking out you come to on the first free tile around the first piece that does, and while you stand beside one its emergency air and heat keep your breath and warmth from falling (decisions D15, D63). Left out, it doesn't. |
+| `crafting_speed_percent` | Optional. It's a workbench: while it's within reach (beside you), crafts go at this percentage of their normal speed, 101 to 1000, like the ship's workbench (200, so every craft takes half its time, rounded up). The best one in reach counts; they don't add up. The shorter time is also how long a powered tool works, and so the charge it draws. Left out, it doesn't help. |
+| `refills_ml_per_s` | Optional. It refills oxygen canisters at this many millilitres a second, like your stasis chamber's emergency oxygen line (20): each second, the first canister inside it that isn't full (on its own or in a suit), and the canister of a sealed suit you wear while you stand beside it. Left out, it refills nothing. |
+
+A game may have no furniture at all; the folder must still exist.
+
 ## Recipes (`recipes/*.json`)
 
-How one structure becomes another. The interact menu offers an action on a
-tile only when a recipe for it exists.
+How one structure becomes another, or how a piece of furniture is taken
+away (smashed or dismantled) for what it's made of. The interact menu offers
+an action on a tile only when a recipe for it exists: for the furniture
+standing there first, then for the structure.
 
 ```json
 {
   "recipes": [
     { "id": "cut_door", "action": "cut", "from": "door", "to": "damaged_door", "seconds": 120 },
     { "id": "patch_hull_crack", "action": "repair", "from": "hull_crack", "to": "hull_plating",
-      "seconds": 60, "uses": [ { "item": "scrap", "count": 1 } ], "material": "from_used" }
+      "seconds": 60, "uses": [ { "item": "scrap", "count": 1, "tag": "metal" } ],
+      "material": "from_used" },
+    { "id": "smash_chair", "action": "smash", "furniture": "chair", "seconds": 15,
+      "gives": [ { "item": "scrap", "material": "aluminium_alloy", "count": [0, 2] } ] },
+    { "id": "dismantle_chair", "action": "dismantle", "furniture": "chair", "seconds": 30,
+      "needs": { "SCREW": 1 },
+      "gives": [ { "item": "scrap", "material": "aluminium_alloy", "count": 2 } ] }
   ]
 }
 ```
@@ -187,18 +239,50 @@ tile only when a recipe for it exists.
 | Field | Meaning |
 |---|---|
 | `id` | Unique across all recipe files. |
-| `action` | The action that follows it, from `actions/`; its effect must be `recipe`. The action's rules (reach, line, tools from the material…) apply. Today: `cut` and `repair`. |
-| `from` | The structure it acts on. Only one recipe per action per structure. |
+| `action` | The action that follows it, from `actions/`; its effect must be `recipe`. The action's rules (reach, line, tools from the material…) apply. Today: `open`, `close`, `cut`, `repair`, `smash` and `dismantle`. |
+| `from` | The structure it acts on, with `to`. Only one recipe per action per structure. |
 | `to` | The structure it becomes. |
+| `furniture` | Instead of `from` and `to`: the kind of furniture it acts on, which it takes away (every tile of it); anything inside spills on the floor. Only one recipe per action per kind of furniture. |
 | `seconds` | How long it takes (at least 1). If the player blacks out partway, nothing changes and nothing is used. |
-| `uses` | Optional. Items it uses up from your pockets, as `{ "item": id, "count": n }` (n at least 1). The menu shows them ("Repair: 1 scrap") and says if you're short. |
-| `material` | Optional. `kept` (the default): the tile keeps its material. `from_used`: it becomes the material of the first item used (steel scrap makes a steel patch); needs `uses`. |
+| `uses` | Optional. Items it uses up from your pockets, then from containers within reach, as `{ "item": id, "count": n }` (n at least 1), and optionally `"tag"`: only items of a material with that tag count and get used. The menu shows them ("Repair: 1 metal scrap") and says if you're short. |
+| `gives` | Optional. Items it leaves on the floor where the work was done (at your feet if the result is solid), as `{ "item": id, "material": id, "count": n }`: the material is optional (the item's own), and the count is a number or `[least, most]`, a range rolled each time (from the game's seed, so a replay rolls the same). Smashing gives ranges; dismantling gives everything. |
+| `material` | Optional. `kept` (the default): the tile keeps its material. `from_used`: it becomes the material of the first item used (steel scrap makes a steel patch); needs `uses`, and a structure. |
 | `needs` | Optional. Tool levels it needs, all of them, like `{ "WELD": 1 }`, whatever the material. Qualities from `qualities/`. |
+
+## Crafts (`crafts/*.json`)
+
+How to make items from items in your pockets or in containers within
+reach (a locker beside you), on the crafting screen
+(`C`). You know a craft once you've carried every kind of item it uses at
+some time: pick up your first scrap and the shiv comes to mind.
+
+```json
+{ "crafts": [
+  { "id": "shiv", "makes": "shiv", "material": "from_used", "seconds": 300,
+    "uses": [ { "item": "scrap", "count": 1, "tag": "rigid" } ] },
+  { "id": "rags", "makes": "rag", "count": 2, "material": "from_used", "seconds": 60,
+    "uses": [ { "item": "scrap", "count": 1, "tag": "fabric" } ], "needs": { "CUT": 1 } } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique across all craft files. |
+| `makes` | The item it makes, from `items/`. |
+| `count` | Optional. How many it makes (at least 1). Default 1. |
+| `material` | Optional. `own` (the default): the made item's own material. `from_used`: the material of the first item used, so bone scrap makes a bone shiv; needs `uses`. |
+| `uses` | Optional. Items it uses up from your pockets first, then from containers within reach, written as in recipes, each optionally with a `tag` (only items of a material with it count). Carrying every kind listed here, once, is what teaches you the craft; a craft that uses nothing is always known. |
+| `needs` | Optional. Tool levels it needs, all of them, like `{ "CUT": 1 }`, from anything you carry or have in a container within reach. |
+| `seconds` | How long it takes (at least 1). Blacking out partway makes nothing and uses nothing. |
+
+What you make goes into your pockets, or falls at your feet if there's no
+room. The screen lists every craft you know, with what it uses and how
+long it takes, greyed with the reason if you can't make it yet ("needs
+CUT 1", "needs 1 rigid scrap").
 
 ## Items (`items/*.json`)
 
 Things you can pick up, carry and wear, grouped by kind (`clothing.json`,
-`tools.json`, `salvage.json`). An item is an item type made of a material;
+`tools.json`, `salvage.json`, `power.json`). An item is an item type made of a material;
 its weight is worked out: volume × the material's density × how solid it
 is, plus whatever is in its pockets.
 
@@ -208,10 +292,14 @@ is, plus whatever is in its pockets.
     { "id": "basic_laser_cutter", "name": "basic laser cutter",
       "description": "A handheld fibre-laser cutter, about a kilowatt.",
       "glyph": "(", "material": "aluminium_alloy",
-      "volume_ml": 800, "solid_percent": 50, "qualities": { "LASER": 1 } },
+      "volume_ml": 800, "solid_percent": 50, "qualities": { "LASER": 1 },
+      "power": { "watts": 1000, "cell": "power_cell" } },
+    { "id": "power_cell", "name": "power cell", "description": "A lithium cell.",
+      "glyph": "&", "material": "aluminium_alloy", "volume_ml": 150, "solid_percent": 80,
+      "cell": { "capacity_kj": 300 } },
     { "id": "jumpsuit", "name": "jumpsuit", "description": "A crew jumpsuit.",
       "glyph": "[", "material": "cotton_fabric", "volume_ml": 2000, "solid_percent": 30,
-      "wear": { "pockets": [
+      "wear": { "slot": "body", "pockets": [
         { "name": "left hip pocket", "volume_ml": 1000, "max_mass_g": 2500 } ] } }
   ]
 }
@@ -226,8 +314,11 @@ is, plus whatever is in its pockets.
 | `volume_ml` | How much room it takes, in millilitres (above 0). |
 | `solid_percent` | How much of that volume is solid material, 1 to 100: 100 for a lump of scrap, 50 for a tool full of air and wiring. |
 | `qualities` | Optional. Tool qualities it has, levels 1 to 10, like `{ "LASER": 1 }`. Each must be a quality from `qualities/`. |
-| `wear` | Optional. Makes it wearable; `pockets` lists what it gives you to carry things in, each with a `name`, a `volume_ml` and a `max_mass_g`. |
-| `light` | Optional. It gives light, reaching this many tiles (1 to 20): around it where it lies, or around you when you wear or carry it (the brightest thing you have counts). The hand lamp reaches 4. |
+| `wear` | Optional. Makes it wearable: `slot` is where it goes (`"body"`, `"feet"`, `"back"`; any name), and you wear one thing in each slot, so boots replace shoes; `pockets` lists what it gives you to carry things in, each with a `name`, a `volume_ml` and a `max_mass_g` (a sling pack's is 8 L). You put things on and take them off on the wear screen (`W`), from your pockets, the floor beside you or a locker beside you. `air`, optional, makes it a sealed suit: `canister` names the oxygen canister it takes and `ml_per_s` (at least 1) is what it uses each second you can't breathe the air around you; in air you can breathe it uses nothing. The canister goes in the same slot a tool's cell would, so a sealed suit can't also take a cell, and `r`/`u` load and take out its canister, even while you wear it. The rescue suit uses 36 ml a second. |
+| `light` | Optional. It gives light, reaching this many tiles (1 to 20): around it where it lies, or around you when you wear or carry it (the brightest thing you have counts). The hand lamp reaches 4. With `power`, only while it's switched on (`a` on the inventory screen) and its cell isn't flat. |
+| `cell` | Optional. Makes it a power cell holding `capacity_kj` kilojoules when full (1 to 4000). Each cell keeps its own charge, in joules. A replacement cell may also specify `fits`, the ID of the standard cell whose slots it fits. |
+| `power` | Optional. It runs on a power cell: `cell` names the cell item it takes, and `watts` (at least 1) is what it draws. A light draws it every second it's on, and goes out, switched off, when its cell runs flat. A tool draws it for every second of work it does: a recipe or craft that needs one of its qualities takes the recipe's `seconds` × `watts` joules from its cell, and the tool only counts if its cell holds that much ("The basic laser cutter's cell is too low for that"). A tool that needs no cell is used first. `r` on the inventory screen loads the fullest cell you carry, `u` takes it out. Not both `cell` and `power`. |
+| `canister` | Optional. Makes it an oxygen canister holding `capacity_ml` millilitres of oxygen at normal pressure when full (1 to 100,000). Each canister keeps its own `o2_ml`. Not with `cell` or `power`. The oxygen canister holds 8 L: 3 min 42 s in the rescue suit. |
 
 ## Maps (`maps/*.json`)
 
@@ -259,8 +350,12 @@ once, and the legend says what it stands on (something walkable).
 | `id` | Must match the file name (`closet.json` → `"closet"`) |
 | `name` | Shown as the map panel's title |
 | `legend` | One character → a structure's id, made of the structure's own material: `"#": "bulkhead"`. Or an object, to give it another material or lay items on it: `"H": { "structure": "bulkhead", "material": "nanocarbon_alloy" }`. An open door is its own structure: `"'": "door_open"`. Mistakes name the character: an unknown structure or material, or `@` standing on something solid. |
-| `legend[].items` | Optional, in the object form: items lying on that tile, like `"s": { "structure": "deck_plating", "items": [ { "item": "scrap", "count": 4 } ] }`. Each entry is an `item`, optionally a `material` other than its own, and a `count` (default 1). Items need a walkable tile. |
-| `player_wears` | Optional. What the player starts out wearing, as a list of items like `[ { "item": "jumpsuit" } ]`. Everything in it must be wearable. |
+| `legend[].items` | Optional, in the object form: items lying on that tile, like `"s": { "structure": "deck_plating", "items": [ { "item": "scrap", "count": 4 } ] }`. Each entry is an `item`, optionally a `material` other than its own (`"material": "bone"` makes Scrap (Bone)), a `count` (default 1), and, for power, a `charge_percent` (0 to 100): a cell's or a canister's charge (full without one), or for something that runs on a cell or breathes from a canister, a new one that full in its slot (with none, it comes without). Items need a walkable tile. |
+| `legend[].furniture` | Optional, in the object form: furniture standing on that tile, like `"C": { "structure": "deck_plating", "furniture": "stasis_chamber" }`. Draw **every tile the furniture covers** with that character: `CC` is one chamber two tiles long, and `CCCC` is two side by side. The loader cuts the drawing into pieces in reading order (the first tile of a piece it meets is its top-left), and a drawing that doesn't fit says where, like `deck 0, row 1, column 22: the stasis_chamber 'C' starting here also needs row 1, column 23 drawn as 'C'`. Furniture needs a walkable structure under it, and `@` can only stand on furniture you can walk through. |
+| `legend[].turned` | Optional, with `furniture`: turns it a quarter, swapping its width and height, so a chamber two tiles across runs two tiles down: `"c": { "structure": "deck_plating", "furniture": "stasis_chamber", "turned": true }`. |
+| `legend[].contents` | Optional, with `furniture` that holds things (`holds_ml`): items inside it, written like `items`: `"G": { "structure": "deck_plating", "furniture": "locker", "contents": [ { "item": "hand_lamp" } ] }`. Every piece drawn with that character gets its own. They must fit: `legend entry 'G': its contents take 900 ml, but a crate holds 0 ml`. |
+| `player_wears` | Optional. What the player starts out wearing, as a list of items like `[ { "item": "jumpsuit" }, { "item": "deck_shoes" } ]`. Everything in it must be wearable, and no two in the same slot. |
+| `intro` | Optional. The lines the log opens with when a new game starts on this map, like `[ "Emergency power offline. Generator access passage losing pressure." ]`. Each should fit the 78-column log. |
 | `decks` | Listed bottom to top: the first is deck 0. All decks must be the same size. |
 | `decks[].name` | Optional. Shown as the map panel's title on that deck. Without it the deck is "Deck 0", "Deck 1" and so on. |
 | `decks[].pressure` | Optional. The deck's starting air pressure as a percentage of normal ship air (101.3 kPa: 21% O2, 79% N2, a trace of CO2), from 0 (vacuum) to 200. Default 100. Each second, air evens out across every connected open space (joined by open floor, open doors and ladders), so a deck at 60% next to a full one shares their air as soon as time passes. |
@@ -317,45 +412,47 @@ because the `open` action is `on_bump`; `c` closes it; and it can be cut
 open, needing `LASER 2`, because the `cut` action takes its level from the
 material, steel.
 
-### A new tool, verb and recipe: welding
+### A new tool, verb and recipe: riveting
 
 What the proof test `crates/nighthawk-sim/tests/new_content.rs` adds: one
 entry in each of four folders. A quality, what a tool can do (in
 `qualities/`):
 
 ```json
-{ "id": "WELD", "name": "welding", "description": "Joining metal with heat." }
+{ "id": "RIVET", "name": "riveting", "description": "Joining plates with rivets." }
 ```
 
 A tool that does it (in `items/`):
 
 ```json
-{ "id": "welding_torch", "name": "welding torch", "description": "A small gas torch.",
+{ "id": "rivet_gun", "name": "rivet gun", "description": "A pneumatic rivet gun.",
   "glyph": "!", "material": "steel", "volume_ml": 300, "solid_percent": 50,
-  "qualities": { "WELD": 1 } }
+  "qualities": { "RIVET": 1 } }
 ```
 
 The verb, with its key and rules (in `actions/`):
 
 ```json
-{ "id": "weld", "name": "Weld", "key": "w", "reach": 1, "clear_of_items": true,
-  "done": "You weld the {was} shut." }
+{ "id": "rivet", "name": "Rivet", "key": "z", "reach": 1, "clear_of_items": true,
+  "done": "You rivet the {was} shut." }
 ```
 
 And what it does to what (in `recipes/`):
 
 ```json
-{ "id": "weld_hull_crack", "action": "weld", "from": "hull_crack", "to": "hull_plating",
-  "seconds": 90, "needs": { "WELD": 1 }, "uses": [ { "item": "scrap", "count": 1 } ],
+{ "id": "rivet_hull_crack", "action": "rivet", "from": "hull_crack", "to": "hull_plating",
+  "seconds": 90, "needs": { "RIVET": 1 }, "uses": [ { "item": "scrap", "count": 1 } ],
   "material": "from_used" }
 ```
 
-The interact menu then offers `w  Weld: 1 scrap` on every hull crack,
-greyed with "needs WELD 1" until you carry the torch.
+The interact menu then offers `z  Rivet: 1 scrap` on every hull crack,
+greyed with "needs RIVET 1" until you carry the rivet gun. The shipped
+`weld` action (`data/actions/basic.json`, `data/recipes/repairs.json`)
+is built the same way.
 
 ### A new kind of tile
 
 A floor grate is a walkable structure; a weak, leaky panel is a solid one
 with a `leak_cm2`; a ceiling lamp over a walkway is a walkable one with a
 `light`. Properties are all there is to a tile's simulation:
-`walkable`, `leak_cm2`, `climb`, `see_through` and `light` (see [Structures](#structures-structuresjson)).
+`walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies` and `circuit` (see [Structures](#structures-structuresjson)).

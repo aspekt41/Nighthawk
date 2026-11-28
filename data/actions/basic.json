@@ -42,6 +42,43 @@
       "on_own_tile": true,
       "effect": "pick_up",
       "seconds": 2
+    },
+    {
+      "id": "take_out",
+      "name": "Take out",
+      "key": "t",
+      "reach": 1,
+      "effect": "take_out",
+      "seconds": 2
+    },
+    {
+      "id": "smash",
+      "name": "Smash",
+      "key": "s",
+      "reach": 1,
+      "done": "You smash the {was} to pieces."
+    },
+    {
+      "id": "dismantle",
+      "name": "Dismantle",
+      "key": "d",
+      "reach": 1,
+      "done": "You take the {was} apart."
+    },
+    {
+      "id": "pry",
+      "name": "Pry open",
+      "key": "p",
+      "reach": 1,
+      "done": "You lever the {was} open."
+    },
+    {
+      "id": "weld",
+      "name": "Weld",
+      "key": "w",
+      "reach": 1,
+      "clear_of_items": true,
+      "done": "You weld the {was} shut."
     }
   ]
 }

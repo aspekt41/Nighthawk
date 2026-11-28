@@ -1,0 +1,39 @@
+{
+  "$schema": "../schema/items.schema.json",
+  "items": [
+    {
+      "id": "power_cell",
+      "name": "power cell",
+      "description": "A fist-sized lithium cell in a dented aluminium case, the kind that slots into ship tools. Full, it holds 300 kJ: two minutes of laser cutting, or hours of light.",
+      "glyph": "&",
+      "material": "aluminium_alloy",
+      "volume_ml": 150,
+      "solid_percent": 80,
+      "cell": {
+        "capacity_kj": 300
+      }
+    },
+    {
+      "id": "fuse",
+      "name": "fuse",
+      "description": "A spare main fuse for the emergency generator: a heavy ceramic cartridge with brass end caps, still sealed in its wrapper.",
+      "glyph": "!",
+      "material": "ceramic",
+      "volume_ml": 50,
+      "solid_percent": 60
+    },
+    {
+      "id": "makeshift_cell",
+      "name": "makeshift cell",
+      "description": "Battery paste packed between foil and taped shut: a lumpy cell that fits ship tools and holds a fifth of a proper one. It comes empty; charge it in your stasis chamber.",
+      "glyph": "&",
+      "material": "aluminium_alloy",
+      "volume_ml": 200,
+      "solid_percent": 70,
+      "cell": {
+        "capacity_kj": 60,
+        "fits": "power_cell"
+      }
+    }
+  ]
+}

@@ -6,15 +6,20 @@
 //! of it can be tested directly.
 
 use nighthawk_sim::{
-    ActionOption, Blocked, Cause, Command, DateTime, LoadedMap, Pos, World, options_at,
+    ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Place, Pos, World,
+    options_at,
 };
 use ratatui::crossterm::event::KeyEvent;
 
-use crate::keys::{self, CursorAction, GameAction, InventoryAction, TitleAction};
+use crate::help::{self, HelpContext, HelpView};
+use crate::keys::{
+    self, BlackoutAction, CursorAction, GameAction, HelpAction, InventoryAction, ListAction,
+    TitleAction,
+};
 use crate::saves::SaveSlot;
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
-use crate::ui::{Cursor, CursorMode, Overlay};
+use crate::ui::{self, BlackoutOption, Cursor, CursorMode, InvEntry, InventoryMode, Overlay};
 
 /// How many log lines to keep. The log panel shows as many as fit.
 pub const LOG_LIMIT: usize = 100;
@@ -30,6 +35,16 @@ pub enum Screen {
     Playing(Box<World>),
 }
 
+/// A question the game is waiting for a direction key to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// Which way to do action number `.0`, after its shortcut key.
+    Action(u16),
+    /// Which container to put the carried item at `.0` in, when more than
+    /// one is within reach.
+    PutAway(ItemPath),
+}
+
 pub struct App {
     pub screen: Screen,
     /// The message log of the current game.
@@ -43,9 +58,10 @@ pub struct App {
     /// Picks the seed for a new game. In the real game it reads the clock;
     /// tests pass a function that returns a fixed number.
     new_seed: fn() -> u64,
-    /// After a shortcut key (`c` to close a door), the number of its
-    /// action, while the game waits for a direction to do it in.
-    asking_direction: Option<u16>,
+    /// What the game is asking a direction for, if anything: after a
+    /// shortcut key (`c` to close a door), or which container to put
+    /// something in.
+    asking_direction: Option<Asking>,
     /// Which overlay the map shows, if any. A view setting, not part of
     /// the game, so it isn't saved.
     pub overlay: Option<Overlay>,
@@ -55,6 +71,22 @@ pub struct App {
     /// While the inventory screen is open (`i`), which carried item is
     /// highlighted, counting from 0.
     pub inventory: Option<usize>,
+    /// Whether the inventory shows its list, a closer look at the
+    /// highlighted line, or the pocket chooser.
+    pub inventory_mode: InventoryMode,
+    /// While the crafting screen is open (`C`), which of the crafts you
+    /// know is highlighted.
+    pub crafting: Option<usize>,
+    /// While the wear screen is open (`W`), which line is highlighted
+    /// (see [`ui::wear_entries`]).
+    pub wearing: Option<usize>,
+    /// While you're blacked out, which option of the box is highlighted
+    /// (see [`ui::blackout_options`]).
+    pub blackout: usize,
+    /// While the help screen is open (`?`), its tab and scroll, and where
+    /// you opened it from. What was open underneath stays open, for when
+    /// the help closes.
+    pub help: Option<HelpView>,
 }
 
 impl App {
@@ -77,6 +109,11 @@ impl App {
             overlay: None,
             cursor: None,
             inventory: None,
+            inventory_mode: InventoryMode::List,
+            crafting: None,
+            wearing: None,
+            blackout: 0,
+            help: None,
         };
         match seed {
             Some(seed) => app.start_new_game(seed),
@@ -88,23 +125,7 @@ impl App {
     /// Reacts to a key press on whichever screen is showing.
     pub fn handle_key(&mut self, key: KeyEvent) {
         // Releases and repeats never count, so they can't answer a question.
-        if !keys::is_press(key) {
-            return;
-        }
-        if let Some(action) = self.asking_direction {
-            self.answer_direction(key, action);
-            return;
-        }
-        if self.inventory.is_some() {
-            if let Some(action) = keys::inventory_action(key) {
-                self.on_inventory(action);
-            }
-            return;
-        }
-        if self.cursor.is_some() {
-            if let Some(action) = keys::cursor_action(key, self.actions()) {
-                self.on_cursor(action);
-            }
+        if !keys::is_press(key) || self.on_open_screen(key) {
             return;
         }
         match self.screen {
@@ -119,6 +140,129 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Sends `key` to whatever is open over the game, if anything: a
+    /// question waiting for a direction, the inventory or crafting screen,
+    /// or a cursor. Returns whether something was open, and so took the
+    /// key (even a key it does nothing with).
+    fn on_open_screen(&mut self, key: KeyEvent) -> bool {
+        // `||` stops at the first that takes the key, so they're tried in
+        // order: the blacked-out box first, since it takes every key.
+        self.on_blackout_key(key)
+            || self.on_question_key(key)
+            || self.on_help_key(key)
+            || self.on_list_screen_key(key)
+            || self.on_cursor_key(key)
+    }
+
+    /// A key for the help screen, if it's open, or `?` to open it in a
+    /// game (decision D72). Returns whether the help took the key.
+    fn on_help_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(help) = self.help {
+            if let Some(action) = keys::help_action(key) {
+                self.on_help(help, action);
+            }
+            return true;
+        }
+        let playing = matches!(self.screen, Screen::Playing(_));
+        if !(playing && keys::is_help(key)) {
+            return false;
+        }
+        self.help = Some(HelpView::new(self.help_context()));
+        true
+    }
+
+    /// Where you are, for the help's Keys tab: the screen or cursor
+    /// that's open, else playing.
+    fn help_context(&self) -> HelpContext {
+        let cursor = self.cursor.map(|c| c.mode);
+        if self.inventory.is_some() {
+            HelpContext::Inventory
+        } else if self.crafting.is_some() {
+            HelpContext::Crafting
+        } else if self.wearing.is_some() {
+            HelpContext::Wearing
+        } else if cursor == Some(CursorMode::Look) {
+            HelpContext::Looking
+        } else if cursor == Some(CursorMode::Interact) {
+            HelpContext::Interacting
+        } else {
+            HelpContext::Playing
+        }
+    }
+
+    /// Changes the help's tab or scroll, or closes it, back to whatever
+    /// was open before. A new tab starts at its top; scrolling stops at
+    /// the tab's last line.
+    fn on_help(&mut self, help: HelpView, action: HelpAction) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let last = help::last_scroll(world, help);
+        let tab = |tab| {
+            Some(HelpView {
+                tab,
+                scroll: 0,
+                ..help
+            })
+        };
+        let scroll = |scroll: u16| Some(HelpView { scroll, ..help });
+        self.help = match action {
+            HelpAction::Close => None,
+            // With two tabs, the one before is the one after.
+            HelpAction::NextTab | HelpAction::PreviousTab => tab(help.tab.next()),
+            HelpAction::Up => scroll(help.scroll.saturating_sub(1)),
+            HelpAction::Down => scroll((help.scroll + 1).min(last)),
+        };
+    }
+
+    /// While you're blacked out, the box asking to wake up or quit takes
+    /// every key. Returns whether it's up.
+    fn on_blackout_key(&mut self, key: KeyEvent) -> bool {
+        let out_cold = matches!(&self.screen, Screen::Playing(world) if !world.is_conscious());
+        if out_cold && let Some(action) = keys::blackout_action(key) {
+            self.on_blackout(action);
+        }
+        out_cold
+    }
+
+    /// The key that answers a question waiting for a direction, if one is.
+    fn on_question_key(&mut self, key: KeyEvent) -> bool {
+        let Some(asking) = self.asking_direction else {
+            return false;
+        };
+        self.answer_direction(key, asking);
+        true
+    }
+
+    /// A key for the inventory, crafting or wear screen, whichever is open.
+    fn on_list_screen_key(&mut self, key: KeyEvent) -> bool {
+        if self.inventory.is_some() {
+            self.on_inventory_key(key);
+        } else if self.crafting.is_some() {
+            if let Some(action) = keys::crafting_action(key) {
+                self.on_crafting(action);
+            }
+        } else if self.wearing.is_some() {
+            if let Some(action) = keys::wear_action(key) {
+                self.on_wear(action);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// A key for the look or interact cursor, if it's up.
+    fn on_cursor_key(&mut self, key: KeyEvent) -> bool {
+        if self.cursor.is_none() {
+            return false;
+        }
+        if let Some(action) = keys::cursor_action(key, self.actions()) {
+            self.on_cursor(action);
+        }
+        true
     }
 
     /// The actions of the game being played (from `data/actions/`), or
@@ -154,23 +298,21 @@ impl App {
             GameAction::Save => {
                 self.save_game();
             }
-            GameAction::ToTitle => {
-                if self.save_game() {
-                    self.show_title(None);
-                }
-            }
+            GameAction::ToTitle => self.quit_to_title(),
             GameAction::ToTitleWithoutSaving => self.show_title(None),
             GameAction::Exit => self.quit = self.save_game(),
             GameAction::ToggleOverlay(_)
             | GameAction::Look
             | GameAction::Interact
-            | GameAction::Inventory => self.change_view(action),
+            | GameAction::Inventory
+            | GameAction::Crafting
+            | GameAction::Wear => self.change_view(action),
             GameAction::BeginShortcut(action) => {
                 let name = match &self.screen {
                     Screen::Playing(world) => text::action_name(world, action).to_string(),
                     Screen::Title(_) => return,
                 };
-                self.asking_direction = Some(action);
+                self.asking_direction = Some(Asking::Action(action));
                 self.push_log(format!(
                     "{name} which way? (a direction key; anything else cancels)"
                 ));
@@ -179,38 +321,229 @@ impl App {
     }
 
     /// The actions that only change what's shown: overlays, the look and
-    /// interact cursors, the inventory. None of them spends any time. `fn
-    /// on_game` sends only those here, so the last arm is the inventory.
+    /// interact cursors, the inventory, crafting and wear screens. None of
+    /// them spends any time. `fn on_game` sends only those here, so the
+    /// last arm is the wear screen.
     fn change_view(&mut self, action: GameAction) {
         match action {
             GameAction::ToggleOverlay(overlay) => self.toggle_overlay(overlay),
             GameAction::Look => self.raise_cursor(CursorMode::Look),
             GameAction::Interact => self.raise_cursor(CursorMode::Interact),
-            _ => self.inventory = Some(0),
+            GameAction::Inventory => {
+                if let Screen::Playing(world) = &self.screen {
+                    self.inventory = Some(ui::first_carried(world));
+                }
+                self.inventory_mode = InventoryMode::List;
+            }
+            GameAction::Crafting => self.crafting = Some(0),
+            _ => self.wearing = Some(0),
         }
     }
 
-    /// Moves the inventory highlight, drops the highlighted item, or closes
-    /// the screen. The highlight stays on the list as it shrinks.
+    /// Moves the wear screen's highlight, puts on or takes off the
+    /// highlighted thing, or closes the screen, which stays open after
+    /// dressing so you can do more.
+    fn on_wear(&mut self, action: ListAction) {
+        let (Screen::Playing(world), Some(selected)) = (&self.screen, self.wearing) else {
+            return;
+        };
+        let entries = ui::wear_entries(world);
+        let last = entries.len().saturating_sub(1);
+        match action {
+            ListAction::Close => self.wearing = None,
+            ListAction::Up => self.wearing = Some(selected.saturating_sub(1)),
+            ListAction::Down => self.wearing = Some((selected + 1).min(last)),
+            ListAction::Choose => match entries.get(selected) {
+                Some(&dress) => self.dress(dress),
+                None => self.push_log("You have nothing to put on or take off.".into()),
+            },
+        }
+    }
+
+    /// Puts something on or takes it off, keeping the wear screen's
+    /// highlight on its list.
+    fn dress(&mut self, dress: Dress) {
+        self.apply(Command::Dress(dress));
+        if let (Screen::Playing(world), Some(selected)) = (&self.screen, self.wearing) {
+            let last = ui::wear_entries(world).len().saturating_sub(1);
+            self.wearing = Some(selected.min(last));
+        }
+    }
+
+    /// Moves the crafting highlight, makes the highlighted craft, or
+    /// closes the screen. The screen stays open after making something, so
+    /// you can make another.
+    fn on_crafting(&mut self, action: ListAction) {
+        let (Screen::Playing(world), Some(selected)) = (&self.screen, self.crafting) else {
+            return;
+        };
+        let known = world.known_crafts();
+        let last = known.len().saturating_sub(1);
+        match action {
+            ListAction::Close => self.crafting = None,
+            ListAction::Up => self.crafting = Some(selected.saturating_sub(1)),
+            ListAction::Down => self.crafting = Some((selected + 1).min(last)),
+            ListAction::Choose => match known.get(selected) {
+                Some(&craft) => self.apply(Command::Craft(craft)),
+                None => self.push_log("You don't know how to make anything yet.".into()),
+            },
+        }
+    }
+
+    /// A key on the inventory screen: for the pocket chooser while it's
+    /// up, else for the list or the closer look.
+    fn on_inventory_key(&mut self, key: KeyEvent) {
+        if matches!(self.inventory_mode, InventoryMode::Moving { .. }) {
+            if let Some(action) = keys::pocket_action(key) {
+                self.on_pocket_choice(action);
+            }
+        } else if let Some(action) = keys::inventory_action(key) {
+            self.on_inventory(action);
+        }
+    }
+
+    /// Moves the inventory highlight, opens or closes a closer look, or
+    /// does something to the highlighted line (decision D62).
     fn on_inventory(&mut self, action: InventoryAction) {
         let (Screen::Playing(world), Some(selected)) = (&self.screen, self.inventory) else {
             return;
         };
-        let carried = world.carried();
-        let last = carried.len().saturating_sub(1);
+        let entries = ui::inventory_entries(world);
+        let last = entries.len().saturating_sub(1);
         match action {
+            InventoryAction::Close if self.inventory_mode == InventoryMode::Examine => {
+                self.inventory_mode = InventoryMode::List;
+            }
             InventoryAction::Close => self.inventory = None,
             InventoryAction::Up => self.inventory = Some(selected.saturating_sub(1)),
             InventoryAction::Down => self.inventory = Some((selected + 1).min(last)),
-            InventoryAction::Drop => {
-                let Some(&(path, _)) = carried.get(selected) else {
-                    self.push_log("You have nothing to drop.".into());
-                    return;
+            InventoryAction::Examine if !entries.is_empty() => {
+                self.inventory_mode = InventoryMode::Examine;
+            }
+            _ => match entries.get(selected) {
+                Some(&entry) => self.act_on(entry, action),
+                None => self.push_log("You have nothing on or with you.".into()),
+            },
+        }
+    }
+
+    /// Does `action` to the inventory line `entry`, then shows the list
+    /// again, keeping the highlight on it as it changes.
+    fn act_on(&mut self, entry: InvEntry, action: InventoryAction) {
+        self.inventory_mode = InventoryMode::List;
+        match (entry, action) {
+            (InvEntry::Worn(i), InventoryAction::Dress) => {
+                self.apply(Command::Dress(Dress::TakeOff(i)));
+            }
+            (InvEntry::Worn(i), InventoryAction::Power(act)) if self.worn_has_slot(i) => {
+                self.apply(Command::Power {
+                    item: Gear::Worn(i),
+                    act,
+                });
+            }
+            (InvEntry::Worn(_), _) => {
+                self.push_log("You're wearing that. Take it off first (W).".into());
+            }
+            (InvEntry::Carried(path), action) => self.act_on_carried(path, action),
+        }
+        self.keep_highlight_on_list();
+    }
+
+    /// Equipment with a cell or canister slot can be operated while worn.
+    fn worn_has_slot(&self, i: usize) -> bool {
+        let Screen::Playing(world) = &self.screen else {
+            return false;
+        };
+        let worn = world.worn().get(i);
+        worn.is_some_and(|w| {
+            world.item_types()[usize::from(w.kind)]
+                .slot_takes()
+                .is_some()
+        })
+    }
+
+    /// Does `action` to the carried item at `path`. `on_inventory` handles
+    /// the rest first, so the last arm is moving it to another pocket.
+    fn act_on_carried(&mut self, path: ItemPath, action: InventoryAction) {
+        match action {
+            InventoryAction::Drop => self.apply(Command::Drop(path)),
+            InventoryAction::PutAway => {
+                if let Screen::Playing(world) = &self.screen {
+                    let containers = world.containers_in_reach();
+                    self.begin_put_away(path, &containers);
+                }
+            }
+            InventoryAction::Power(act) => self.apply(Command::Power {
+                item: Gear::Carried(path),
+                act,
+            }),
+            InventoryAction::Dress => {
+                self.apply(Command::Dress(Dress::PutOn(ItemAt::Carried(path))));
+            }
+            _ => {
+                self.inventory_mode = InventoryMode::Moving {
+                    item: path,
+                    chosen: 0,
                 };
-                self.apply(Command::Drop(path));
-                self.inventory = Some(selected.min(last.saturating_sub(1)));
             }
         }
+    }
+
+    /// Moves the pocket chooser's highlight, moves the item into the
+    /// highlighted pocket, or goes back to the list.
+    fn on_pocket_choice(&mut self, action: ListAction) {
+        let (Screen::Playing(world), InventoryMode::Moving { item: path, chosen }) =
+            (&self.screen, self.inventory_mode)
+        else {
+            return;
+        };
+        let pockets = ui::pockets_to_move_to(world, path);
+        let last = pockets.len().saturating_sub(1);
+        let moving = |chosen| InventoryMode::Moving { item: path, chosen };
+        match action {
+            ListAction::Close => self.inventory_mode = InventoryMode::List,
+            ListAction::Up => self.inventory_mode = moving(chosen.saturating_sub(1)),
+            ListAction::Down => self.inventory_mode = moving((chosen + 1).min(last)),
+            ListAction::Choose => {
+                self.inventory_mode = InventoryMode::List;
+                if let Some(&(worn, pocket)) = pockets.get(chosen) {
+                    let into = Place::Pocket { worn, pocket };
+                    self.apply(Command::Store { item: path, into });
+                }
+            }
+        }
+    }
+
+    /// Moves the inventory highlight up onto the list, if it has shrunk
+    /// under it.
+    fn keep_highlight_on_list(&mut self) {
+        if let (Screen::Playing(world), Some(selected)) = (&self.screen, self.inventory) {
+            let last = ui::inventory_entries(world).len().saturating_sub(1);
+            self.inventory = Some(selected.min(last));
+        }
+    }
+
+    /// Puts the carried item at `path` into the only one of `containers`
+    /// (those within reach), or, with more than one, asks which way.
+    fn begin_put_away(&mut self, path: ItemPath, containers: &[Pos]) {
+        // A slice pattern matches on the list's length: none, exactly one
+        // (named `into`), or anything else.
+        match *containers {
+            [] => self.push_log("There's nothing within reach to put things in.".into()),
+            [into] => self.put_away(path, into),
+            _ => {
+                self.asking_direction = Some(Asking::PutAway(path));
+                self.push_log("Put it in which? (a direction key; anything else cancels)".into());
+            }
+        }
+    }
+
+    /// Puts the carried item at `path` into the furniture at `into`, and
+    /// keeps the inventory highlight on the list as it shrinks.
+    fn put_away(&mut self, path: ItemPath, into: Pos) {
+        let into = Place::Furniture(into);
+        self.apply(Command::Store { item: path, into });
+        self.keep_highlight_on_list();
     }
 
     /// Puts the cursor up on the player, for looking or interacting.
@@ -291,10 +624,11 @@ impl App {
         };
     }
 
-    /// The key after a shortcut key: a direction does action number
-    /// `action` to the tile that way (`c` then `l` closes the door to the
-    /// east); any other key cancels, costing nothing.
-    fn answer_direction(&mut self, key: KeyEvent, action: u16) {
+    /// The key after a question that wants a direction: it does the
+    /// action to the tile that way (`c` then `l` closes the door to the
+    /// east), or puts the item in the container that way; any other key
+    /// cancels, costing nothing.
+    fn answer_direction(&mut self, key: KeyEvent, asking: Asking) {
         self.asking_direction = None;
         let at = match (&self.screen, keys::direction(key)) {
             (Screen::Playing(world), Some(dir)) => world.player().step(dir),
@@ -303,7 +637,10 @@ impl App {
                 return;
             }
         };
-        self.apply(Command::Interact { at, action });
+        match asking {
+            Asking::Action(action) => self.apply(Command::Interact { at, action }),
+            Asking::PutAway(item) => self.put_away(item, at),
+        }
     }
 
     fn choose(&mut self, item: MenuItem) {
@@ -316,11 +653,11 @@ impl App {
 
     fn start_new_game(&mut self, seed: u64) {
         let world = World::new(self.start_map.clone(), seed);
-        self.log = vec![
-            format!("Seed {seed}. Run with --seed {seed} to replay this ship."),
-            "You wake in the stasis bay. The air is thin and cold.".into(),
-            "Emergency lighting flickers. Nothing else is moving.".into(),
-        ];
+        // The map's own opening lines (D66) follow the seed.
+        let seed_line = format!("Seed {seed}. Run with --seed {seed} to replay this ship.");
+        self.log = std::iter::once(seed_line)
+            .chain(self.start_map.intro.iter().cloned())
+            .collect();
         self.warn_if_unsaved();
         self.screen = Screen::Playing(Box::new(world));
     }
@@ -347,8 +684,12 @@ impl App {
     }
 
     fn show_title(&mut self, message: Option<String>) {
+        self.help = None;
         self.cursor = None;
         self.inventory = None;
+        self.crafting = None;
+        self.wearing = None;
+        self.inventory_mode = InventoryMode::List;
         let can_continue = self.slot.as_ref().is_some_and(SaveSlot::exists);
         self.screen = Screen::Title(TitleMenu::new(can_continue).with_message(message));
     }
@@ -374,21 +715,62 @@ impl App {
         for line in lines {
             self.push_log(line);
         }
-        self.end_game_if_blacked_out();
+        self.close_screens_if_blacked_out();
     }
 
-    /// Until there's a base to wake up in (decision D5), blacking out ends
-    /// the game: back to the title menu, *without* saving, so Continue picks
-    /// up from the last save.
-    fn end_game_if_blacked_out(&mut self) {
+    /// Blacked out, nothing else stays open: the box asking to wake up or
+    /// quit takes over (decision D63), its first option highlighted.
+    fn close_screens_if_blacked_out(&mut self) {
+        if let Screen::Playing(world) = &self.screen
+            && !world.is_conscious()
+        {
+            self.inventory = None;
+            self.inventory_mode = InventoryMode::List;
+            self.crafting = None;
+            self.wearing = None;
+            self.cursor = None;
+            self.asking_direction = None;
+            self.blackout = 0;
+        }
+    }
+
+    /// Moves the blacked-out box's highlight, wakes up beside your stasis
+    /// chamber, or saves and goes back to the title menu.
+    fn on_blackout(&mut self, action: BlackoutAction) {
         let Screen::Playing(world) = &self.screen else {
             return;
         };
-        let Some(cause) = world.blackout_cause() else {
-            return;
+        let options = ui::blackout_options(world);
+        let last = options.len().saturating_sub(1);
+        let chosen = match action {
+            BlackoutAction::Up => {
+                self.blackout = self.blackout.saturating_sub(1);
+                return;
+            }
+            BlackoutAction::Down => {
+                self.blackout = (self.blackout + 1).min(last);
+                return;
+            }
+            BlackoutAction::Choose => options.get(self.blackout).copied(),
+            BlackoutAction::Wake => options
+                .first()
+                .copied()
+                .filter(|&o| o == BlackoutOption::WakeUp),
+            BlackoutAction::Quit => Some(BlackoutOption::Quit),
         };
-        let message = blackout_message(cause, world.now());
-        self.show_title(Some(message));
+        match chosen {
+            Some(BlackoutOption::WakeUp) => self.apply(Command::WakeUp),
+            Some(BlackoutOption::Quit) => self.quit_to_title(),
+            None => {}
+        }
+    }
+
+    /// Saves, then goes back to the title menu; if the save fails, stays
+    /// in the game (the log says why).
+    fn quit_to_title(&mut self) {
+        if self.save_game() {
+            self.show_title(None);
+        }
     }
 
     /// Saves the current game and logs the result. Returns `false` only if a
@@ -448,18 +830,6 @@ fn repeats(last: &str, line: &str) -> Option<u32> {
     count.parse().ok()
 }
 
-/// The title menu's message after blacking out: why, when, and that the
-/// game wasn't saved.
-fn blackout_message(cause: Cause, when: DateTime) -> String {
-    let why = match cause {
-        Cause::Air => "from lack of air",
-        Cause::Cold => "from the cold",
-    };
-    format!(
-        "You blacked out {why} at {when}. The game was not saved; Continue loads your last save."
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,8 +879,17 @@ mod tests {
         app.log.last().map(String::as_str).unwrap_or("")
     }
 
+    /// The newest log line that isn't a ship noise: what the player did.
+    fn last_said(app: &App) -> &str {
+        let said = app.log.iter().rev().find(|l| !is_ambient_line(l));
+        said.map_or("", String::as_str)
+    }
+
+    /// Whether `line` is a ship noise, counted ("… (×2)") or not.
     fn is_ambient_line(line: &str) -> bool {
-        Sound::ALL.iter().any(|&s| text::sound_text(s) == line)
+        Sound::ALL
+            .iter()
+            .any(|&s| line.starts_with(text::sound_text(s)))
     }
 
     // --- Opening the app -------------------------------------------------
@@ -540,6 +919,19 @@ mod tests {
         app.on_title(TitleAction::Choose);
         assert_eq!(world(&app).seconds(), 0);
         assert_eq!(world(&app).seed(), CLOCK_SEED);
+        // The log opens with the seed, then the map's own lines (D66).
+        assert!(app.log[0].starts_with("Seed "));
+        assert_eq!(app.log[1..], app.start_map.intro[..]);
+        for line in &app.start_map.intro {
+            assert!(line.chars().count() <= 78, "fits the log: {line}");
+        }
+        assert!(
+            app.log
+                .iter()
+                .any(|line| line.starts_with("Emergency power offline.")),
+            "{:?}",
+            app.log
+        );
     }
 
     #[test]
@@ -883,48 +1275,125 @@ mod tests {
 
     // --- Blacking out ---------------------------------------------------------
 
-    #[test]
-    fn the_blackout_message_names_the_cause() {
-        let when = nighthawk_sim::SHIP_START;
-        assert!(
-            blackout_message(Cause::Air, when).starts_with("You blacked out from lack of air at")
+    /// An app on a deck with no air, wearing a jumpsuit, two steps from
+    /// your stasis chamber (`pod`) or with none, and already blacked out:
+    /// with the crafting screen open, to show blacking out closes it.
+    fn airless(pod: bool) -> (App, tempfile::TempDir) {
+        let rows = if pod {
+            ["HHHHHH", "H@.PPH", "HHHHHH"]
+        } else {
+            ["HHHHHH", "H@...H", "HHHHHH"]
+        };
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "H": "hull_plating", ".": "deck_plating", "@": "deck_plating",
+                     "P": {{ "structure": "deck_plating", "furniture": "your_stasis_chamber" }} }},
+                 "decks": [ {{ "rows": {rows:?}, "pressure": 0 }} ] }}"##
         );
-        assert!(
-            blackout_message(Cause::Cold, when).starts_with("You blacked out from the cold at")
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), Some(1), fixed_seed);
+        app.crafting = Some(0);
+        for _ in 0..50 {
+            app.apply(Command::Wait);
+        }
+        assert!(!world(&app).is_conscious(), "out cold");
+        (app, dir)
+    }
+
+    #[test]
+    fn u_and_r_on_the_worn_rescue_suit_take_its_canister_out_and_put_it_back() {
+        let json = r#"{ "id": "t", "name": "T",
+            "player_wears": [ { "item": "jumpsuit" },
+                              { "item": "rescue_suit", "charge_percent": 100 } ],
+            "legend": { "H": "hull_plating", "@": "deck_plating" },
+            "decks": [ { "rows": [ "HHH", "H@H", "HHH" ] } ] }"#;
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(json, &content).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), Some(1), fixed_seed);
+        press_all(&mut app, "ij"); // the inventory, on the suit's line
+        press_all(&mut app, "u");
+        assert_eq!(
+            last_said(&app),
+            "You take the canister out of the rescue suit (Polyester)."
+        );
+        assert_eq!(world(&app).suit_o2(), None);
+        let suit_line = ui::inventory_entries(world(&app))
+            .iter()
+            .position(|&e| e == InvEntry::Worn(1))
+            .unwrap();
+        app.inventory = Some(suit_line);
+        press_all(&mut app, "r");
+        assert_eq!(
+            last_said(&app),
+            "You fit an oxygen canister (8.0 L) into the rescue suit (Polyester)."
+        );
+        assert_eq!(
+            world(&app).suit_o2(),
+            Some((8000, 8000)),
+            "in air: none used"
         );
     }
 
     #[test]
-    fn blacking_out_returns_to_the_title_without_saving() {
-        // Walk to the breached bunk room on the crew deck, open its door,
-        // and stand there until the air (and the player) give out.
-        let (mut app, dir) = new_app(Some(7));
-        let route = std::iter::repeat_n('k', 5)
-            .chain(std::iter::repeat_n('l', 23))
-            .chain(['>'])
-            .chain(std::iter::repeat_n('j', 4))
-            .chain(std::iter::repeat_n('h', 22))
-            .chain(['j']); // opens the breached room's door
-        for c in route {
-            app.handle_key(key(KeyCode::Char(c)));
-        }
-        for _ in 0..2_000 {
-            if current_world(&app).is_none() {
-                break;
-            }
-            app.handle_key(key(KeyCode::Char('.')));
-        }
+    fn blacking_out_opens_a_box_that_takes_every_key_and_wakes_you_by_the_chamber() {
+        let (mut app, _dir) = airless(true);
+        assert_eq!(
+            (app.crafting, app.blackout),
+            (None, 0),
+            "the box, not crafting"
+        );
+        let before = world(&app).seconds();
+        press_all(&mut app, "l.iCe");
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(world(&app).seconds(), before, "nothing else happens");
+        assert_eq!((app.inventory, app.cursor), (None, None));
+        press_all(&mut app, "jj");
+        assert_eq!(app.blackout, 1, "Quit, the last");
+        press_all(&mut app, "k");
+        assert_eq!(app.blackout, 0, "Wake up");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(world(&app).is_conscious());
+        assert_eq!(
+            world(&app).player(),
+            Pos::new(2, 1, 0),
+            "beside the chamber"
+        );
+        assert!(
+            last_said(&app).starts_with("You come to beside the stasis chamber"),
+            "{}",
+            last_said(&app)
+        );
+        press_all(&mut app, "....");
+        assert!(world(&app).is_conscious(), "its air keeps you going");
+    }
 
-        let message = menu(&app).message().expect("a message on the title menu");
-        assert!(
-            message.starts_with("You blacked out from lack of air at 25 Nov 2631"),
-            "{message}"
-        );
-        assert!(message.contains("not saved"));
-        assert!(
-            !SaveSlot::in_dir(dir.path()).exists(),
-            "blacking out must not save"
-        );
+    #[test]
+    fn quitting_while_blacked_out_saves_and_continue_brings_the_box_back() {
+        let (mut app, dir) = airless(true);
+        press_all(&mut app, "q");
+        assert!(current_world(&app).is_none(), "on the title menu");
+        assert!(SaveSlot::in_dir(dir.path()).exists(), "saved");
+        press_all(&mut app, "c");
+        assert!(!world(&app).is_conscious(), "still out cold");
+        press_all(&mut app, "w");
+        assert!(world(&app).is_conscious(), "w wakes you");
+    }
+
+    #[test]
+    fn with_nothing_to_revive_you_only_quitting_is_offered() {
+        let (mut app, dir) = airless(false);
+        press_all(&mut app, "wj");
+        assert!(!world(&app).is_conscious(), "w does nothing");
+        assert_eq!(app.blackout, 0, "one option");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(current_world(&app).is_none(), "Enter quits");
+        assert!(SaveSlot::in_dir(dir.path()).exists());
+        app.on_blackout(BlackoutAction::Up); // no game: ignored
     }
 
     // --- Look mode ------------------------------------------------------------
@@ -988,16 +1457,21 @@ mod tests {
 
     // --- Interact menu -----------------------------------------------------------
 
-    /// A new game standing beside a crew-deck door with the hand lamp, so
-    /// there's light to see by: at (22, 6) with the cabin door at (22, 7)
-    /// just south, and another door at (22, 4) two tiles north.
+    /// A new game standing beside a crew-deck door with the hand lamp
+    /// from the gear locker, so there's light to see by, but no cutter: at
+    /// (22, 6) with the cabin door at (22, 7) just south, and another door
+    /// at (22, 4) two tiles north.
     fn by_a_door() -> (App, tempfile::TempDir) {
         let (mut app, dir) = new_app(Some(7));
-        // Pick up the lamp at (11, 8) first: step onto it, then `e` `g`.
-        let route = ['n', 'e', 'g']
-            .into_iter()
-            .chain(std::iter::repeat_n('k', 6))
-            .chain(std::iter::repeat_n('l', 22))
+        // Two steps north-west to (8, 5), beside the gear locker at
+        // (7, 4); `e`, the cursor north-west onto it, `t` to take out.
+        // Then drop the cutter, the first thing in the inventory, go down
+        // past the screwdriver and switch on the lamp.
+        press_all(&mut app, "yyeyt");
+        press_all(&mut app, "idja");
+        app.handle_key(key(KeyCode::Esc));
+        let route = std::iter::repeat_n('k', 3)
+            .chain(std::iter::repeat_n('l', 25))
             .chain(['>'])
             .chain(std::iter::repeat_n('j', 4))
             .chain(std::iter::repeat_n('h', 11));
@@ -1143,26 +1617,29 @@ mod tests {
 
     // --- Inventory --------------------------------------------------------------
 
-    /// A new game standing beside the laser cutter at (6, 7), having picked
-    /// it up, then beside the scrap at (3, 9), having picked that up too.
+    /// A new game having taken the cutter, lamp and screwdriver out of the
+    /// gear locker at (7, 4), then picked up the four scraps at (9, 9). In
+    /// the pockets: cutter, screwdriver; lamp and the four scraps.
     fn carrying_everything() -> (App, tempfile::TempDir) {
         let (mut app, dir) = new_app(Some(7));
-        press_all(&mut app, "lelg"); // to (5, 7); pick up the cutter at (6, 7)
-        press_all(&mut app, "bebg"); // to (4, 8); pick up the scrap at (3, 9)
-        assert_eq!(world(&app).carried().len(), 5);
+        press_all(&mut app, "yyeyt"); // to (8, 5); take out of the locker
+        press_all(&mut app, "jjjeng"); // to (8, 8); pick up the scrap at (9, 9)
+        assert_eq!(world(&app).carried().len(), 7);
         (app, dir)
     }
 
     #[test]
     fn i_opens_the_inventory_on_the_first_item_and_takes_no_time() {
+        // The lines: the jumpsuit, the seven things in its pockets, then
+        // the deck shoes.
         let (mut app, _dir) = carrying_everything();
         let before = world(&app).seconds();
         press_all(&mut app, "i");
-        assert_eq!(app.inventory, Some(0));
-        press_all(&mut app, "jjjjjjjj");
-        assert_eq!(app.inventory, Some(4), "stops at the last item");
-        press_all(&mut app, "kkkkkkkk");
-        assert_eq!(app.inventory, Some(0), "and at the first");
+        assert_eq!(app.inventory, Some(1), "on the first thing carried");
+        press_all(&mut app, "jjjjjjjjjj");
+        assert_eq!(app.inventory, Some(8), "stops at the last line, the shoes");
+        press_all(&mut app, "kkkkkkkkkk");
+        assert_eq!(app.inventory, Some(0), "and at the first, the jumpsuit");
         press_all(&mut app, ".l");
         assert_eq!(world(&app).seconds(), before, "other keys do nothing");
         app.handle_key(key(KeyCode::Esc));
@@ -1173,15 +1650,309 @@ mod tests {
     fn d_drops_the_highlighted_item_where_you_stand() {
         let (mut app, _dir) = carrying_everything();
         let here = world(&app).player();
-        press_all(&mut app, "ijjjjd"); // the last scrap
-        assert_eq!(world(&app).carried().len(), 4);
+        press_all(&mut app, "ijjjjjjd"); // the last scrap
+        assert_eq!(world(&app).carried().len(), 6);
         assert_eq!(world(&app).items_at(here).count(), 1);
-        assert_eq!(app.inventory, Some(3), "the highlight stays on the list");
+        assert_eq!(app.inventory, Some(7), "the line below moves up: the shoes");
         assert_eq!(last_log(&app), "You drop the scrap (Steel).");
-        press_all(&mut app, "dddd");
+        // Up to the first thing carried, and drop the lot from the top.
+        press_all(&mut app, "kkkkkkdddddd");
         assert!(world(&app).carried().is_empty());
         press_all(&mut app, "d");
-        assert_eq!(last_log(&app), "You have nothing to drop.");
+        assert_eq!(
+            last_log(&app),
+            "You're wearing that. Take it off first (W).",
+            "the shoes"
+        );
+    }
+
+    #[test]
+    fn p_puts_the_highlighted_item_in_the_only_container_within_reach() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "yyeyt"); // to (8, 5); take out of the locker
+        let (before, carried) = (world(&app).seconds(), world(&app).carried().len());
+        press_all(&mut app, "ip"); // the cutter, first in the list
+        assert_eq!(
+            last_log(&app),
+            "You put the basic laser cutter (Aluminium Alloy) in the locker."
+        );
+        assert_eq!(world(&app).carried().len(), carried - 1);
+        assert_eq!(world(&app).seconds(), before + nighthawk_sim::STORE_SECONDS);
+        // The jumpsuit, the screwdriver, the lamp, the shoes: put the lamp
+        // away too, and the highlight moves onto the shoes below it.
+        press_all(&mut app, "jp");
+        assert_eq!(world(&app).carried().len(), carried - 2);
+        assert_eq!(app.inventory, Some(2), "the highlight stays on the list");
+    }
+
+    #[test]
+    fn a_switches_the_lamp_and_u_and_r_take_its_cell_out_and_put_it_back() {
+        let (mut app, _dir) = new_app(Some(7));
+        // Take out the gear: the cutter and screwdriver in one pocket, the
+        // lamp in the next.
+        press_all(&mut app, "yyeyt");
+        press_all(&mut app, "ijja");
+        assert_eq!(
+            last_said(&app),
+            "You switch the hand lamp (Aluminium Alloy) on."
+        );
+        let before = world(&app).carried().len();
+        press_all(&mut app, "u");
+        assert_eq!(
+            last_said(&app),
+            "You take the cell out of the hand lamp (Aluminium Alloy)."
+        );
+        assert_eq!(world(&app).carried().len(), before + 1, "the cell");
+        press_all(&mut app, "r");
+        assert_eq!(
+            last_said(&app),
+            "You load a cell (119 kJ) into the hand lamp (Aluminium Alloy)."
+        );
+        assert_eq!(world(&app).carried().len(), before);
+        press_all(&mut app, "ka");
+        assert_eq!(
+            last_said(&app),
+            "You can't do that with it.",
+            "a screwdriver"
+        );
+    }
+
+    /// A new game with the gear taken out of the locker. The inventory's
+    /// lines: 0 the jumpsuit, 1 the cutter, 2 the screwdriver (both in the
+    /// left hip pocket), 3 the lamp (right hip), 4 the deck shoes.
+    fn with_the_gear() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = new_app(Some(7));
+        press_all(&mut app, "yyeyt");
+        (app, dir)
+    }
+
+    #[test]
+    fn e_takes_a_closer_look_where_the_same_keys_act_and_esc_goes_back() {
+        let (mut app, _dir) = with_the_gear();
+        press_all(&mut app, "ie");
+        assert_eq!(app.inventory_mode, InventoryMode::Examine);
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.inventory_mode, InventoryMode::List, "back to the list");
+        assert_eq!(app.inventory, Some(1), "still open, on the cutter");
+        press_all(&mut app, "jjea"); // the lamp
+        assert_eq!(
+            last_said(&app),
+            "You switch the hand lamp (Aluminium Alloy) on."
+        );
+        assert_eq!(app.inventory_mode, InventoryMode::List, "acting goes back");
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.inventory, None, "Esc on the list closes it");
+    }
+
+    #[test]
+    fn i_moves_the_highlighted_item_to_the_pocket_you_choose() {
+        let (mut app, _dir) = with_the_gear();
+        press_all(&mut app, "ii"); // the cutter, in the left hip pocket
+        let cutter = world(&app).carried()[0].0;
+        let moving = |chosen| InventoryMode::Moving {
+            item: cutter,
+            chosen,
+        };
+        assert_eq!(app.inventory_mode, moving(0));
+        // The other pockets: right hip, left leg, right leg.
+        press_all(&mut app, "jjjk");
+        assert_eq!(app.inventory_mode, moving(1));
+        let before = world(&app).seconds();
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            last_said(&app),
+            "You put the basic laser cutter (Aluminium Alloy) in your left leg pocket."
+        );
+        assert_eq!(app.inventory_mode, InventoryMode::List);
+        let took = world(&app).seconds() - before;
+        assert_eq!(took, nighthawk_sim::POCKET_SECONDS);
+        assert_eq!(world(&app).worn()[0].pockets[2].len(), 1);
+        press_all(&mut app, "i");
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.inventory_mode, InventoryMode::List, "Esc cancels");
+        app.show_title(None);
+        app.on_pocket_choice(ListAction::Down); // no game: ignored
+        assert_eq!(app.inventory_mode, InventoryMode::List);
+    }
+
+    #[test]
+    fn capital_w_in_the_inventory_takes_off_or_puts_on_the_highlighted_line() {
+        let (mut app, _dir) = with_the_gear();
+        press_all(&mut app, "ijjjW"); // the deck shoes
+        assert_eq!(last_said(&app), "You take off the deck shoes (Polyester).");
+        // They're in a pocket now: the last line, under the lamp.
+        assert_eq!(app.inventory, Some(4));
+        press_all(&mut app, "W");
+        assert_eq!(last_said(&app), "You put on the deck shoes (Polyester).");
+        press_all(&mut app, "kkkkd"); // the jumpsuit
+        assert_eq!(
+            last_said(&app),
+            "You're wearing that. Take it off first (W)."
+        );
+    }
+
+    #[test]
+    fn with_nothing_carried_the_inventory_opens_on_what_you_wear() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "ia");
+        assert_eq!(app.inventory, Some(0), "the jumpsuit");
+        assert_eq!(
+            last_log(&app),
+            "You're wearing that. Take it off first (W)."
+        );
+        assert_eq!(world(&app).seconds(), 0);
+    }
+
+    #[test]
+    fn p_with_nowhere_to_put_it_says_so() {
+        let (mut app, _dir) = carrying_everything(); // at (8, 8)
+        press_all(&mut app, "ip");
+        assert_eq!(
+            last_log(&app),
+            "There's nothing within reach to put things in."
+        );
+        assert_eq!(world(&app).carried().len(), 7);
+    }
+
+    /// An app on a small lit room with a locker on each side of you and
+    /// two steel scraps at your feet:
+    ///
+    /// ```text
+    /// ##E##
+    /// #L@L#
+    /// #####
+    /// ```
+    fn between_two_lockers() -> (App, tempfile::TempDir) {
+        let rows = ["##E##", "#L@L#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", "E": "emergency_light",
+                     "L": {{ "structure": "deck_plating", "furniture": "locker" }},
+                     "@": {{ "structure": "deck_plating",
+                             "items": [ {{ "item": "scrap", "count": 2 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Some(SaveSlot::in_dir(dir.path()));
+        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        press_all(&mut app, "eg"); // pick up the scraps at your feet
+        assert_eq!(world(&app).carried().len(), 2);
+        (app, dir)
+    }
+
+    #[test]
+    fn with_two_containers_in_reach_p_asks_which_way() {
+        let (mut app, _dir) = between_two_lockers();
+        press_all(&mut app, "ip");
+        assert_eq!(
+            last_log(&app),
+            "Put it in which? (a direction key; anything else cancels)"
+        );
+        assert_eq!(world(&app).carried().len(), 2, "nothing yet");
+        press_all(&mut app, "h");
+        assert_eq!(last_log(&app), "You put the scrap (Steel) in the locker.");
+        let west = world(&app).furniture_at(Pos::new(1, 1, 0)).unwrap();
+        assert_eq!(west.contents.len(), 1);
+        assert_eq!(app.inventory, Some(1), "the inventory stays open");
+        press_all(&mut app, "px");
+        assert_eq!(last_log(&app), "Never mind.");
+        assert_eq!(world(&app).carried().len(), 1);
+        press_all(&mut app, "pk");
+        assert_eq!(last_log(&app), "There's nothing there to put things in.");
+    }
+
+    // --- Crafting ---------------------------------------------------------------
+
+    #[test]
+    fn crafting_before_you_know_anything_says_so_and_takes_no_time() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "C");
+        assert_eq!(app.crafting, Some(0));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You don't know how to make anything yet.");
+        assert_eq!(world(&app).seconds(), 0);
+        press_all(&mut app, "jkC");
+        assert_eq!(app.crafting, None, "C closes it again");
+    }
+
+    #[test]
+    fn picking_up_scrap_gives_you_the_idea_of_a_shiv_and_enter_makes_one() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "bejg"); // to (9, 8); pick up the scrap at (9, 9)
+        press_all(&mut app, "C");
+        let known = world(&app).known_crafts();
+        let shiv = world(&app).content().crafts()[usize::from(known[0])]
+            .id
+            .clone();
+        assert_eq!(shiv, "shiv");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You make a shiv (Steel).");
+        assert_eq!(app.crafting, Some(0), "still open, to make another");
+        // Five crafts known (the shiv, rags, wire, plate and fasteners):
+        // down past the last stops on it, then up one.
+        press_all(&mut app, "jjjjjk");
+        assert_eq!(app.crafting, Some(3), "between the first and the last");
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.crafting, None);
+    }
+
+    #[test]
+    fn capital_w_opens_the_wear_screen_where_enter_takes_off_and_puts_on() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "W");
+        assert_eq!(app.wearing, Some(0));
+        // The jumpsuit, then the deck shoes: take the shoes off. They go in
+        // a pocket, and are next on the list, to put back on.
+        press_all(&mut app, "j");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_said(&app), "You take off the deck shoes (Polyester).");
+        assert_eq!(world(&app).seconds(), nighthawk_sim::TAKE_OFF_SECONDS);
+        assert_eq!(app.wearing, Some(1), "still open, on the shoes");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_said(&app), "You put on the deck shoes (Polyester).");
+        press_all(&mut app, "jjjkW");
+        assert_eq!(app.wearing, None, "W closes it again");
+    }
+
+    #[test]
+    fn with_nothing_on_and_nothing_to_hand_the_wear_screen_says_so() {
+        let rows = ["###", "#@#", "###"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "legend": {{ "#": "bulkhead", "@": "deck_plating" }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let mut app = App::new(map, None, Some(1), fixed_seed);
+        press_all(&mut app, "W");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You have nothing to put on or take off.");
+        press_all(&mut app, "Wie");
+        assert_eq!(last_log(&app), "You have nothing on or with you.");
+        assert_eq!(
+            app.inventory_mode,
+            InventoryMode::List,
+            "nothing to look at"
+        );
+        app.handle_key(key(KeyCode::Esc));
+        app.show_title(None);
+        assert_eq!(app.wearing, None, "leaving the game closes it");
+        app.on_wear(ListAction::Down); // no game: ignored
+        assert_eq!(app.wearing, None);
+    }
+
+    #[test]
+    fn leaving_the_game_closes_the_crafting_screen() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "C");
+        app.show_title(None);
+        assert_eq!(app.crafting, None);
+        app.on_crafting(ListAction::Down); // no game: ignored
+        assert_eq!(app.crafting, None);
     }
 
     #[test]
@@ -1192,5 +1963,87 @@ mod tests {
         assert_eq!(app.inventory, None);
         app.on_inventory(InventoryAction::Down); // no game: ignored
         assert_eq!(app.inventory, None);
+    }
+
+    // --- Help -----------------------------------------------------------------
+
+    #[test]
+    fn question_mark_opens_the_help_on_the_keys_for_where_you_are() {
+        let (mut app, _dir) = new_app(Some(7));
+        let (seconds, at) = (world(&app).seconds(), world(&app).player());
+        press_all(&mut app, "?");
+        assert_eq!(app.help, Some(HelpView::new(HelpContext::Playing)));
+        // While it's up it takes the keys: a movement key doesn't move you.
+        press_all(&mut app, "k");
+        assert_eq!((world(&app).seconds(), world(&app).player()), (seconds, at));
+        press_all(&mut app, "?");
+        assert_eq!(app.help, None, "? closes it again");
+        // From the inventory, it's the inventory's keys; closing the help
+        // goes back to it.
+        press_all(&mut app, "i?");
+        assert_eq!(app.help.map(|h| h.context), Some(HelpContext::Inventory));
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.help, None);
+        assert!(app.inventory.is_some(), "the inventory is still open");
+    }
+
+    #[test]
+    fn each_screen_and_cursor_has_its_own_help() {
+        let (mut app, _dir) = new_app(Some(7));
+        let screens = [
+            ("C", HelpContext::Crafting),
+            ("W", HelpContext::Wearing),
+            ("V", HelpContext::Looking),
+            ("e", HelpContext::Interacting),
+        ];
+        for (open, context) in screens {
+            press_all(&mut app, open);
+            press_all(&mut app, "?");
+            assert_eq!(app.help.map(|h| h.context), Some(context), "{open}");
+            app.handle_key(key(KeyCode::Esc)); // the help
+            app.handle_key(key(KeyCode::Esc)); // the screen or cursor
+        }
+        assert_eq!((app.help, app.crafting, app.cursor), (None, None, None));
+    }
+
+    #[test]
+    fn tab_switches_the_help_tab_and_scrolling_stops_at_the_end() {
+        use crate::help::HelpTab;
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "?");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.help.map(|h| h.tab), Some(HelpTab::Ingredients));
+        app.handle_key(key(KeyCode::BackTab));
+        let keys = app.help.unwrap();
+        assert_eq!(keys.tab, HelpTab::Keys);
+        let last = help::last_scroll(world(&app), keys);
+        for _ in 0..last + 5 {
+            press_all(&mut app, "j");
+        }
+        assert_eq!(app.help.map(|h| h.scroll), Some(last));
+        press_all(&mut app, "k");
+        assert_eq!(app.help.map(|h| h.scroll), Some(last - 1));
+        press_all(&mut app, "l");
+        assert_eq!(
+            app.help.map(|h| h.scroll),
+            Some(0),
+            "a new tab starts at the top"
+        );
+        press_all(&mut app, "x"); // not a help key, and not the cut action either
+        assert!(app.help.is_some());
+        app.on_help(keys, HelpAction::Close);
+        assert_eq!(app.help, None);
+    }
+
+    #[test]
+    fn the_help_closes_with_the_game_and_the_title_menu_has_none() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "?");
+        app.on_game(ToTitle);
+        assert_eq!(app.help, None);
+        press_all(&mut app, "?");
+        assert_eq!(app.help, None, "only in a game");
+        app.on_help(HelpView::new(HelpContext::Playing), HelpAction::Down);
+        assert_eq!(app.help, None, "no game: ignored");
     }
 }

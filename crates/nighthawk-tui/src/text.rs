@@ -1,23 +1,260 @@
 //! The words the game shows the player: log lines for sim events.
 
 use nighthawk_sim::{
-    Action, Blocked, BreathLevel, Cause, Event, ItemRef, Pos, Sound, Vertical, WarmthLevel, World,
+    Action, Blocked, BreathLevel, Cause, DateTime, Event, ItemRef, Pos, Sound, SuitAirLevel,
+    Vertical, WarmthLevel, World,
 };
 
-/// Like [`describe`], but with the world to hand, so a bump names the
-/// structure you walked into ("the hull plating", not just "the wall").
+/// What you'd bump into at `at`: the furniture there, or else the
+/// structure ("the stasis chamber", "the hull plating").
+fn solid_name(world: &World, at: Pos) -> Option<&str> {
+    let furniture = world.furniture_kind_at(at).map(|k| k.name.as_str());
+    furniture.or_else(|| world.structure_at(at).map(|s| s.name.as_str()))
+}
+
+/// Like [`describe`], but with the world to hand, so a bump names what
+/// you walked into ("the hull plating", not just "the wall").
 pub fn describe_in(world: &World, event: Event) -> Option<String> {
     match event {
-        Event::Bumped { at, .. } if let Some(structure) = world.structure_at(at) => {
-            Some(format!("You bump into the {}.", structure.name))
+        Event::Bumped { at, .. } if let Some(name) = solid_name(world, at) => {
+            Some(format!("You bump into the {name}."))
         }
-        Event::PickedUp(id) | Event::NoRoom(id) | Event::Dropped(id) => {
+        Event::CannotCraft { blocked, .. } => Some(blocked_text(blocked, u16::MAX, Some(world))),
+        Event::Stored { item, into } => Some(stored_text(world, item, into)),
+        Event::Transformed { at, action, was } => Some(done_text(world, at, action, was)),
+        Event::Removed { action, was, .. } => Some(removed_text(world, action, was)),
+        Event::Unable { action, blocked } => Some(blocked_text(blocked, action, Some(world))),
+        // Events about items get their own function, so this `match`
+        // stays under the complexity limit.
+        _ => item_event_text(world, event)
+            .or_else(|| power_text(Some(world), event))
+            .or_else(|| dress_text(Some(world), event))
+            .or_else(|| describe(event)),
+    }
+}
+
+/// Log lines for putting things on and taking them off (decision D61),
+/// for coming to after blacking out (D63), and for new ideas for crafts
+/// (D72). `world`, if given, names the item or the furniture. `None` for
+/// any other event.
+fn dress_text(world: Option<&World>, event: Event) -> Option<String> {
+    let name = |id| world.map_or_else(|| "item".into(), |w| item_name(w, id));
+    match event {
+        Event::PutOn(item) => Some(format!("You put on the {}.", name(item))),
+        Event::TookOff(item) => Some(format!("You take off the {}.", name(item))),
+        Event::CannotDress(blocked) => Some(cannot_dress_text(world, blocked)),
+        Event::WokeUp { beside } => Some(woke_text(world, beside)),
+        Event::Inspired { item, crafts } => Some(inspired_text(world, item, crafts)),
+        _ => None,
+    }
+}
+
+/// "The scrap gives you ideas for 5 new crafts. Press C to see them.":
+/// carrying a new kind of item taught you crafts (decision D72).
+fn inspired_text(world: Option<&World>, item: u16, crafts: usize) -> String {
+    let name = item_type_name(world, item);
+    match crafts {
+        1 => format!("The {name} gives you an idea for a new craft. Press C to see it."),
+        _ => format!("The {name} gives you ideas for {crafts} new crafts. Press C to see them."),
+    }
+}
+
+/// "You come to beside the stasis chamber, with no memory of getting here."
+fn woke_text(world: Option<&World>, beside: u16) -> String {
+    let furniture = world.and_then(|w| w.content().furniture().get(usize::from(beside)));
+    let name = furniture.map_or("pod", |f| f.name.as_str());
+    format!("You come to beside the {name}, with no memory of getting here.")
+}
+
+/// Why and when you blacked out: "You blacked out from lack of air at 25
+/// Nov 2631 09:12:40."
+pub fn blackout_text(cause: Cause, when: DateTime) -> String {
+    let why = match cause {
+        Cause::Air => "from lack of air",
+        Cause::Cold => "from the cold",
+    };
+    format!("You blacked out {why} at {when}.")
+}
+
+/// Why you can't put something on or take it off: "Take off your deck
+/// shoes first." `world`, if given, names what's in the way.
+pub fn cannot_dress_text(world: Option<&World>, blocked: Blocked) -> String {
+    match blocked {
+        Blocked::Wearing { item } => {
+            format!("Take off your {} first.", item_type_name(world, item))
+        }
+        _ => "You can't wear that.".into(),
+    }
+}
+
+/// Log lines for loading, unloading and switching things, and for a light
+/// going out (decision D59). `world`, if given, names the item. `None`
+/// for any other event.
+fn power_text(world: Option<&World>, event: Event) -> Option<String> {
+    let name = |id| world.map_or_else(|| "item".into(), |w| item_name(w, id));
+    let line = match event {
+        Event::Reloaded { item, fill } => reloaded_text(world, item, fill),
+        Event::Unloaded(item) => {
+            let suit = world.and_then(|w| w.item_types().get(usize::from(item.kind)));
+            let what = if suit.is_some_and(|k| k.air().is_some()) {
+                "canister"
+            } else {
+                "cell"
+            };
+            format!("You take the {what} out of the {}.", name(item))
+        }
+        Event::Switched { item, on } => {
+            let state = if on { "on" } else { "off" };
+            format!("You switch the {} {state}.", name(item))
+        }
+        Event::WentOut(item) => {
+            format!(
+                "Your {} flickers and goes out: its cell is flat.",
+                name(item)
+            )
+        }
+        Event::CannotPower(blocked) => cannot_power_text(blocked).into(),
+        Event::Powered { circuit, lights } => powered_text(world, circuit, lights),
+        _ => return None,
+    };
+    Some(line)
+}
+
+/// "You load a cell (150 kJ) into the hand lamp (Aluminium Alloy).", or
+/// for a sealed suit, "You fit an oxygen canister (8.0 L) into the rescue
+/// suit (Polyester)." (D67). Without the world to say which, "You load it."
+fn reloaded_text(world: Option<&World>, item: ItemRef, fill: u32) -> String {
+    let Some(world) = world else {
+        return "You load it.".into();
+    };
+    let name = item_name(world, item);
+    let kind = world.item_types().get(usize::from(item.kind));
+    if kind.is_some_and(|k| k.air().is_some()) {
+        let litres = (fill + 50) / 100;
+        let (whole, tenth) = (litres / 10, litres % 10);
+        format!("You fit an oxygen canister ({whole}.{tenth} L) into the {name}.")
+    } else {
+        format!("You load a cell ({fill} kJ) into the {name}.")
+    }
+}
+
+/// Seconds as minutes and seconds, like a countdown: 172 → "2:52".
+pub fn minutes_seconds(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// Log lines for a sealed suit (D67): sealing up, opening again, and its
+/// air running low while there's still time to turn back; and for an
+/// airlock cycling (D69). `None` for any other event.
+fn suit_text(event: Event) -> Option<String> {
+    let line = match event {
+        Event::Cycled { .. } => "The airlock cycles: its other door shuts first.".into(),
+        Event::SuitSealed => "Your suit seals: you're breathing from its canister.".into(),
+        Event::SuitOpened => "Your suit's visor opens: the air here is breathable.".into(),
+        Event::SuitAir {
+            level,
+            seconds_left,
+        } => {
+            let left = minutes_seconds(seconds_left);
+            match level {
+                SuitAirLevel::Half => format!("Suit air at half: {left} left. Time to start back."),
+                SuitAirLevel::Quarter => {
+                    format!("Suit air low: {left} left. Get back to breathable air now.")
+                }
+                SuitAirLevel::Low => format!("Suit air almost gone: {left} left!"),
+                SuitAirLevel::Empty => {
+                    "Your suit's canister is empty: you're breathing what's around you.".into()
+                }
+            }
+        }
+        _ => return None,
+    };
+    Some(line)
+}
+
+/// "Power returns to the emergency circuit: 1 light comes on." (D66)
+fn powered_text(world: Option<&World>, circuit: u16, lights: u16) -> String {
+    let circuits = world.map(|w| w.content().circuits()).unwrap_or_default();
+    let name = circuits
+        .get(usize::from(circuit))
+        .copied()
+        .unwrap_or("ship's");
+    let back = format!("Power returns to the {name} circuit");
+    match lights {
+        0 => format!("{back}."),
+        1 => format!("{back}: 1 light comes on."),
+        n => format!("{back}: {n} lights come on."),
+    }
+}
+
+/// Why you couldn't load, unload or switch something.
+fn cannot_power_text(blocked: Blocked) -> &'static str {
+    match blocked {
+        Blocked::NoFullerCell => "You carry no fuller cell that fits it.",
+        Blocked::NoCell => "There's no cell in it.",
+        Blocked::Flat => "Its cell is flat.",
+        _ => "You can't do that with it.",
+    }
+}
+
+/// Log lines for events about one item, naming it and its material: what
+/// you picked up, took out, dropped, made, or saw fall. `None` for any
+/// other event.
+fn item_event_text(world: &World, event: Event) -> Option<String> {
+    match event {
+        Event::PickedUp(id) | Event::NoRoom(id) | Event::Dropped(id) | Event::Fell(id) => {
             Some(item_text(event, &item_name(world, id)))
         }
-        Event::Transformed { at, action, was } => Some(done_text(world, at, action, was)),
-        Event::Unable { action, blocked } => Some(blocked_text(blocked, action, Some(world))),
-        _ => describe(event),
+        Event::TookOut { item, from } => Some(took_out_text(world, item, from)),
+        Event::Crafted { item, .. } => {
+            Some(format!("You make {}.", a_or_an(&item_name(world, item))))
+        }
+        Event::Pocketed { item, worn, pocket } => Some(format!(
+            "You put the {} in your {}.",
+            item_name(world, item),
+            pocket_name(world, worn, pocket)
+        )),
+        _ => None,
     }
+}
+
+/// The name of pocket number `pocket` of worn item number `worn`, like
+/// "left hip pocket", or just "pocket" if there's no such pocket.
+pub fn pocket_name(world: &World, worn: usize, pocket: usize) -> String {
+    let wearing = world.worn().get(worn);
+    let kind = wearing.and_then(|w| world.item_types().get(usize::from(w.kind)));
+    let found = kind.and_then(|k| k.pockets().get(pocket));
+    found.map_or_else(|| "pocket".into(), |p| p.name.clone())
+}
+
+/// `name` after "a", or "an" if it starts with a vowel: "a shiv (Bone)",
+/// "an item".
+fn a_or_an(name: &str) -> String {
+    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {name}", if vowel { "an" } else { "a" })
+}
+
+/// "You put the shiv (Bone) in the locker."
+fn stored_text(world: &World, item: ItemRef, into: u16) -> String {
+    let furniture = world.content().furniture().get(usize::from(into));
+    let container = furniture.map_or("container", |f| f.name.as_str());
+    format!("You put the {} in the {container}.", item_name(world, item))
+}
+
+/// Why you couldn't put something away.
+fn cannot_store_text(blocked: Blocked) -> String {
+    match blocked {
+        Blocked::NotPossible => "There's nothing there to put things in.".into(),
+        _ => blocked_text_fixed(blocked),
+    }
+}
+
+/// "You take the hand lamp (Aluminium Alloy) out of the locker."
+fn took_out_text(world: &World, item: ItemRef, from: u16) -> String {
+    let furniture = world.content().furniture().get(usize::from(from));
+    let container = furniture.map_or("container", |f| f.name.as_str());
+    let name = item_name(world, item);
+    format!("You take the {name} out of the {container}.")
 }
 
 /// The action's `done` log line (from `data/actions/`), naming the
@@ -28,6 +265,14 @@ fn done_text(world: &World, at: Pos, action: u16, was: u16) -> String {
         || "Done.".into(),
         |a| a.done_text(structure_name(world, was), now),
     )
+}
+
+/// The action's `done` log line for furniture taken away, naming it:
+/// "You smash the bunk to pieces."
+fn removed_text(world: &World, action: u16, was: u16) -> String {
+    let furniture = world.content().furniture().get(usize::from(was));
+    let name = furniture.map_or("thing", |f| f.name.as_str());
+    action_of(Some(world), action).map_or_else(|| "Done.".into(), |a| a.done_text(name, ""))
 }
 
 /// The name of structure number `index`, or "thing" if there's no such one.
@@ -53,6 +298,8 @@ pub fn item_name(world: &World, id: ItemRef) -> String {
 fn item_text(event: Event, name: &str) -> String {
     match event {
         Event::PickedUp(_) => format!("You pick up the {name}."),
+        Event::TookOut { .. } => format!("You take out the {name}."),
+        Event::Fell(_) => format!("The {name} falls to the floor."),
         Event::NoRoom(_) => format!("There's no room in your pockets for the {name}."),
         Event::Dropped(_) => format!("You drop the {name}."),
         _ => "There's nothing there to drop.".into(),
@@ -71,16 +318,35 @@ pub fn describe(event: Event) -> Option<String> {
         Event::Bumped { .. } => "You bump into something solid.".into(),
         Event::Ambient(sound) => sound_text(sound).into(),
         Event::Unable { action, blocked } => blocked_text(blocked, action, None),
-        Event::PickedUp(_) | Event::NoRoom(_) | Event::Dropped(_) | Event::NothingToDrop => {
-            item_text(event, "item")
-        }
-        Event::Transformed { .. } => "Done.".into(),
+        Event::PickedUp(_)
+        | Event::TookOut { .. }
+        | Event::Fell(_)
+        | Event::NoRoom(_)
+        | Event::Dropped(_)
+        | Event::NothingToDrop => item_text(event, "item"),
+        Event::Transformed { .. } | Event::Removed { .. } => "Done.".into(),
+        Event::Crafted { .. } => "You make something.".into(),
+        Event::CannotCraft { blocked, .. } => blocked_text(blocked, u16::MAX, None),
         Event::AirEscaping | Event::Breath(_) | Event::Warmth(_) | Event::BlackedOut(_) => {
             survival_text(event).into()
         }
-        _ => movement_text(event).into(),
+        _ => storing_text(event),
     };
     Some(line)
+}
+
+/// Log lines for putting things away, without the world to name them,
+/// and else for getting about.
+fn storing_text(event: Event) -> String {
+    match event {
+        Event::Stored { .. } => "You put it away.".into(),
+        Event::Pocketed { .. } => "You move it to another pocket.".into(),
+        Event::CannotStore(blocked) => cannot_store_text(blocked),
+        _ => power_text(None, event)
+            .or_else(|| dress_text(None, event))
+            .or_else(|| suit_text(event))
+            .unwrap_or_else(|| movement_text(event).into()),
+    }
 }
 
 /// Log lines for getting about: edges, waiting and ladders. (Opening and
@@ -164,6 +430,20 @@ fn item_type_name(world: Option<&World>, item: u16) -> String {
         .map_or_else(|| "item".into(), |t| t.name.clone())
 }
 
+/// The name of item type number `item`, after the material tag number
+/// `tag` if there is one: "metal scrap".
+fn tagged_item_name(world: Option<&World>, item: u16, tag: Option<u16>) -> String {
+    let tags = world
+        .map(|w| w.content().material_tags())
+        .unwrap_or_default();
+    let tag = tag.and_then(|t| tags.get(usize::from(t)).copied());
+    let name = item_type_name(world, item);
+    match tag {
+        Some(tag) => format!("{tag} {name}"),
+        None => name,
+    }
+}
+
 /// The id of quality number `quality`, like "LASER", if there's a world
 /// to ask and it has one.
 fn quality_id(world: Option<&World>, quality: u16) -> Option<&str> {
@@ -176,9 +456,20 @@ fn quality_id(world: Option<&World>, quality: u16) -> Option<&str> {
 /// the interact menu (at most 19 characters, to fit the panel; longer ones
 /// are cut). `world`, if given, names the action, items and qualities.
 pub fn blocked_short(blocked: Blocked, action: u16, world: Option<&World>) -> String {
-    let short = match blocked {
-        Blocked::Missing { item, need, .. } => {
-            format!("needs {need} {}", item_type_name(world, item))
+    blocked_reason(blocked, action, world)
+        .chars()
+        .take(19)
+        .collect()
+}
+
+/// The same short reason, uncut, for where there's room, like the
+/// crafting screen: "needs 1 ductile scrap".
+pub fn blocked_reason(blocked: Blocked, action: u16, world: Option<&World>) -> String {
+    match blocked {
+        Blocked::Missing {
+            item, need, tag, ..
+        } => {
+            format!("needs {need} {}", tagged_item_name(world, item, tag))
         }
         Blocked::Needs { quality, level } => match quality_id(world, quality) {
             Some(id) => format!("needs {id} {level}"),
@@ -186,9 +477,11 @@ pub fn blocked_short(blocked: Blocked, action: u16, world: Option<&World>) -> St
         },
         Blocked::Cluttered => "clear it first".into(),
         Blocked::Unworkable => format!("nothing can {} it", verb(world, action)),
+        Blocked::LowCharge {
+            need_kj, have_kj, ..
+        } => format!("cell {have_kj}/{need_kj} kJ"),
         _ => blocked_short_fixed(blocked),
-    };
-    short.chars().take(19).collect()
+    }
 }
 
 /// The short reasons that need no names.
@@ -198,6 +491,9 @@ fn blocked_short_fixed(blocked: Blocked) -> String {
         Blocked::InTheWay { .. } => "path blocked".into(),
         Blocked::StandingInIt => "step out first".into(),
         Blocked::CantSee => "can't see it".into(),
+        Blocked::NotKnown => "not known yet".into(),
+        Blocked::Full => "full".into(),
+        Blocked::Interlocked => "breach interlock".into(),
         _ => "not possible".into(),
     }
 }
@@ -215,14 +511,32 @@ pub fn blocked_text(blocked: Blocked, action: u16, world: Option<&World>) -> Str
             Some(id) => format!("You need a tool with {id} {level} for that."),
             None => "You need a better tool for that.".into(),
         },
-        Blocked::Missing { item, need, have } => format!(
+        Blocked::Missing {
+            item,
+            need,
+            have,
+            tag,
+        } => format!(
             "You need {need} {} for that; you have {have}.",
-            item_type_name(world, item)
+            tagged_item_name(world, item, tag)
         ),
         Blocked::Cluttered => "Something is lying on it. Move it out of the way first.".into(),
+        Blocked::LowCharge {
+            item,
+            need_kj,
+            have_kj,
+        } => format!(
+            "The {}'s cell is too low for that: it needs {need_kj} kJ and has {have_kj}.",
+            item_type_name(world, item)
+        ),
         _ => blocked_text_fixed(blocked),
     }
 }
+
+/// Why a pressure door won't open (decision D65).
+/// One log line, so it fits the 78-column log.
+const INTERLOCKED: &str =
+    "Breach interlock: it opens onto a venting space only from a sealed airlock.";
 
 /// The log lines that need no names.
 fn blocked_text_fixed(blocked: Blocked) -> String {
@@ -236,6 +550,9 @@ fn blocked_text_fixed(blocked: Blocked) -> String {
         Blocked::InTheWay { .. } => "Something solid is in the way.".into(),
         Blocked::StandingInIt => "You're standing in it. Step out first.".into(),
         Blocked::CantSee => "You can't see there.".into(),
+        Blocked::NotKnown => "You don't know how to make that yet.".into(),
+        Blocked::Full => "There's no room left in there.".into(),
+        Blocked::Interlocked => INTERLOCKED.into(),
         _ => "You can't do that there.".into(),
     }
 }
@@ -407,9 +724,11 @@ mod tests {
     }
 
     /// One of each kind of blocked reason.
-    fn every_blocked() -> [Blocked; 10] {
+    fn every_blocked() -> [Blocked; 13] {
         [
             Blocked::CantSee,
+            Blocked::NotKnown,
+            Blocked::Full,
             Blocked::TooFar { reach: 1 },
             Blocked::TooFar { reach: 2 },
             Blocked::InTheWay {
@@ -422,10 +741,16 @@ mod tests {
             },
             Blocked::Unworkable,
             Blocked::NotPossible,
+            Blocked::LowCharge {
+                item: 0,
+                need_kj: 6,
+                have_kj: 1,
+            },
             Blocked::Missing {
                 item: 0,
                 need: 2,
                 have: 1,
+                tag: None,
             },
             Blocked::Cluttered,
         ]
@@ -535,6 +860,66 @@ mod tests {
     }
 
     #[test]
+    fn crafting_is_logged_with_an_article_and_refusals_say_why() {
+        let world = real_world();
+        let shiv = ItemRef {
+            kind: world.item_type_index("shiv").unwrap(),
+            material: world.content().material_index("bone").unwrap(),
+        };
+        let made = Event::Crafted {
+            craft: 0,
+            item: shiv,
+        };
+        assert_eq!(
+            describe_in(&world, made).as_deref(),
+            Some("You make a shiv (Bone).")
+        );
+        assert_eq!(describe(made).as_deref(), Some("You make something."));
+        assert_eq!(a_or_an("item"), "an item");
+        let unknown = Event::CannotCraft {
+            craft: 0,
+            blocked: Blocked::NotKnown,
+        };
+        let line = "You don't know how to make that yet.";
+        assert_eq!(describe_in(&world, unknown).as_deref(), Some(line));
+        assert_eq!(describe(unknown).as_deref(), Some(line));
+        assert_eq!(blocked_short(Blocked::NotKnown, 0, None), "not known yet");
+    }
+
+    #[test]
+    fn furniture_taken_away_and_what_falls_out_are_logged() {
+        let world = real_world();
+        let (smash, dismantle) = (number(&world, "smash"), number(&world, "dismantle"));
+        let bunk = world.content().furniture_index("bunk").unwrap();
+        let at = Pos::new(0, 0, 0);
+        let removed = |action, was| {
+            describe_in(&world, Event::Removed { at, action, was }).unwrap_or_default()
+        };
+        assert_eq!(removed(smash, bunk), "You smash the bunk to pieces.");
+        assert_eq!(removed(dismantle, bunk), "You take the bunk apart.");
+        assert_eq!(removed(smash, 999), "You smash the thing to pieces.");
+        assert_eq!(removed(999, bunk), "Done.", "an action that isn't there");
+        let scrap = ItemRef {
+            kind: world.item_type_index("scrap").unwrap(),
+            material: world.content().material_index("glass").unwrap(),
+        };
+        assert_eq!(
+            describe_in(&world, Event::Fell(scrap)).as_deref(),
+            Some("The scrap (Glass) falls to the floor.")
+        );
+        assert_eq!(
+            describe(Event::Fell(scrap)).as_deref(),
+            Some("The item falls to the floor.")
+        );
+        let unnamed = Event::Removed {
+            at,
+            action: smash,
+            was: bunk,
+        };
+        assert_eq!(describe(unnamed).as_deref(), Some("Done."));
+    }
+
+    #[test]
     fn every_ambient_sound_has_its_own_line() {
         let lines: Vec<_> = Sound::ALL
             .iter()
@@ -557,6 +942,15 @@ mod tests {
             describe_in(&world, bump).as_deref(),
             Some("You bump into the hull plating.")
         );
+        let chamber = Event::Bumped {
+            at: Pos::new(12, 6, 0),
+            tile: Tile::default(),
+        };
+        assert_eq!(
+            describe_in(&world, chamber).as_deref(),
+            Some("You bump into the stasis chamber."),
+            "furniture is named before the floor under it"
+        );
         assert_eq!(
             describe_in(&world, Event::Waited).as_deref(),
             Some("You wait."),
@@ -567,7 +961,9 @@ mod tests {
     #[test]
     fn item_events_name_the_item_and_its_material() {
         let world = nighthawk_sim::World::new(crate::content::load_start_map().unwrap(), 1);
-        let laser = world.floor_items()[0].item.id();
+        // The cutter, first in the gear locker.
+        let locker = world.furniture_at(Pos::new(7, 4, 0)).unwrap();
+        let laser = locker.contents[0].id();
         let lines: Vec<String> = [
             Event::PickedUp(laser),
             Event::NoRoom(laser),
@@ -592,6 +988,258 @@ mod tests {
             describe(Event::PickedUp(laser)).as_deref(),
             Some("You pick up the item.")
         );
+        let locker = world.content().furniture_index("locker").unwrap();
+        let took = Event::TookOut {
+            item: laser,
+            from: locker,
+        };
+        assert_eq!(
+            describe_in(&world, took).as_deref(),
+            Some("You take the basic laser cutter (Aluminium Alloy) out of the locker.")
+        );
+        let from_nothing = Event::TookOut {
+            item: laser,
+            from: 999,
+        };
+        assert_eq!(
+            describe_in(&world, from_nothing).as_deref(),
+            Some("You take the basic laser cutter (Aluminium Alloy) out of the container.")
+        );
+        assert_eq!(describe(took).as_deref(), Some("You take out the item."));
+    }
+
+    #[test]
+    fn loading_unloading_and_switching_say_what_happened_or_why_not() {
+        let world = real_world();
+        let lamp = ItemRef {
+            kind: world.item_type_index("hand_lamp").unwrap(),
+            material: world.content().material_index("aluminium_alloy").unwrap(),
+        };
+        let line = |event| describe_in(&world, event).unwrap_or_default();
+        let loaded = Event::Reloaded {
+            item: lamp,
+            fill: 120,
+        };
+        assert_eq!(
+            line(loaded),
+            "You load a cell (120 kJ) into the hand lamp (Aluminium Alloy)."
+        );
+        assert_eq!(
+            describe(loaded).as_deref(),
+            Some("You load it."),
+            "without the world, it can't say whether a cell or a canister"
+        );
+        assert_eq!(
+            line(Event::Unloaded(lamp)),
+            "You take the cell out of the hand lamp (Aluminium Alloy)."
+        );
+        let switched = |on| line(Event::Switched { item: lamp, on });
+        assert_eq!(
+            switched(true),
+            "You switch the hand lamp (Aluminium Alloy) on."
+        );
+        assert_eq!(
+            switched(false),
+            "You switch the hand lamp (Aluminium Alloy) off."
+        );
+        assert_eq!(
+            line(Event::WentOut(lamp)),
+            "Your hand lamp (Aluminium Alloy) flickers and goes out: its cell is flat."
+        );
+        let cannot = |blocked| line(Event::CannotPower(blocked));
+        assert_eq!(
+            cannot(Blocked::NoFullerCell),
+            "You carry no fuller cell that fits it."
+        );
+        assert_eq!(cannot(Blocked::NoCell), "There's no cell in it.");
+        assert_eq!(cannot(Blocked::Flat), "Its cell is flat.");
+        assert_eq!(cannot(Blocked::NotPossible), "You can't do that with it.");
+        assert_eq!(
+            describe(Event::CannotPower(Blocked::Flat)).as_deref(),
+            Some("Its cell is flat.")
+        );
+    }
+
+    #[test]
+    fn a_long_reason_is_cut_for_the_interact_panel_but_whole_elsewhere() {
+        let world = real_world();
+        let ductile = world
+            .content()
+            .material_tags()
+            .iter()
+            .position(|&t| t == "ductile");
+        let missing = Blocked::Missing {
+            item: world.item_type_index("scrap").unwrap(),
+            need: 1,
+            have: 0,
+            tag: ductile.map(|i| u16::try_from(i).unwrap()),
+        };
+        assert_eq!(
+            blocked_reason(missing, 0, Some(&world)),
+            "needs 1 ductile scrap"
+        );
+        assert_eq!(
+            blocked_short(missing, 0, Some(&world)),
+            "needs 1 ductile scr"
+        );
+    }
+
+    #[test]
+    fn blacking_out_and_coming_to_say_why_when_and_where() {
+        let when = nighthawk_sim::SHIP_START;
+        assert!(blackout_text(Cause::Air, when).starts_with("You blacked out from lack of air at"));
+        assert!(blackout_text(Cause::Cold, when).starts_with("You blacked out from the cold at"));
+        let world = real_world();
+        let yours = world
+            .content()
+            .furniture_index("your_stasis_chamber")
+            .unwrap();
+        let woke = Event::WokeUp { beside: yours };
+        assert_eq!(
+            describe_in(&world, woke).as_deref(),
+            Some("You come to beside the stasis chamber, with no memory of getting here.")
+        );
+        assert!(
+            describe(woke)
+                .unwrap()
+                .starts_with("You come to beside the pod")
+        );
+    }
+
+    #[test]
+    fn new_ideas_name_the_item_count_the_crafts_and_point_to_the_crafting_screen() {
+        let world = real_world();
+        let scrap = world.item_type_index("scrap").unwrap();
+        let five = Event::Inspired {
+            item: scrap,
+            crafts: 5,
+        };
+        assert_eq!(
+            describe_in(&world, five).as_deref(),
+            Some("The scrap gives you ideas for 5 new crafts. Press C to see them.")
+        );
+        let one = Event::Inspired {
+            item: scrap,
+            crafts: 1,
+        };
+        assert_eq!(
+            describe(one).as_deref(),
+            Some("The item gives you an idea for a new craft. Press C to see it.")
+        );
+    }
+
+    #[test]
+    fn moving_to_another_pocket_names_the_pocket() {
+        let world = real_world();
+        let shoes = ItemRef {
+            kind: world.item_type_index("deck_shoes").unwrap(),
+            material: world.content().material_index("polyester").unwrap(),
+        };
+        let moved = |worn, pocket| Event::Pocketed {
+            item: shoes,
+            worn,
+            pocket,
+        };
+        assert_eq!(
+            describe_in(&world, moved(0, 2)).as_deref(),
+            Some("You put the deck shoes (Polyester) in your left leg pocket.")
+        );
+        assert_eq!(
+            describe_in(&world, moved(5, 0)).as_deref(),
+            Some("You put the deck shoes (Polyester) in your pocket."),
+            "a pocket that isn't there"
+        );
+        assert_eq!(
+            describe(moved(0, 2)).as_deref(),
+            Some("You move it to another pocket.")
+        );
+    }
+
+    #[test]
+    fn putting_on_and_taking_off_say_what_and_why_not() {
+        let world = real_world();
+        let shoes = ItemRef {
+            kind: world.item_type_index("deck_shoes").unwrap(),
+            material: world.content().material_index("polyester").unwrap(),
+        };
+        let line = |event| describe_in(&world, event).unwrap_or_default();
+        assert_eq!(
+            line(Event::PutOn(shoes)),
+            "You put on the deck shoes (Polyester)."
+        );
+        assert_eq!(
+            line(Event::TookOff(shoes)),
+            "You take off the deck shoes (Polyester)."
+        );
+        let wearing = Blocked::Wearing { item: shoes.kind };
+        assert_eq!(
+            line(Event::CannotDress(wearing)),
+            "Take off your deck shoes first."
+        );
+        assert_eq!(
+            line(Event::CannotDress(Blocked::NotPossible)),
+            "You can't wear that."
+        );
+        assert_eq!(
+            describe(Event::PutOn(shoes)).as_deref(),
+            Some("You put on the item.")
+        );
+        assert_eq!(
+            describe(Event::CannotDress(wearing)).as_deref(),
+            Some("Take off your item first.")
+        );
+    }
+
+    #[test]
+    fn a_cell_too_low_for_the_work_says_by_how_much() {
+        let world = real_world();
+        let cutter = world.item_type_index("basic_laser_cutter").unwrap();
+        let low = Blocked::LowCharge {
+            item: cutter,
+            need_kj: 120,
+            have_kj: 30,
+        };
+        assert_eq!(
+            blocked_text(low, 0, Some(&world)),
+            "The basic laser cutter's cell is too low for that: it needs 120 kJ and has 30."
+        );
+        assert_eq!(blocked_short(low, 0, Some(&world)), "cell 30/120 kJ");
+    }
+
+    #[test]
+    fn putting_things_away_says_what_went_where_or_why_not() {
+        let world = real_world();
+        let shiv = ItemRef {
+            kind: world.item_type_index("shiv").unwrap(),
+            material: world.content().material_index("bone").unwrap(),
+        };
+        let locker = world.content().furniture_index("locker").unwrap();
+        let stored = |into| describe_in(&world, Event::Stored { item: shiv, into });
+        assert_eq!(
+            stored(locker).as_deref(),
+            Some("You put the shiv (Bone) in the locker.")
+        );
+        assert_eq!(
+            stored(999).as_deref(),
+            Some("You put the shiv (Bone) in the container.")
+        );
+        let stored = Event::Stored {
+            item: shiv,
+            into: locker,
+        };
+        assert_eq!(describe(stored).as_deref(), Some("You put it away."));
+        let cannot = |blocked| describe(Event::CannotStore(blocked)).unwrap_or_default();
+        assert_eq!(cannot(Blocked::Full), "There's no room left in there.");
+        assert_eq!(
+            cannot(Blocked::NotPossible),
+            "There's nothing there to put things in."
+        );
+        assert_eq!(cannot(Blocked::CantSee), "You can't see there.");
+        assert_eq!(
+            describe_in(&world, Event::CannotStore(Blocked::Full)).as_deref(),
+            Some("There's no room left in there.")
+        );
+        assert_eq!(blocked_short(Blocked::Full, 0, None), "full");
     }
 
     #[test]
@@ -649,6 +1297,7 @@ mod tests {
             item: scrap,
             need: 3,
             have: 1,
+            tag: None,
         };
         let repair = number(&world, "repair");
         assert_eq!(
@@ -672,6 +1321,30 @@ mod tests {
             describe_in(&world, unable).as_deref(),
             Some("You need 3 scrap for that; you have 1.")
         );
+        let metal = world
+            .content()
+            .material_tags()
+            .iter()
+            .position(|&t| t == "metal");
+        let metal_only = Blocked::Missing {
+            item: scrap,
+            need: 3,
+            have: 0,
+            tag: metal.and_then(|i| u16::try_from(i).ok()),
+        };
+        assert_eq!(
+            blocked_text(metal_only, repair, Some(&world)),
+            "You need 3 metal scrap for that; you have 0."
+        );
+        assert_eq!(
+            blocked_short(metal_only, repair, Some(&world)),
+            "needs 3 metal scrap"
+        );
+        assert_eq!(
+            blocked_text(metal_only, repair, None),
+            "You need 3 item for that; you have 0.",
+            "without a world, no tag either"
+        );
     }
 
     #[test]
@@ -683,6 +1356,7 @@ mod tests {
                 item: laser,
                 need: 1,
                 have: 0,
+                tag: None,
             },
             number(&world, "repair"),
             Some(&world),
@@ -712,6 +1386,106 @@ mod tests {
             })
             .as_deref(),
             Some("Something is lying on it. Move it out of the way first.")
+        );
+    }
+
+    #[test]
+    fn a_door_held_by_its_breach_interlock_says_why_in_one_log_line() {
+        assert_eq!(
+            blocked_short(Blocked::Interlocked, 0, None),
+            "breach interlock"
+        );
+        let held = blocked_text(Blocked::Interlocked, 0, None);
+        assert!(held.starts_with("Breach interlock"), "{held}");
+        assert!(held.chars().count() <= 78, "fits the log: {held}");
+    }
+
+    #[test]
+    fn power_returning_names_the_circuit_and_counts_the_lights() {
+        let world = real_world();
+        let powered = |lights| Event::Powered { circuit: 0, lights };
+        assert_eq!(
+            describe_in(&world, powered(1)).as_deref(),
+            Some("Power returns to the emergency circuit: 1 light comes on.")
+        );
+        assert_eq!(
+            describe(powered(2)).as_deref(),
+            Some("Power returns to the ship's circuit: 2 lights come on.")
+        );
+        assert_eq!(
+            describe(powered(0)).as_deref(),
+            Some("Power returns to the ship's circuit.")
+        );
+    }
+
+    #[test]
+    fn a_sealed_suit_says_when_it_seals_opens_and_runs_low() {
+        let said = |event| describe(event).unwrap_or_default();
+        assert_eq!(
+            said(Event::SuitSealed),
+            "Your suit seals: you're breathing from its canister."
+        );
+        assert_eq!(
+            said(Event::SuitOpened),
+            "Your suit's visor opens: the air here is breathable."
+        );
+        let air = |level, seconds_left| {
+            said(Event::SuitAir {
+                level,
+                seconds_left,
+            })
+        };
+        assert_eq!(
+            air(SuitAirLevel::Half, 111),
+            "Suit air at half: 1:51 left. Time to start back."
+        );
+        assert_eq!(
+            air(SuitAirLevel::Quarter, 55),
+            "Suit air low: 0:55 left. Get back to breathable air now."
+        );
+        assert_eq!(
+            air(SuitAirLevel::Low, 22),
+            "Suit air almost gone: 0:22 left!"
+        );
+        let cycled = Event::Cycled {
+            at: nighthawk_sim::Pos::new(0, 0, 0),
+        };
+        assert_eq!(
+            said(cycled),
+            "The airlock cycles: its other door shuts first."
+        );
+        let empty = air(SuitAirLevel::Empty, 0);
+        assert!(
+            empty.starts_with("Your suit's canister is empty"),
+            "{empty}"
+        );
+        for level in [
+            SuitAirLevel::Half,
+            SuitAirLevel::Quarter,
+            SuitAirLevel::Empty,
+        ] {
+            assert!(air(level, 599).chars().count() <= 78, "fits the log");
+        }
+    }
+
+    #[test]
+    fn fitting_and_taking_out_a_canister_say_so() {
+        let world = real_world();
+        let suit = ItemRef {
+            kind: world.item_type_index("rescue_suit").unwrap(),
+            material: world.content().material_index("polyester").unwrap(),
+        };
+        let line = |event| describe_in(&world, event).unwrap_or_default();
+        assert_eq!(
+            line(Event::Reloaded {
+                item: suit,
+                fill: 8000
+            }),
+            "You fit an oxygen canister (8.0 L) into the rescue suit (Polyester)."
+        );
+        assert_eq!(
+            line(Event::Unloaded(suit)),
+            "You take the canister out of the rescue suit (Polyester)."
         );
     }
 }

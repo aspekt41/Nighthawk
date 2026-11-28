@@ -16,11 +16,16 @@
 //! Decks are listed bottom to top: the first deck is `z = 0`. Every deck must
 //! be the same size, because the [`Map`] is one 3D box.
 //!
+//! Furniture is drawn where it stands, with every tile it covers: if `"C"`
+//! is a stasis chamber two tiles long, `CC` is one chamber and `CCCC` two.
+//! The loader cuts the drawing into pieces in reading order, so the first
+//! tile of a piece it meets is its top-left (see [`cut_into_pieces`]).
+//!
 //! This module does no file I/O. It turns JSON *text* into a map, so the sim
 //! stays pure and the tests don't need files. Reading the file from disk is
 //! the front-end's job.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use schemars::JsonSchema;
@@ -28,10 +33,12 @@ use serde::Deserialize;
 
 use crate::air::Mix;
 use crate::content::Content;
+use crate::furniture::{FurnitureType, Piece};
 use crate::heat::{MAX_CELSIUS, MIN_CELSIUS, celsius_to_mk};
-use crate::item::{FloorItem, Item};
+use crate::item::{self, FloorItem, Item, ItemContext, ItemType};
 use crate::map::{Map, StairsError, Tile};
 use crate::pos::Pos;
+use crate::power::CellType;
 
 /// The glyph that marks the player's starting position.
 const PLAYER_START: char = '@';
@@ -52,6 +59,10 @@ pub struct LoadedMap {
     pub floor_items: Vec<FloorItem>,
     /// What the player starts out wearing.
     pub worn: Vec<Item>,
+    /// The lines the log opens with in a new game on this map.
+    pub intro: Vec<String>,
+    /// Every piece of furniture, in reading order of their top-left tiles.
+    pub furniture: Vec<Piece>,
 }
 
 /// A mistake in a list of items in a map (on the floor, or worn).
@@ -68,6 +79,17 @@ pub enum ItemSpecError {
     NoneOf {
         item: String,
     },
+    /// A `charge_percent` over 100, or on something that holds no charge.
+    Charge {
+        item: String,
+        problem: &'static str,
+    },
+    /// Something in `player_wears` that goes where something before it in
+    /// the list already is (decision D61).
+    SlotTaken {
+        item: String,
+        slot: String,
+    },
     /// Something in `player_wears` that can't be worn.
     NotWearable {
         item: String,
@@ -83,7 +105,12 @@ impl fmt::Display for ItemSpecError {
                 "{item:?} is made of {material:?}, which isn't a material"
             ),
             ItemSpecError::NoneOf { item } => write!(f, "{item:?} has a count of 0"),
+            ItemSpecError::Charge { item, problem } => write!(f, "{item:?} {problem}"),
             ItemSpecError::NotWearable { item } => write!(f, "{item:?} can't be worn"),
+            ItemSpecError::SlotTaken { item, slot } => write!(
+                f,
+                "{item:?} is worn on the {slot}, where something else already is"
+            ),
         }
     }
 }
@@ -105,6 +132,18 @@ pub enum LegendError {
     Item { glyph: char, error: ItemSpecError },
     /// Items placed on something solid.
     ItemsInSolid { glyph: char },
+    /// An entry naming furniture that isn't defined.
+    UnknownFurniture { glyph: char, furniture: String },
+    /// Furniture fields that don't go together: furniture on something
+    /// solid, or `turned` or `contents` with no furniture.
+    Furniture { glyph: char, problem: &'static str },
+    /// Contents bigger than the furniture holds.
+    TooFull {
+        glyph: char,
+        furniture: String,
+        holds_ml: u32,
+        contents_ml: u64,
+    },
 }
 
 impl fmt::Display for LegendError {
@@ -130,6 +169,22 @@ impl fmt::Display for LegendError {
             LegendError::StartInsideSomething { structure } => write!(
                 f,
                 "'{PLAYER_START}' marks where the player starts, so it must stand for something walkable, not {structure:?}"
+            ),
+            LegendError::UnknownFurniture { glyph, furniture } => write!(
+                f,
+                "legend entry {glyph:?} has furniture {furniture:?}, which isn't furniture"
+            ),
+            LegendError::Furniture { glyph, problem } => {
+                write!(f, "legend entry {glyph:?} {problem}")
+            }
+            LegendError::TooFull {
+                glyph,
+                furniture,
+                holds_ml,
+                contents_ml,
+            } => write!(
+                f,
+                "legend entry {glyph:?}: its contents take {contents_ml} ml, but a {furniture} holds {holds_ml} ml"
             ),
         }
     }
@@ -186,6 +241,15 @@ pub enum MapError {
         deck: usize,
         celsius: i32,
     },
+    /// A piece of furniture drawn the wrong shape: starting at `at`, it
+    /// also needs `needs` drawn with the same character (and not part of
+    /// another piece).
+    FurnitureShape {
+        glyph: char,
+        furniture: String,
+        at: Pos,
+        needs: Pos,
+    },
 }
 
 impl fmt::Display for MapError {
@@ -221,6 +285,16 @@ impl fmt::Display for MapError {
             MapError::PlayerStartCount { found } => write!(
                 f,
                 "map must have exactly one '{PLAYER_START}' (player start); found {found}"
+            ),
+            MapError::FurnitureShape {
+                glyph,
+                furniture,
+                at,
+                needs,
+            } => write!(
+                f,
+                "deck {}, row {}, column {}: the {furniture} {glyph:?} starting here also needs row {}, column {} drawn as {glyph:?}",
+                at.z, at.y, at.x, needs.y, needs.x
             ),
         }
     }
@@ -271,10 +345,15 @@ pub(crate) struct MapFile {
     /// What the player starts out wearing.
     #[serde(default)]
     player_wears: Vec<ItemSpec>,
+    /// Optional: the lines the log opens with when a new game starts on
+    /// this map, like "Emergency power offline." (D66).
+    #[serde(default)]
+    intro: Vec<String>,
 }
 
 /// Some items, in a map: a type, optionally a material other than its own,
-/// and how many (1 if left out).
+/// how many (1 if left out), and for power cells and things that run on
+/// them, how charged (decision D59).
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ItemSpec {
@@ -283,6 +362,11 @@ struct ItemSpec {
     material: Option<String>,
     #[serde(default = "one")]
     count: u32,
+    /// For a cell, how full it is, 0 to 100 (full if left out). For
+    /// something that takes a cell, it comes with one this full (and with
+    /// none if left out).
+    #[serde(default)]
+    charge_percent: Option<u8>,
 }
 
 /// The default `count`. Serde's `default = "..."` names a function.
@@ -314,6 +398,19 @@ struct Placed {
     /// Items lying on it.
     #[serde(default)]
     items: Vec<ItemSpec>,
+    /// Furniture standing on it, by id. Draw every tile the furniture
+    /// covers with this entry's character. Optional.
+    #[serde(default)]
+    furniture: Option<String>,
+    /// The furniture is turned a quarter, swapping its width and height:
+    /// a bed two tiles across becomes two tiles down. Optional.
+    #[serde(default)]
+    turned: bool,
+    /// Items inside the furniture, if it's a container like a locker:
+    /// every piece drawn with this character holds its own copies.
+    /// Optional.
+    #[serde(default)]
+    contents: Vec<ItemSpec>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -349,7 +446,9 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
         mut map,
         starts,
         floor_items,
+        furnished,
     } = build(&file.decks, &legend, (width, height))?;
+    let furniture = cut_into_pieces(&furnished, content)?;
 
     map.check_stairs().map_err(MapError::Stairs)?;
     fill_air(&mut map, &file.decks)?;
@@ -366,6 +465,8 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
             content: content.clone(),
             floor_items,
             worn,
+            intro: file.intro,
+            furniture,
         }),
         _ => Err(MapError::PlayerStartCount {
             found: starts.len(),
@@ -379,6 +480,9 @@ struct Built {
     map: Map,
     starts: Vec<Pos>,
     floor_items: Vec<FloorItem>,
+    /// Every tile drawn with furniture, in reading order, with the
+    /// character it's drawn with and what it stands there.
+    furnished: Vec<(Pos, char, Furnish)>,
 }
 
 /// Places every glyph of every deck on a new `width` × `height` map.
@@ -392,6 +496,7 @@ fn build(
         map: Map::filled(to_i32(width), to_i32(height), depth, Tile::default()),
         starts: Vec::new(),
         floor_items: Vec::new(),
+        furnished: Vec::new(),
     };
     for (z, y, x, glyph) in cells(decks) {
         let at = Pos::new(to_i32(x), to_i32(y), to_i32(z));
@@ -405,8 +510,53 @@ fn build(
         if glyph == PLAYER_START {
             built.starts.push(at);
         }
+        built
+            .furnished
+            .extend(placed.furniture.map(|f| (at, glyph, f)));
     }
     Ok(built)
+}
+
+/// Cuts the tiles drawn with furniture into pieces. They're visited in
+/// reading order, so the first tile of a piece met is its top-left. A
+/// piece then claims every tile its size covers from there, and each must
+/// be drawn with the same character and not be part of a piece already;
+/// otherwise the drawing is the wrong shape, and the error says where.
+fn cut_into_pieces(
+    furnished: &[(Pos, char, Furnish)],
+    content: &Content,
+) -> Result<Vec<Piece>, MapError> {
+    let drawn: HashMap<Pos, char> = furnished.iter().map(|&(p, c, _)| (p, c)).collect();
+    let mut claimed = HashSet::new();
+    let mut pieces = Vec::new();
+    for (at, glyph, furnish) in furnished {
+        let (at, glyph) = (*at, *glyph);
+        if claimed.contains(&at) {
+            continue;
+        }
+        let kind = &content.furniture.list()[usize::from(furnish.kind)];
+        let piece = Piece {
+            kind: furnish.kind,
+            material: furnish.material,
+            at,
+            turned: furnish.turned,
+            contents: furnish.contents.clone(),
+        };
+        // `HashSet::insert` returns false if the tile was already there.
+        if let Some(needs) = piece
+            .tiles(kind)
+            .find(|p| drawn.get(p) != Some(&glyph) || !claimed.insert(*p))
+        {
+            return Err(MapError::FurnitureShape {
+                glyph,
+                furniture: kind.id.clone(),
+                at,
+                needs,
+            });
+        }
+        pieces.push(piece);
+    }
+    Ok(pieces)
 }
 
 /// Every glyph in every deck, as `(deck, row, column, glyph)`, in reading
@@ -461,6 +611,17 @@ struct Placement {
     structure: u16,
     material: u16,
     items: Vec<Item>,
+    /// The furniture standing there, if any.
+    furniture: Option<Furnish>,
+}
+
+/// The furniture a legend entry stands on its tiles.
+#[derive(Debug, Clone)]
+struct Furnish {
+    kind: u16,
+    material: u16,
+    turned: bool,
+    contents: Vec<Item>,
 }
 
 /// The items an item list in a map stands for: `count` new items each.
@@ -490,10 +651,53 @@ fn make_items(specs: &[ItemSpec], content: &Content) -> Result<Vec<Item>, ItemSp
                 item: spec.item.clone(),
             });
         }
-        let one = Item::new(kind, material, types);
+        let mut one = Item::new(kind, material, types);
+        charge(&mut one, spec, content)?;
         items.extend(std::iter::repeat_n(one, spec.count as usize));
     }
     Ok(items)
+}
+
+/// Charges a new `item` as `spec` says: a cell to its `charge_percent`
+/// (full without one); something that takes a cell, with a new cell that
+/// full, if there's a `charge_percent`.
+fn charge(item: &mut Item, spec: &ItemSpec, content: &Content) -> Result<(), ItemSpecError> {
+    let problem = |problem| {
+        Err(ItemSpecError::Charge {
+            item: spec.item.clone(),
+            problem,
+        })
+    };
+    let types = content.item_types.list();
+    let kind = &types[usize::from(item.kind)];
+    let percent = spec.charge_percent.unwrap_or(100);
+    if percent > 100 {
+        return problem("has a charge_percent over 100");
+    }
+    let share = |capacity: u32| {
+        let j = u64::from(capacity) * u64::from(percent) / 100;
+        u32::try_from(j).unwrap_or(u32::MAX)
+    };
+    if let Some(canister) = &kind.canister {
+        item.o2_ml = share(canister.capacity_ml);
+        return Ok(());
+    }
+    match (spec.charge_percent, &kind.cell, kind.slot_takes()) {
+        (_, Some(cell), _) => item.charge_j = share(cell.capacity_j()),
+        (Some(_), None, Some(takes)) => {
+            // Content checks guarantee it's a real cell or canister type.
+            let slot_kind = content.item_types.index_of(takes).unwrap_or(0);
+            let slot_type = &types[usize::from(slot_kind)];
+            let material = content.materials.index_of(&slot_type.material).unwrap_or(0);
+            let mut filled = Item::new(slot_kind, material, types);
+            filled.charge_j = share(slot_type.cell.as_ref().map_or(0, CellType::capacity_j));
+            filled.o2_ml = share(slot_type.canister.as_ref().map_or(0, |c| c.capacity_ml));
+            item.cell = Some(Box::new(filled));
+        }
+        (Some(_), None, None) => return problem("has a charge_percent, but holds no charge"),
+        (None, None, _) => {}
+    }
+    Ok(())
 }
 
 /// The items a legend entry lays on the floor, which needs to be walkable.
@@ -521,8 +725,27 @@ fn worn_items(specs: &[ItemSpec], content: &Content) -> Result<Vec<Item>, MapErr
         Some(item) => Err(MapError::Wearing(ItemSpecError::NotWearable {
             item: types[usize::from(item.kind)].id.clone(),
         })),
-        None => Ok(items),
+        None => slots_free(items, types),
     }
+}
+
+/// `items`, if no two of them are worn in the same slot.
+fn slots_free(items: Vec<Item>, types: &[ItemType]) -> Result<Vec<Item>, MapError> {
+    let Some(slot) = item::shared_slot(&items, types) else {
+        return Ok(items);
+    };
+    // The second item in that slot is the one that doesn't fit.
+    let in_slot = |i: &&Item| {
+        types[usize::from(i.kind)]
+            .wear
+            .as_ref()
+            .is_some_and(|w| w.slot == slot)
+    };
+    let second = items.iter().filter(in_slot).nth(1).map_or(0, |i| i.kind);
+    Err(MapError::Wearing(ItemSpecError::SlotTaken {
+        item: types[usize::from(second)].id.clone(),
+        slot: slot.to_string(),
+    }))
 }
 
 /// Turns the legend's one-character string keys into `char`s, and each
@@ -576,12 +799,104 @@ fn place(glyph: char, entry: &LegendEntry, content: &Content) -> Result<Placemen
                 material: material_id.clone(),
             })?;
     let items = floor_items(glyph, specs, tile, content)?;
+    let furniture = match entry {
+        LegendEntry::Placed(p) => furnish(glyph, p, tile, content)?,
+        LegendEntry::Id(_) => None,
+    };
     Ok(Placement {
         tile,
         structure,
         material,
         items,
+        furniture,
     })
+}
+
+/// What's wrong with furniture on something solid.
+const ON_SOLID: &str = "stands furniture on something solid; it needs a floor";
+/// What's wrong with `"turned": true` and no furniture.
+const NOTHING_TO_TURN: &str = "is turned, but has no furniture to turn";
+/// What's wrong with `"contents"` and no furniture.
+const NOTHING_TO_HOLD: &str = "has contents, but no furniture to hold them";
+
+/// The furniture a legend entry stands on its tiles, if it names any. It
+/// needs `tile` to be walkable, and the player can't start inside
+/// furniture that's in the way.
+fn furnish(
+    glyph: char,
+    placed: &Placed,
+    tile: Tile,
+    content: &Content,
+) -> Result<Option<Furnish>, LegendError> {
+    let Some(id) = &placed.furniture else {
+        return match (placed.turned, placed.contents.is_empty()) {
+            (true, _) => Err(LegendError::Furniture {
+                glyph,
+                problem: NOTHING_TO_TURN,
+            }),
+            (_, false) => Err(LegendError::Furniture {
+                glyph,
+                problem: NOTHING_TO_HOLD,
+            }),
+            _ => Ok(None),
+        };
+    };
+    let kind = content
+        .furniture
+        .index_of(id)
+        .ok_or_else(|| LegendError::UnknownFurniture {
+            glyph,
+            furniture: id.clone(),
+        })?;
+    let made = &content.furniture.list()[usize::from(kind)];
+    if !tile.is_walkable() {
+        return Err(LegendError::Furniture {
+            glyph,
+            problem: ON_SOLID,
+        });
+    }
+    if glyph == PLAYER_START && !made.walkable {
+        return Err(LegendError::StartInsideSomething {
+            structure: id.clone(),
+        });
+    }
+    let material = content
+        .materials
+        .index_of(&made.material)
+        .expect("furniture materials were checked on load");
+    let contents = contents_of(glyph, placed, made, content)?;
+    Ok(Some(Furnish {
+        kind,
+        material,
+        turned: placed.turned,
+        contents,
+    }))
+}
+
+/// The items a legend entry puts inside its furniture, which must fit:
+/// all together, no bigger than what `made` holds.
+fn contents_of(
+    glyph: char,
+    placed: &Placed,
+    made: &FurnitureType,
+    content: &Content,
+) -> Result<Vec<Item>, LegendError> {
+    let items = make_items(&placed.contents, content)
+        .map_err(|error| LegendError::Item { glyph, error })?;
+    let ctx = ItemContext {
+        types: content.item_types.list(),
+        materials: content.materials.list(),
+    };
+    let contents_ml: u64 = items.iter().map(|i| ctx.volume_ml(i)).sum();
+    if contents_ml > u64::from(made.holds_ml) {
+        return Err(LegendError::TooFull {
+            glyph,
+            furniture: made.id.clone(),
+            holds_ml: made.holds_ml,
+            contents_ml,
+        });
+    }
+    Ok(items)
 }
 
 /// Checks every deck is the same rectangle and returns its `(width, height)`.
@@ -1071,7 +1386,7 @@ mod material_tests {
             2,
             "the whole list comes along"
         );
-        assert_eq!(loaded.content.structures().len(), 10);
+        assert_eq!(loaded.content.structures().len(), 15);
     }
 
     #[test]
@@ -1160,7 +1475,7 @@ mod item_tests {
         assert!(loaded.floor_items.iter().all(|f| f.at == Pos::new(1, 0, 0)));
         assert_eq!(loaded.floor_items[0].item.kind, 1);
         assert_eq!(loaded.floor_items[3].item.kind, 2);
-        assert_eq!(loaded.content.item_types().len(), 4);
+        assert_eq!(loaded.content.item_types().len(), 10);
         assert!(loaded.worn.is_empty(), "nothing worn unless the map says");
     }
 
@@ -1195,6 +1510,40 @@ mod item_tests {
             error(r#"[ { "item": "scrap", "count": 0 } ]"#, ""),
             r#"legend entry 's': "scrap" has a count of 0"#
         );
+        assert_eq!(
+            error(r#"[ { "item": "cell", "charge_percent": 101 } ]"#, ""),
+            r#"legend entry 's': "cell" has a charge_percent over 100"#
+        );
+        assert_eq!(
+            error(r#"[ { "item": "scrap", "charge_percent": 50 } ]"#, ""),
+            r#"legend entry 's': "scrap" has a charge_percent, but holds no charge"#
+        );
+    }
+
+    #[test]
+    fn canisters_come_full_unless_the_map_says() {
+        let loaded = map_with(
+            r#"[ { "item": "canister" }, { "item": "canister", "charge_percent": 40 } ]"#,
+            "",
+        )
+        .unwrap();
+        let o2: Vec<u32> = loaded.floor_items.iter().map(|f| f.item.o2_ml).collect();
+        assert_eq!(o2, [1000, 400]);
+    }
+
+    #[test]
+    fn cells_come_full_unless_the_map_says_and_tools_come_with_one_if_it_does() {
+        let loaded = map_with(
+            r#"[ { "item": "cell" }, { "item": "cell", "charge_percent": 25 },
+                 { "item": "saw" }, { "item": "saw", "charge_percent": 60 } ]"#,
+            "",
+        )
+        .unwrap();
+        let items: Vec<&Item> = loaded.floor_items.iter().map(|f| &f.item).collect();
+        assert_eq!((items[0].charge_j, items[1].charge_j), (10_000, 2500));
+        assert_eq!(items[2].cell, None, "a saw comes empty");
+        let cell = items[3].cell.as_deref().unwrap();
+        assert_eq!((cell.kind, cell.charge_j), (4, 6000), "or with a cell");
     }
 
     #[test]
@@ -1217,6 +1566,181 @@ mod item_tests {
         assert_eq!(
             error("[]", r#""player_wears": [ { "item": "toga" } ],"#),
             r#"player_wears: "toga" isn't an item"#
+        );
+    }
+
+    #[test]
+    fn the_player_wears_one_thing_in_each_slot() {
+        let two = r#""player_wears": [ { "item": "suit" }, { "item": "boots" } ],"#;
+        assert_eq!(map_with("[]", two).unwrap().worn.len(), 2, "body and feet");
+        let three = r#""player_wears": [ { "item": "boots" }, { "item": "suit" },
+                                           { "item": "boots" } ],"#;
+        assert_eq!(
+            error("[]", three),
+            r#"player_wears: "boots" is worn on the feet, where something else already is"#
+        );
+    }
+}
+
+#[cfg(test)]
+mod furniture_tests {
+    use super::parse_map_for_tests as parse_map;
+    use super::*;
+
+    /// A one-deck map drawn with `rows`, with floor `.`, wall `#`, and the
+    /// test furniture: `b` a bench (two tiles across), `B` a bench turned
+    /// to run down, `s` a stool you can walk through, `c` a crate in the
+    /// way.
+    fn map(rows: &[&str]) -> Result<LoadedMap, MapError> {
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "legend": {{ ".": "floor", "#": "wall",
+                     "b": {{ "structure": "floor", "furniture": "bench" }},
+                     "B": {{ "structure": "floor", "furniture": "bench", "turned": true }},
+                     "s": {{ "structure": "floor", "furniture": "stool" }},
+                     "c": {{ "structure": "floor", "furniture": "crate" }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        parse_map(&json)
+    }
+
+    fn error(rows: &[&str]) -> String {
+        map(rows).unwrap_err().to_string()
+    }
+
+    /// Where each piece's top-left is, and whether it's turned.
+    fn placed(loaded: &LoadedMap) -> Vec<(i32, i32, bool)> {
+        let pieces = loaded.furniture.iter();
+        pieces.map(|p| (p.at.x, p.at.y, p.turned)).collect()
+    }
+
+    #[test]
+    fn furniture_is_drawn_where_it_stands_and_cut_into_pieces() {
+        let loaded = map(&["@bbbb.", "c.B..s", "..B..."]).unwrap();
+        assert_eq!(
+            placed(&loaded),
+            [
+                (1, 0, false),
+                (3, 0, false),
+                (0, 1, false),
+                (2, 1, true),
+                (5, 1, false)
+            ],
+            "two benches side by side, a crate, a turned bench and a stool"
+        );
+        let bench = loaded.content.furniture_index("bench").unwrap();
+        assert_eq!(loaded.furniture[0].kind, bench);
+        let steel = loaded.content.material_index("steel").unwrap();
+        assert_eq!(loaded.furniture[0].material, steel, "its own material");
+        let floor = loaded.content.structure_index("floor").unwrap();
+        assert_eq!(
+            loaded.map.structure_index(Pos::new(1, 0, 0)),
+            Some(floor),
+            "standing on the floor"
+        );
+    }
+
+    #[test]
+    fn furniture_drawn_the_wrong_shape_says_where() {
+        assert_eq!(
+            error(&["@b."]),
+            "deck 0, row 0, column 1: the bench 'b' starting here also needs row 0, column 2 drawn as 'b'"
+        );
+        assert_eq!(
+            error(&["@bbb"]),
+            "deck 0, row 0, column 3: the bench 'b' starting here also needs row 0, column 4 drawn as 'b'",
+            "an odd one out at the end of the row (off the map)"
+        );
+        assert_eq!(
+            error(&["@B.", "..."]),
+            "deck 0, row 0, column 1: the bench 'B' starting here also needs row 1, column 1 drawn as 'B'"
+        );
+        assert!(map(&["@bb", "BB.", "BB."]).is_ok(), "pieces may touch");
+    }
+
+    #[test]
+    fn legend_mistakes_with_furniture_are_errors() {
+        let one = |entry: &str| {
+            let json = format!(
+                r##"{{ "id": "t", "name": "T", "legend": {{ ".": "floor", "#": "wall", "x": {entry} }},
+                     "decks": [ {{ "rows": ["@x"] }} ] }}"##
+            );
+            parse_map(&json).unwrap_err().to_string()
+        };
+        assert_eq!(
+            one(r#"{ "structure": "floor", "furniture": "sofa" }"#),
+            r#"legend entry 'x' has furniture "sofa", which isn't furniture"#
+        );
+        assert_eq!(
+            one(r#"{ "structure": "wall", "furniture": "crate" }"#),
+            "legend entry 'x' stands furniture on something solid; it needs a floor"
+        );
+        assert_eq!(
+            one(r#"{ "structure": "floor", "turned": true }"#),
+            "legend entry 'x' is turned, but has no furniture to turn"
+        );
+    }
+
+    #[test]
+    fn a_container_drawn_on_the_map_holds_what_its_entry_says() {
+        let json = |contents: &str| {
+            format!(
+                r##"{{ "id": "t", "name": "T", "legend": {{ ".": "floor",
+                     "c": {{ "structure": "floor", "furniture": "cabinet", "contents": {contents} }} }},
+                     "decks": [ {{ "rows": ["@cc"] }} ] }}"##
+            )
+        };
+        let loaded = parse_map(&json(r#"[ { "item": "scrap", "count": 2 } ]"#)).unwrap();
+        assert_eq!(loaded.furniture.len(), 2);
+        for piece in &loaded.furniture {
+            assert_eq!(piece.contents.len(), 2, "each cabinet gets its own");
+        }
+        let error = |contents: &str| parse_map(&json(contents)).unwrap_err().to_string();
+        assert_eq!(
+            error(r#"[ { "item": "cutter", "count": 2 } ]"#),
+            "legend entry 'c': its contents take 1600 ml, but a cabinet holds 1000 ml"
+        );
+        assert_eq!(
+            error(r#"[ { "item": "toga" } ]"#),
+            r#"legend entry 'c': "toga" isn't an item"#
+        );
+    }
+
+    #[test]
+    fn contents_need_furniture_and_only_containers_hold_any() {
+        let one = |entry: &str| {
+            let json = format!(
+                r##"{{ "id": "t", "name": "T", "legend": {{ ".": "floor", "x": {entry} }},
+                     "decks": [ {{ "rows": ["@x"] }} ] }}"##
+            );
+            parse_map(&json).unwrap_err().to_string()
+        };
+        assert_eq!(
+            one(r#"{ "structure": "floor", "contents": [ { "item": "scrap" } ] }"#),
+            "legend entry 'x' has contents, but no furniture to hold them"
+        );
+        assert_eq!(
+            one(
+                r#"{ "structure": "floor", "furniture": "crate", "contents": [ { "item": "scrap" } ] }"#
+            ),
+            "legend entry 'x': its contents take 100 ml, but a crate holds 0 ml"
+        );
+    }
+
+    #[test]
+    fn the_player_can_start_on_a_stool_but_not_inside_a_crate() {
+        let on = |furniture: &str| {
+            let json = format!(
+                r##"{{ "id": "t", "name": "T", "legend": {{ ".": "floor",
+                     "@": {{ "structure": "floor", "furniture": "{furniture}" }} }},
+                     "decks": [ {{ "rows": ["@."] }} ] }}"##
+            );
+            parse_map(&json)
+        };
+        assert_eq!(on("stool").unwrap().furniture.len(), 1);
+        assert_eq!(
+            on("crate").unwrap_err().to_string(),
+            "'@' marks where the player starts, so it must stand for something walkable, not \"crate\""
         );
     }
 }
