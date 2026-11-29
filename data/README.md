@@ -264,8 +264,10 @@ standing there first, then for the structure.
 
 How to make items from items in your pockets or in containers within
 reach (a locker beside you), on the crafting screen
-(`C`). You know a craft once you've carried every kind of item it uses at
-some time: pick up your first scrap and the shiv comes to mind.
+(`C`). You know a craft once you've carried any kind of item it uses at
+some time (D82): pick up your first scrap and the shiv comes to mind,
+with everything else made with scrap, and the crafting screen says what
+each still needs, so it's something to look for.
 
 ```json
 { "crafts": [
@@ -296,7 +298,7 @@ What you can build on the build screen (`B`, decision D75): a structure
 that takes a tile's place (a partition wall, a door) or a piece of
 furniture that stands on it (a locker, a workbench). Choose one, then a
 direction: it's built on the tile beside you that way. As with crafts, you
-know a construction once you've carried every kind of item it uses, and
+know a construction once you've carried any kind of item it uses (D82), and
 its items and tools can come from your pockets or a locker beside you.
 
 ```json

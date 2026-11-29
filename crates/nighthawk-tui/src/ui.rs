@@ -3661,24 +3661,35 @@ mod tests {
             "You don't know how to build anything yet."
         );
         let world = workshop(true);
-        let lines = building_lines(&world, 1, Rect::new(0, 0, 120, 100));
-        let texts = building_texts(&world, 1);
+        // Everything using plates, pipe or fasteners is known (D82); pick
+        // out the locker.
+        let known = world.known_constructions();
+        let all = world.content().constructions();
+        let locker = known
+            .iter()
+            .position(|&n| all[usize::from(n)].id == "locker");
+        let locker = locker.unwrap();
+        let lines = building_lines(&world, locker, Rect::new(0, 0, 120, 100));
+        let texts = building_texts(&world, locker);
+        let line_of =
+            |texts: &[String], start: &str| texts.iter().position(|t| t.starts_with(start));
         assert_eq!(
             texts[0],
             "partition wall  2 metal plate, 2 metal pipe, 4 fasteners  20 min"
         );
         assert_eq!(lines[0].style.fg, Some(Color::Yellow), "can be built");
-        assert_eq!(texts[1], "locker  3 metal plate, 4 fasteners  15 min");
-        assert!(lines[1].style.add_modifier.contains(Modifier::REVERSED));
-        assert_eq!(texts[2], "");
-        assert_eq!(texts[3], "Builds a locker.");
-        assert_eq!(texts[4], "Goes on deck plating, beside you.");
-        assert_eq!(texts[5], "Needs a tool with WRENCH 1.");
-        assert!(texts[8].starts_with("j/k choose   Enter build"));
+        let at = line_of(&texts, "locker  ").unwrap();
+        assert_eq!(texts[at], "locker  3 metal plate, 4 fasteners  15 min");
+        assert!(lines[at].style.add_modifier.contains(Modifier::REVERSED));
+        let builds = line_of(&texts, "Builds a locker.").unwrap();
+        assert_eq!(texts[builds - 1], "");
+        assert_eq!(texts[builds + 1], "Goes on deck plating, beside you.");
+        assert_eq!(texts[builds + 2], "Needs a tool with WRENCH 1.");
+        assert!(line_of(&texts, "j/k choose   Enter build").is_some());
         let wall = building_texts(&world, 0);
-        assert_eq!(wall[3], "Builds a partition wall, of the material used.");
+        let builds = line_of(&wall, "Builds a partition wall, of the material used.").unwrap();
         assert!(
-            wall[6].starts_with("Metal plates bolted"),
+            wall[builds + 3].starts_with("Metal plates bolted"),
             "its description"
         );
     }
@@ -3848,13 +3859,15 @@ mod tests {
     fn under_the_list_the_crafting_screen_says_what_the_chosen_craft_makes() {
         let world = with_scrap();
         let texts = crafting_texts(&world, 0);
-        assert_eq!(texts[9], "", "after the five crafts and their reasons");
-        assert_eq!(texts[10], "Makes shiv, of the material used.");
-        assert_eq!(texts[11], "It has CUT 1.");
-        assert!(texts[12].starts_with("A shard of scrap"));
+        let line_of = |texts: &[String], text: &str| texts.iter().position(|t| t == text);
+        // After every craft using scrap (D82) and their reasons.
+        let makes = line_of(&texts, "Makes shiv, of the material used.").unwrap();
+        assert_eq!(texts[makes - 1], "");
+        assert_eq!(texts[makes + 1], "It has CUT 1.");
+        assert!(texts[makes + 2].starts_with("A shard of scrap"));
         let rags = crafting_texts(&world, 1);
-        assert_eq!(rags[10], "Makes 2 × rag, of the material used.");
-        assert_eq!(rags[11], "Needs a tool with CUT 1.");
+        let makes = line_of(&rags, "Makes 2 × rag, of the material used.").unwrap();
+        assert_eq!(rags[makes + 1], "Needs a tool with CUT 1.");
     }
 
     /// A small lit room on the real content: you wear a jumpsuit and deck

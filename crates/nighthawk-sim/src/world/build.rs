@@ -22,11 +22,11 @@ use super::{Event, REACH, World};
 
 impl World {
     /// The constructions the player knows, by number, in list order:
-    /// those whose every ingredient they've carried at some time.
+    /// those using any kind of item they.ve carried (D82).
     pub fn known_constructions(&self) -> Vec<u16> {
         (0..)
             .zip(self.content.constructions())
-            .filter(|(_, c)| self.has_carried_all(&c.uses))
+            .filter(|(_, c)| self.knows_uses(&c.uses))
             .map(|(number, _)| number)
             .collect()
     }
@@ -39,7 +39,7 @@ impl World {
         let Some(c) = self.content.constructions().get(usize::from(construction)) else {
             return Some(Blocked::NotPossible);
         };
-        if !self.has_carried_all(&c.uses) {
+        if !self.knows_uses(&c.uses) {
             return Some(Blocked::NotKnown);
         }
         interact::short_of(self, &c.needs, c.seconds).or_else(|| self.ingredients(&c.uses).err())
@@ -53,7 +53,7 @@ impl World {
         let Some(c) = self.content.constructions().get(usize::from(construction)) else {
             return Some(Blocked::NotPossible);
         };
-        if !self.has_carried_all(&c.uses) {
+        if !self.knows_uses(&c.uses) {
             return Some(Blocked::NotKnown);
         }
         self.place_blocked(c, at)

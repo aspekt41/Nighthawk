@@ -998,8 +998,8 @@ impl World {
         self.carried_kinds.binary_search(&kind).is_ok()
     }
 
-    /// The crafts the player knows, by number, in list order: those whose
-    /// every ingredient they've carried at some time.
+    /// The crafts the player knows, by number, in list order: those using
+    /// any kind of item they've carried at some time (D82).
     pub fn known_crafts(&self) -> Vec<u16> {
         (0..)
             .zip(self.content.crafts())
@@ -1008,19 +1008,23 @@ impl World {
             .collect()
     }
 
-    /// Whether the player has carried every kind of item `craft` uses.
+    /// Whether the player knows `craft`: they've carried something it uses.
     fn knows(&self, craft: &Craft) -> bool {
-        self.has_carried_all(&craft.uses)
+        self.knows_uses(&craft.uses)
     }
 
-    /// Whether the player has carried every kind of item in `uses`: what
-    /// knowing a craft or a construction takes.
-    fn has_carried_all(&self, uses: &[Use]) -> bool {
-        uses.iter().all(|used| {
-            self.content
-                .item_type_index(&used.item)
-                .is_some_and(|kind| self.has_carried(kind))
-        })
+    /// Whether the player has carried any kind of item in `uses`, which is
+    /// what knowing a craft or a construction takes (D82): one piece is
+    /// enough to give you the idea, and the crafting and build screens
+    /// then show what else it needs, as something to look for. Something
+    /// that uses nothing is always known.
+    fn knows_uses(&self, uses: &[Use]) -> bool {
+        uses.is_empty()
+            || uses.iter().any(|used| {
+                self.content
+                    .item_type_index(&used.item)
+                    .is_some_and(|kind| self.has_carried(kind))
+            })
     }
 
     /// Why craft number `craft` can't be made now, if it can't: there's no
@@ -3532,12 +3536,12 @@ mod tests {
             },
             from: cabinet,
         };
-        // Scrap is all the cutter craft uses: having it teaches you that,
+        // Both test crafts use scrap: having it teaches you them (D82),
         // and to build the test wall and cabinet, and lay cable.
         let scrap = u16::try_from(scrap).unwrap();
         let inspired = Event::Inspired {
             item: scrap,
-            crafts: 1,
+            crafts: 2,
         };
         let to_build = Event::InspiredToBuild {
             item: scrap,
@@ -3566,7 +3570,11 @@ mod tests {
             at: CABINET,
             action: TAKE_OUT,
         });
-        assert!(matches!(without_ambient(events)[..], [Event::NoRoom(_)]));
+        // The cutters put in your pockets teach the lamps craft (D82).
+        assert!(matches!(
+            without_ambient(events)[..],
+            [Event::NoRoom(_), Event::Inspired { .. }]
+        ));
         assert_eq!(world.seconds(), 0);
         assert_eq!(world.furniture_at(CABINET).unwrap().contents.len(), 1);
 
@@ -3794,19 +3802,13 @@ mod tests {
             kind: CUTTER,
             material: 1,
         };
-        let inspired = Event::Inspired {
-            item: CUTTER,
-            crafts: 1,
-        };
+        // The cutter teaches nothing new: scrap taught both crafts (D82).
         assert_eq!(
             events,
-            [
-                Event::Crafted {
-                    craft: CRAFT_CUTTER,
-                    item: made
-                },
-                inspired
-            ],
+            [Event::Crafted {
+                craft: CRAFT_CUTTER,
+                item: made
+            }],
             "made of the first scrap used: the carried one"
         );
         let cabinet = world.furniture_at(Pos::new(3, 1, 0)).unwrap();
@@ -5008,13 +5010,17 @@ mod tests {
         let mut world = cutting_world(2);
         let door = Pos::new(2, 1, 0);
         let events = without_ambient(cut(&mut world, door));
+        // Then the cutter you carry gives you the idea for the lamps (D82).
         assert_eq!(
-            events.last(),
-            Some(&Event::Transformed {
-                at: door,
-                action: CUT,
-                was: 4
-            })
+            events[events.len() - 2..],
+            [
+                Event::Transformed {
+                    at: door,
+                    action: CUT,
+                    was: 4
+                },
+                Event::Inspired { item: 1, crafts: 1 }
+            ]
         );
         assert_eq!(world.seconds(), 60, "the recipe's time");
         assert_eq!(world.map().get(door), Some(Tile::FLOOR));
@@ -5030,15 +5036,20 @@ mod tests {
     fn a_tool_too_weak_for_the_material_cuts_nothing() {
         let mut world = cutting_world(1);
         let events = cut(&mut world, Pos::new(2, 1, 0));
+        // The cutter you carry gives you the idea for the lamps (D82),
+        // after your first command, whatever it is.
         assert_eq!(
             events,
-            vec![Event::Unable {
-                action: CUT,
-                blocked: Blocked::Needs {
-                    quality: 0, // LASER, the first test quality
-                    level: 2
-                }
-            }]
+            vec![
+                Event::Unable {
+                    action: CUT,
+                    blocked: Blocked::Needs {
+                        quality: 0, // LASER, the first test quality
+                        level: 2
+                    }
+                },
+                Event::Inspired { item: 1, crafts: 1 }
+            ]
         );
         assert_eq!(world.seconds(), 0);
     }
@@ -5572,13 +5583,17 @@ mod tests {
     }
 
     #[test]
-    fn a_craft_is_known_once_you_have_carried_everything_it_uses() {
-        // Two scraps in your pockets from the start: the cutter craft is
-        // known; the lamps also need a cutter, which you've never had.
+    fn a_craft_is_known_once_you_have_carried_anything_it_uses() {
+        // Two scraps in your pockets from the start: both crafts use scrap,
+        // so both are known (D82), though the lamps also need a cutter,
+        // which you've never had: that's what to look for.
         let mut world = repair_world(2);
         assert!(world.has_carried(2) && !world.has_carried(1));
-        assert_eq!(world.known_crafts(), [CRAFT_CUTTER]);
-        assert_eq!(world.craft_blocked(CRAFT_LAMPS), Some(Blocked::NotKnown));
+        assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
+        assert!(matches!(
+            world.craft_blocked(CRAFT_LAMPS),
+            Some(Blocked::Needs { .. })
+        ));
         assert_eq!(world.craft_blocked(99), Some(Blocked::NotPossible));
         craft(&mut world, CRAFT_CUTTER);
         assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
@@ -5603,19 +5618,19 @@ mod tests {
 
     #[test]
     fn a_new_kind_of_item_says_how_many_crafts_it_taught() {
-        // A cutter on its own teaches nothing: the lamps also use scrap.
+        // A cutter on its own teaches the lamps, which use one (D82).
         let mut world = cabinet_room(&["#*###", "#@c.#", "#####"], r#"[ { "item": "cutter" } ]"#);
         let events = world.apply(Command::Interact {
             at: CABINET,
             action: TAKE_OUT,
         });
         assert!(world.has_carried(CUTTER));
-        assert_eq!(inspired(&events), []);
-        // Scrap is the last thing both crafts lacked: one event for both,
-        // at the end of whatever command brought it.
+        assert_eq!(inspired(&events), [(CUTTER, 1)]);
+        // Scrap teaches the one craft left, the cutter, at the end of
+        // whatever command brought it.
         let scrap = Item::new(SCRAP, 0, world.item_types());
         world.worn[0].pockets[1].push(scrap.clone());
-        assert_eq!(inspired(&world.apply(Command::Wait)), [(SCRAP, 2)]);
+        assert_eq!(inspired(&world.apply(Command::Wait)), [(SCRAP, 1)]);
         // More of a kind you've had before teaches nothing new.
         world.worn[0].pockets[1].push(scrap);
         assert_eq!(inspired(&world.apply(Command::Wait)), []);
@@ -5630,20 +5645,14 @@ mod tests {
             kind: 1,
             material: 1,
         };
-        // The cutter is the last thing the lamps craft needed (D72).
-        let inspired = Event::Inspired {
-            item: cutter.kind,
-            crafts: 1,
-        };
+        // The scraps already taught the lamps craft (D82), so the cutter
+        // teaches nothing new.
         assert_eq!(
             events,
-            vec![
-                Event::Crafted {
-                    craft: CRAFT_CUTTER,
-                    item: cutter
-                },
-                inspired
-            ]
+            vec![Event::Crafted {
+                craft: CRAFT_CUTTER,
+                item: cutter
+            }]
         );
         assert_eq!(world.seconds(), 60);
         assert_eq!(world.carried_count(2), 0, "both scraps used");

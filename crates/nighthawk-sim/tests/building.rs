@@ -65,15 +65,23 @@ fn picking_up_plates_and_fasteners_gives_ideas_for_building() {
             _ => None,
         })
         .sum();
-    // Plates, pipe and fasteners: the partition wall and the locker. The
-    // doors and the workbench want more.
-    assert_eq!(ideas, 2, "{events:?}");
+    // Plates, pipe and fasteners: everything that uses any of them is
+    // known (D82), the partition wall and the locker among them, though
+    // the doors and the workbench want more besides.
     let known = world.known_constructions();
+    assert_eq!(ideas, known.len(), "{events:?}");
     let ids: Vec<&str> = known
         .iter()
         .map(|&n| world.content().constructions()[usize::from(n)].id.as_str())
         .collect();
-    assert_eq!(ids, ["partition_wall", "locker"]);
+    for id in ["partition_wall", "locker", "door", "workbench"] {
+        assert!(ids.contains(&id), "{id} in {ids:?}");
+    }
+    let door = construction(&world, "door");
+    assert!(
+        world.build_blocked(door).is_some(),
+        "known, not yet buildable"
+    );
 }
 
 #[test]

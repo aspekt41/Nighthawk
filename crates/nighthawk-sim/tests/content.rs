@@ -643,9 +643,9 @@ fn craft_number(world: &World, id: &str) -> u16 {
 fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
     let mut world = common::start_world(1);
     assert!(world.known_crafts().is_empty(), "you know nothing at first");
-    // Pick up the four steel scraps at (9, 9): five crafts come to mind,
-    // the shiv and rags, and wire, plate and fasteners (which need a
-    // hammer).
+    // Pick up the four steel scraps at (9, 9): every craft that uses
+    // scrap comes to mind (D82), among them the shiv and rags, and wire,
+    // plate and fasteners (which need a hammer).
     world.apply(Command::Move(Dir::SouthWest));
     world.apply(Command::Interact {
         at: Pos::new(9, 9, 0),
@@ -657,7 +657,18 @@ fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
         craft_number(&world, "metal_plate"),
     );
     let fasteners = craft_number(&world, "fasteners");
-    assert_eq!(world.known_crafts(), [shiv, rags, wire, plate, fasteners]);
+    let known = world.known_crafts();
+    for craft in [shiv, rags, wire, plate, fasteners] {
+        assert!(known.contains(&craft), "{craft} in {known:?}");
+    }
+    let scrap = world.item_type_index("scrap").unwrap();
+    let crafts = world.content().crafts();
+    let uses_scrap = |&n: &u16| {
+        let uses = &crafts[usize::from(n)].uses;
+        uses.iter()
+            .any(|u| world.item_type_index(&u.item) == Some(scrap))
+    };
+    assert!(known.iter().all(uses_scrap), "only those using scrap");
     let before = world.seconds();
     world.apply(Command::Craft(shiv));
     assert_eq!(world.seconds() - before, 300, "five minutes");

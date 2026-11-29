@@ -35,9 +35,9 @@ should be corrected.
 
 Facts you'll need along the way:
 
-- **Next decision number:** D82. Add each new row at the end of the
+- **Next decision number:** D83. Add each new row at the end of the
   table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D81 now).
+  why, areas), and update the range in `CONTRIBUTING.md` (D1–D82 now).
 - **Save layout version:** 35 (reads only 35) (`SAVE_VERSION` in
   `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
   (a new field on a content type or on `World`), bump it, update the two
@@ -77,7 +77,7 @@ exists that M3 will build on, with where to look.
 | Air | O₂, N₂ and CO₂ on every tile. Each connected open space evens out every second; hull damage vents to space; pressure doors have a breach interlock, and airlocks cycle (D30, D33, D65, D69). `Survey` sums up each space. | `air.rs`, `space.rs`, `airlock.rs` |
 | Heat | Heat on every tile, moving with air and between neighbours, and lost through the outer hull. Nothing produces heat yet. Totals are conserved and tested: heat on board plus heat lost equals the start (D34). | `heat.rs` |
 | Body | Breath and warmth meters. Blacking out from either wakes you beside your stasis chamber, which also keeps you breathing and warm while you stand beside it (D33, D34, D63). There's no hunger, thirst or fatigue yet. | `body.rs` |
-| Crafting | 25 crafts. Each is known once you've carried every kind of item it uses. Tools and ingredients count from your pockets and from furniture within reach, and a workbench within reach halves craft times (D56, D57, D70–D73). | `craft.rs`, `data/crafts/` |
+| Crafting | 25 crafts. Each is known once you've carried every kind of item it uses (since D82: any one of them). Tools and ingredients count from your pockets and from furniture within reach, and a workbench within reach halves craft times (D56, D57, D70–D73). | `craft.rs`, `data/crafts/` |
 | The TUI | A map with air and heat overlays (`a`, `t`), a sidebar and a log. Screens that take the map's place: inventory (`i`), crafting (`C`), wear (`W`) and help (`?`). Look (`V`) and interact (`e`) cursors. Keys are tables in `keys.rs` that carry a description of each key, and the help's Keys tab is built from them, so add any new key to a table with its description (D72). | `crates/nighthawk-tui/src/` |
 
 ## 3. What M3 must deliver

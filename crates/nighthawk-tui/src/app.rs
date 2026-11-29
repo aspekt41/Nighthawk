@@ -2051,10 +2051,12 @@ mod tests {
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(last_log(&app), "You make a shiv (Steel).");
         assert_eq!(app.crafting, Some(0), "still open, to make another");
-        // Five crafts known (the shiv, rags, wire, plate and fasteners):
-        // down past the last stops on it, then up one.
+        // Every craft using scrap is known (D82): down five, up one.
         press_all(&mut app, "jjjjjk");
-        assert_eq!(app.crafting, Some(3), "between the first and the last");
+        assert_eq!(app.crafting, Some(4));
+        let last = world(&app).known_crafts().len() - 1;
+        press_all(&mut app, &"j".repeat(last + 3));
+        assert_eq!(app.crafting, Some(last), "down past the last stops on it");
         app.handle_key(key(KeyCode::Esc));
         assert_eq!(app.crafting, None);
     }
@@ -2151,13 +2153,26 @@ mod tests {
         press_all(&mut app, "B");
         assert_eq!(app.building, Some(0));
         assert_eq!(app.help_context(), HelpContext::Building);
-        press_all(&mut app, "jjk");
-        assert_eq!(app.building, Some(0), "two known: down stops at the last");
+        // Everything using plates, pipe or fasteners is known (D82).
+        let known = world(&app).known_constructions();
+        let ids = world(&app).content().constructions();
+        let locker = known
+            .iter()
+            .position(|&n| ids[usize::from(n)].id == "locker");
+        let locker = locker.expect("the locker is known");
+        press_all(&mut app, &"j".repeat(known.len() + 1));
+        assert_eq!(
+            app.building,
+            Some(known.len() - 1),
+            "down stops at the last"
+        );
+        press_all(&mut app, &"k".repeat(known.len()));
+        assert_eq!(app.building, Some(0), "up stops at the first");
         // Anything but a direction cancels.
         app.handle_key(key(KeyCode::Enter));
         press_all(&mut app, "x");
         assert_eq!(last_log(&app), "Never mind.");
-        press_all(&mut app, "Bj");
+        press_all(&mut app, &format!("B{}", "j".repeat(locker)));
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(app.building, None, "closed, so the map shows");
         assert_eq!(

@@ -116,13 +116,19 @@ fn rags_become_cordage_and_cordage_and_scrap_a_hammer() {
             "cordage",
             "wire",
             "metal_plate",
+            "hull_patch_kit",
             "fasteners",
             "sealant_tape",
+            "fuse",
             "glass_lens",
             "makeshift_hammer",
+            "wrench",
+            "knife",
+            "hacksaw",
+            "soldering_iron",
             "sling_pack"
         ],
-        "plate-made tools come to mind once you've held a plate"
+        "anything using what you've held comes to mind, even what you've yet to find (D82)"
     );
 }
 
