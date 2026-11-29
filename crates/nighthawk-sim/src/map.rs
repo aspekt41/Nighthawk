@@ -5,14 +5,17 @@ use serde::{Deserialize, Serialize};
 use crate::air::{Mix, vent_ppm, vented_amount};
 use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
-use crate::pos::{Dir, Pos, Vertical};
-use crate::space::{Space, Survey};
+use crate::pos::{Pos, Vertical};
+use crate::space::Survey;
 use crate::wear::CONDITION_FULL;
 
 // The air and heat code as it was before M4.3 made it faster, for the
 // tests to check the fast code against (D90).
 #[cfg(test)]
 mod reference;
+
+// The layout air and heat move along, kept between seconds (D90).
+mod layout;
 
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
@@ -202,6 +205,12 @@ pub struct Map {
     /// cable starts full.
     condition: Vec<u32>,
     cable_condition: Vec<u32>,
+    /// The layout of the tiles (which connect, the links between them,
+    /// hull faces and damage), worked out when first needed and kept until
+    /// a tile changes (D90). Not saved: it's worked out again after
+    /// loading.
+    #[serde(skip)]
+    layout: layout::Kept,
 }
 
 /// Marks a tile with no cable in [`Map`]'s list of cables.
@@ -232,6 +241,7 @@ impl Map {
             cables: vec![NO_CABLE; len],
             condition: vec![CONDITION_FULL; len],
             cable_condition: vec![CONDITION_FULL; len],
+            layout: layout::Kept::default(),
         }
     }
 
@@ -310,11 +320,15 @@ impl Map {
     /// Makes the tile at `p` structure number `structure`, which is like
     /// `tile`. Setting both together keeps them matching. Positions off
     /// the map are ignored.
+    ///
+    /// This is the only way a tile changes in a game, so it's also where
+    /// the kept layout is thrown away, to be worked out again (D90).
     pub(crate) fn place(&mut self, p: Pos, structure: u16, tile: Tile) {
         if let Some(i) = self.index(p) {
             self.structure[i] = structure;
             self.tiles[i] = tile;
             self.condition[i] = CONDITION_FULL;
+            self.forget_layout();
         }
     }
 
@@ -333,6 +347,7 @@ impl Map {
             tiles.push(tile);
         }
         self.tiles = tiles;
+        self.forget_layout();
         Ok(())
     }
 
@@ -443,28 +458,19 @@ impl Map {
     /// [`Map::spread_air`], as the air moves.)
     pub(crate) fn spread_heat(&mut self) {
         let pressure: Vec<u64> = self.air.iter().map(|mix| mix.total()).collect();
-        // Work out the links first: `exchange` borrows `self.heat` mutably,
-        // and Rust won't let `self` be borrowed again while that's going on.
-        let links = self.air_links();
-        heat::exchange(&mut self.heat, &pressure, &links);
-        for (i, &pa) in pressure.iter().enumerate() {
-            let faces = self.hull_faces(i);
-            let lost = heat::hull_loss(self.heat[i], pa, faces);
+        // The layout is taken out of the map while it's read: `exchange`
+        // borrows `self.heat` mutably, and Rust won't let `self` be
+        // borrowed again while that's going on.
+        let layout = self.take_layout();
+        heat::exchange(&mut self.heat, &pressure, &layout.links);
+        // Only tiles beside the hull lose heat to it: for the rest, the
+        // loss through no faces is nothing.
+        for &(i, faces) in &layout.hull {
+            let lost = heat::hull_loss(self.heat[i], pressure[i], faces);
             self.heat[i] -= lost;
             self.heat_lost += lost;
         }
-    }
-
-    /// How many of tile `i`'s four sides face the outer hull: the solid
-    /// tiles around the map's border, which have deep space behind them.
-    /// Only tiles with air lose heat, so other tiles count none.
-    fn hull_faces(&self, i: usize) -> u64 {
-        if !self.tiles[i].holds_air() {
-            return 0;
-        }
-        let p = self.pos_of(i);
-        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
-        sides.into_iter().filter(|&q| self.is_outer_hull(q)).count() as u64
+        self.keep_layout(layout);
     }
 
     /// Whether `p` is part of the outer hull: a solid tile on the map's
@@ -517,58 +523,30 @@ impl Map {
     /// Returns the tiles of every space that lost air this second, so the
     /// game can tell the player when the air around them is escaping.
     pub(crate) fn spread_air(&mut self) -> Vec<usize> {
+        let layout = self.take_layout();
         let mut venting = Vec::new();
-        for space in self.connected_spaces() {
-            let hole = self.hole_area_around(&space);
+        for (space, hole) in layout.spaces() {
             // Only a space that really lost air: one already at vacuum
             // has nothing left to hiss out.
-            if self.settle(&space, hole) > 0 {
-                venting.extend_from_slice(&space);
+            if self.settle(space, hole) > 0 {
+                venting.extend_from_slice(space);
             }
         }
+        self.keep_layout(layout);
         venting
     }
 
     /// Every connected open space, summed up, and which one each tile is
     /// in (decision D65): what the breach interlock on a pressure door,
     /// its gauges and the air overlay ask about.
+    ///
+    /// It uses the kept layout if a tile hasn't changed since it was
+    /// worked out, and works one out just for this otherwise.
     pub fn survey(&self) -> Survey {
-        let mut space_of = vec![None; self.air.len()];
-        let mut spaces = Vec::new();
-        for (number, tiles) in self.connected_spaces().iter().enumerate() {
-            for &i in tiles {
-                space_of[i] = Some(number);
-            }
-            let air: u64 = tiles.iter().map(|&i| self.air[i].total()).sum();
-            // A space has at least one tile, so the division is safe.
-            let count = tiles.len() as u64;
-            spaces.push(Space {
-                tiles: u32::try_from(tiles.len()).unwrap_or(u32::MAX),
-                hole_cm2: self.hole_area_around(tiles),
-                pressure_pa: air / count,
-            });
+        match &self.layout.0 {
+            Some(layout) => layout.survey(self),
+            None => self.work_out_layout().survey(self),
         }
-        Survey::new((self.width, self.height, self.depth), space_of, spaces)
-    }
-
-    /// The total hole area (cm²) of the hull damage touching `space`: every
-    /// cracked or breached tile beside one of its tiles, each counted once.
-    fn hole_area_around(&self, space: &[usize]) -> u64 {
-        let mut holes: Vec<usize> = space.iter().flat_map(|&i| self.damage_beside(i)).collect();
-        holes.sort_unstable();
-        holes.dedup();
-        holes.iter().map(|&h| self.tiles[h].hole_cm2()).sum()
-    }
-
-    /// The hull-damage tiles on the four sides of tile `i` (same deck).
-    fn damage_beside(&self, i: usize) -> Vec<usize> {
-        let p = self.pos_of(i);
-        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
-        sides
-            .into_iter()
-            .filter_map(|q| self.index(q))
-            .filter(|&q| self.tiles[q].hole_cm2() > 0)
-            .collect()
     }
 
     /// The position of index `i` in the flat tile and air vectors: the
@@ -618,61 +596,6 @@ impl Map {
         escaped
     }
 
-    /// Every connected open space, as lists of indexes into `air`. Each list
-    /// is in ascending order and the lists are ordered by their first
-    /// tile, so the result never depends on how it was worked out.
-    ///
-    /// It uses *union-find*: every tile starts as its own group, and each
-    /// link between two tiles merges their groups. `root` follows a tile's
-    /// chain of parents up to the tile that names its group.
-    fn connected_spaces(&self) -> Vec<Vec<usize>> {
-        let mut parent: Vec<usize> = (0..self.air.len()).collect();
-        for (a, b) in self.air_links() {
-            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
-            // Point the larger root at the smaller one: always the same
-            // choice, whatever order the links come in.
-            parent[ra.max(rb)] = ra.min(rb);
-        }
-        let mut group_of_root: Vec<Option<usize>> = vec![None; self.air.len()];
-        let mut spaces: Vec<Vec<usize>> = Vec::new();
-        for i in (0..self.air.len()).filter(|&i| self.tiles[i].holds_air()) {
-            let r = root(&mut parent, i);
-            let group = *group_of_root[r].get_or_insert_with(|| {
-                spaces.push(Vec::new());
-                spaces.len() - 1
-            });
-            spaces[group].push(i);
-        }
-        spaces
-    }
-
-    /// Every pair of tiles air can move between, as indexes into `air`.
-    /// Each pair is listed once: a tile links to its east and south
-    /// neighbours, and to the deck above if it's a ladder up.
-    fn air_links(&self) -> Vec<(usize, usize)> {
-        self.positions().flat_map(|p| self.links_from(p)).collect()
-    }
-
-    fn links_from(&self, p: Pos) -> Vec<(usize, usize)> {
-        let Some(from) = self.air_index(p) else {
-            return Vec::new();
-        };
-        let mut targets = vec![Pos::new(p.x + 1, p.y, p.z), Pos::new(p.x, p.y + 1, p.z)];
-        if self.get(p).and_then(|t| t.climb) == Some(Vertical::Up) {
-            targets.push(p.climb(Vertical::Up));
-        }
-        targets
-            .into_iter()
-            .filter_map(|t| Some((from, self.air_index(t)?)))
-            .collect()
-    }
-
-    /// The index of `p` in `air`, if `p` is on the map and can hold air.
-    fn air_index(&self, p: Pos) -> Option<usize> {
-        self.get(p).filter(|tile| tile.holds_air())?;
-        self.index(p)
-    }
-
     pub fn width(&self) -> i32 {
         self.width
     }
@@ -703,6 +626,7 @@ impl Map {
     pub(crate) fn set(&mut self, p: Pos, tile: Tile) {
         if let Some(i) = self.index(p) {
             self.tiles[i] = tile;
+            self.forget_layout();
         }
     }
 
@@ -860,6 +784,7 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pos::Dir;
 
     #[test]
     fn walkable_tiles_hold_air_and_others_are_solid() {
