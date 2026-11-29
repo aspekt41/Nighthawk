@@ -412,4 +412,140 @@ mod tests {
         assert!(map.heat_lost() > 0);
         assert_ne!(map.air, start.air);
     }
+
+    // --- Random ships ------------------------------------------------------
+
+    /// A tiny random number generator (xorshift64), so the random ships
+    /// are the same every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+
+        /// A number from `low` up to (not including) `high`, as an `i32`.
+        fn between(&mut self, low: i32, high: i32) -> i32 {
+            low + i32::try_from(self.below(u64::try_from(high - low).unwrap())).unwrap()
+        }
+
+        /// A random tile inside the hull of `map`.
+        fn inside(&mut self, map: &Map) -> Pos {
+            let x = self.between(1, map.width() - 1);
+            let y = self.between(1, map.height() - 1);
+            Pos::new(x, y, self.between(0, map.depth()))
+        }
+    }
+
+    /// A random ship: one to three decks of up to 12 × 8, walled round,
+    /// with a few walls inside and a ladder between each pair of decks,
+    /// full of air, each deck at its own temperature.
+    fn random_ship(rng: &mut Rng) -> Map {
+        let (w, h, d) = (rng.between(4, 13), rng.between(3, 9), rng.between(1, 4));
+        let mut map = Map::filled(w, h, d, Tile::WALL);
+        let inside: Vec<Pos> = map
+            .positions()
+            .filter(|p| (1..w - 1).contains(&p.x) && (1..h - 1).contains(&p.y))
+            .collect();
+        for p in inside {
+            let tile = if rng.below(6) == 0 {
+                Tile::WALL
+            } else {
+                Tile::FLOOR
+            };
+            map.place(p, 0, tile);
+        }
+        for z in 0..d - 1 {
+            // Each pair of decks has its ladder in its own column.
+            map.place(Pos::new(1 + z, 1, z), 0, Tile::LADDER_UP);
+            map.place(Pos::new(1 + z, 1, z + 1), 0, Tile::LADDER_DOWN);
+        }
+        for z in 0..d {
+            map.fill_deck_air(z, Mix::STANDARD);
+            map.set_deck_temperature(z, heat::celsius_to_mk(rng.between(-40, 60)));
+        }
+        map
+    }
+
+    /// One random change, of the kinds a game makes between seconds: a
+    /// tile changed (floor, wall, crack, breach), air set (a puff of a few
+    /// pascals, which can leave a tile with none, normal air, or vacuum),
+    /// gas turned, heat added, a temperature set.
+    fn random_change(map: &mut Map, rng: &mut Rng) {
+        let p = rng.inside(map);
+        let little = |rng: &mut Rng| u32::try_from(rng.below(3)).unwrap();
+        match rng.below(10) {
+            0 => map.place(p, 0, Tile::FLOOR),
+            1 => map.place(p, 0, Tile::WALL),
+            2 => map.place(p, 0, Tile::CRACK),
+            3 => map.place(p, 0, Tile::BREACH),
+            4 => {
+                let puff = [little(rng), little(rng), 0].map(u64::from);
+                map.set_air(p, Mix::from_amounts(puff));
+            }
+            5 => map.set_air(p, Mix::STANDARD),
+            6 => map.set_air(p, Mix::VACUUM),
+            7 => {
+                let scrub = rng.below(2) == 0;
+                map.convert_air(p, little(rng), scrub);
+            }
+            8 => {
+                map.add_heat(p, rng.below(500));
+            }
+            _ => map.set_temperature(p, heat::celsius_to_mk(rng.between(-50, 100))),
+        }
+    }
+
+    /// Steps random ship number `seed` for `seconds` both ways, changing
+    /// it at random about one second in four (so there are quiet spells
+    /// for air to settle and heat to go still), and checks they agree on
+    /// everything every second. Returns how many seconds the fast code
+    /// kept a settled or a still space, to show the skips were reached.
+    fn check_random_ship(seed: u64, seconds: u64) -> u32 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut fast = random_ship(&mut rng);
+        let mut reference = fast.clone();
+        let mut skipped = 0;
+        for t in 0..seconds {
+            if rng.below(4) == 0 {
+                // The same change both ways: the same random numbers.
+                let mut again = Rng(rng.0);
+                random_change(&mut fast, &mut rng);
+                random_change(&mut reference, &mut again);
+            }
+            assert_eq!(
+                fast.survey(),
+                reference.reference_survey(),
+                "ship {seed}, second {t}"
+            );
+            let vented = fast.spread_air();
+            assert_eq!(
+                vented,
+                reference.reference_spread_air(),
+                "ship {seed}, second {t}"
+            );
+            fast.spread_heat();
+            reference.reference_spread_heat();
+            assert!(
+                fast == reference,
+                "ship {seed}: the maps differ after second {t}"
+            );
+            assert_eq!(fast.check_kept(), Ok(()), "ship {seed}, second {t}");
+            let layout = fast.layout.0.as_ref().expect("kept after a second");
+            skipped += u32::from(layout.settled.contains(&true) || layout.still.contains(&true));
+        }
+        skipped
+    }
+
+    #[test]
+    fn random_ships_match_the_reference_every_second() {
+        let skipped: u32 = (1..=40).map(|seed| check_random_ship(seed, 150)).sum();
+        assert!(
+            skipped > 1000,
+            "the skips were reached only {skipped} times"
+        );
+    }
 }

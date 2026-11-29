@@ -6,7 +6,8 @@
 //! The stored fingerprints were recorded with the plain code from before
 //! M4.3 (the code `src/map/reference.rs` keeps for the unit tests). The
 //! scripts open and shut doors, take up and lay cable (so the power grid
-//! changes), pick things up, and save and load partway, which must change
+//! changes), let a cable and a light wear out and break and mend the
+//! cable, pick things up, and save and load partway, which must change
 //! nothing. If a speed-up makes this fail, it changed the game: find out
 //! why. Don't update the fingerprints unless the rules changed on purpose,
 //! and then the golden hash in `determinism.rs` moves too.
@@ -19,6 +20,7 @@ use nighthawk_sim::{Command, Dir, Event, Pos, World, load_from_str, save_to_stri
 /// The stored fingerprints. See above before changing them.
 const EXPECTED_BENCH: u64 = 0xd6a7_15f4_fa3f_240c;
 const EXPECTED_TODAY: u64 = 0x5655_2033_3b3a_6857;
+const EXPECTED_WORN: u64 = 0xbfac_b745_051d_77cb;
 
 /// One step of a script.
 #[derive(Clone, Copy)]
@@ -133,6 +135,48 @@ fn bench_script() -> Vec<Step> {
     steps
 }
 
+/// Where, on the benchmark ship, a cable and a light start nearly worn
+/// out: the cable in the bunk room's east wall run, north of where the
+/// player stops by the east door, and a light in its west wall.
+const WORN_CABLE: Pos = Pos::new(34, 9, 0);
+const WORN_LIGHT: Pos = Pos::new(28, 12, 0);
+
+/// The benchmark ship, with a soldering iron and two lengths of cable at
+/// the player's feet, and the cable and light above all but worn out (at
+/// 1 in a billion), so they break in the first second power flows through
+/// them. Conditions are set through the save, the only way in from
+/// outside the sim.
+fn worn_world() -> World {
+    let json = bench_ship::json().replace(
+        r#""@": "deck_plating""#,
+        r#""@": { "structure": "deck_plating", "items": [
+                { "item": "soldering_iron", "charge_percent": 100 },
+                { "item": "insulated_cable", "count": 2 } ] }"#,
+    );
+    let world = World::new(common::parse(&json), 5);
+    let mut save: serde_json::Value = serde_json::from_str(&save_to_string(&world)).unwrap();
+    let index = |p: Pos| usize::try_from(p.x + p.y * 64 + p.z * 64 * 32).unwrap();
+    let map = &mut save["world"]["map"];
+    map["cable_condition"][index(WORN_CABLE)] = 1.into();
+    map["condition"][index(WORN_LIGHT)] = 1.into();
+    load_from_str(&save.to_string()).expect("the edited save loads")
+}
+
+/// In the bunk room: pick up the tools and wait (the cable and the light
+/// break, and what they fed goes dark), walk to the east door and mend
+/// the broken cable to the north (power comes back), save and load, and
+/// wait.
+fn worn_script() -> Vec<Step> {
+    let east = Step::Do(Command::Move(Dir::East));
+    let mut steps = vec![Step::Act("pick_up", None)];
+    steps.extend(waits(3));
+    steps.extend([east, east, Step::Act("maintain", Some(Dir::North))]);
+    steps.extend(waits(4));
+    steps.push(Step::Reload);
+    steps.extend(waits(4));
+    steps
+}
+
 /// On today's ship: wait, walk to the west door of the stasis bay, open
 /// it and shut it, and wait.
 fn today_script() -> Vec<Step> {
@@ -167,6 +211,51 @@ fn todays_ship_plays_exactly_as_before() {
         EXPECTED_TODAY,
         "today's ship played differently: {print:#018x} after {} s",
         world.seconds()
+    );
+}
+
+#[test]
+fn things_breaking_and_being_mended_play_exactly_as_before() {
+    let mut world = worn_world();
+    let print = fingerprint(&mut world, &worn_script());
+    assert_eq!(
+        print,
+        EXPECTED_WORN,
+        "the worn ship played differently: {print:#018x} after {} s",
+        world.seconds()
+    );
+}
+
+#[test]
+fn the_worn_script_breaks_things_and_mends_one() {
+    let mut world = worn_world();
+    let events: Vec<Event> = worn_script()
+        .into_iter()
+        .flat_map(|step| play(&mut world, step))
+        .collect();
+    let count = |want: fn(&Event) -> bool| events.iter().filter(|e| want(e)).count();
+    assert_eq!(
+        count(|e| matches!(e, Event::BrokeDown { .. })),
+        2,
+        "{events:?}"
+    );
+    assert_eq!(
+        count(|e| matches!(e, Event::Maintained { .. })),
+        1,
+        "{events:?}"
+    );
+    assert!(
+        count(|e| matches!(e, Event::PoweredDown { .. })) > 0,
+        "{events:?}"
+    );
+    assert!(
+        count(|e| matches!(e, Event::Powered { .. })) > 0,
+        "{events:?}"
+    );
+    assert_eq!(
+        count(|e| matches!(e, Event::Unable { .. })),
+        0,
+        "{events:?}"
     );
 }
 

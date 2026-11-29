@@ -485,12 +485,7 @@ mod tests {
         map.spread_air();
         let total = |x| map.air(Pos::new(x, 1, 0)).unwrap().total();
         // Even, to the pascal of each gas left over when it splits.
-        assert!(
-            total(1).abs_diff(total(2)) <= 3,
-            "{} {}",
-            total(1),
-            total(2)
-        );
+        assert!(total(1).abs_diff(total(2)) <= 3);
         map.convert_air(Pos::new(4, 1, 0), 10, false);
         assert_eq!(
             settled(&mut map),

@@ -224,8 +224,11 @@ whether something is possible, it asks the world.
   - `equivalence.rs`: scripted games on the benchmark ship
     (`tests/bench_ship`, five decks built in code) and today's ship give
     the same events and state hashes as before the sim was made faster
-    (D90). The unit test in `src/map/reference.rs` checks the air and
-    heat against a kept copy of the old, plain code every second.
+    (D90), including things wearing out, breaking and being mended. The
+    unit tests in `src/map/reference.rs` check the air and heat against a
+    kept copy of the old, plain code every second, on a test ship and on
+    forty random ones. For random whole games against any older commit,
+    there's `agent-tools/compare.py`.
 - **TUI tests** draw into a test backend (`draw_screen(80, 24, …)`) and
   check the text, including that everything fits 80×24.
 - `scripts/check.sh` runs every gate: format, clippy (warnings are
