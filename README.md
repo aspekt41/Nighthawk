@@ -90,6 +90,7 @@ How to install and use each tool is in [TOOLING.md](TOOLING.md).
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): the rules, workflow and definition of done, for everyone
 - [TOOLING.md](TOOLING.md): installing and using cargo, rustfmt, clippy, tests, coverage and complexity tools
+- [ARCHITECTURE.md](ARCHITECTURE.md): how the code is laid out, how a command changes the world, and where new things go
 - [AGENTS.md](AGENTS.md): instructions for AI coding agents ([CLAUDE.md](CLAUDE.md) imports it)
 
 ## Layout

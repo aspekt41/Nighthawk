@@ -1,0 +1,172 @@
+# Architecture
+
+How the code is laid out, how a key press becomes a change in the world,
+and where to put new things. [AGENTS.md](AGENTS.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md) have the rules; this is the map. The
+decision log ([`docs/scoping/03-decisions.md`](docs/scoping/03-decisions.md))
+says *why* things are this way: the `D<n>` numbers below point into it.
+
+## The big picture
+
+```text
+ data/*.json ──read by──▶ nighthawk-tui ──text──▶ nighthawk-sim
+ (content, maps)          (files, keys,           Content::load, parse_map
+                           drawing, saves)        World::new(map, seed)
+                                │                        │
+              key ─▶ keys.rs ─▶ app.rs ── Command ──▶ World::apply
+                                │                        │
+              screen ◀─ ui.rs ◀─┴─ text.rs ◀── Vec<Event> ┘
+```
+
+Two crates in one Cargo workspace:
+
+- **`crates/nighthawk-sim`** is the game: every rule, all the state, no
+  I/O (D18). It never reads a file, the clock or the terminal. Front-ends
+  hand it text (the content files, a map, a save) and a seed, send it
+  `Command`s, and get `Event`s back.
+- **`crates/nighthawk-tui`** is the terminal front-end (ratatui). It finds
+  and reads `data/`, turns keys into commands, turns events into log
+  lines, draws the screen, and reads and writes the save file.
+
+## Content: everything is data (D43)
+
+What exists in the game is JSON in `data/`, one folder per kind of
+content. The sim only knows what each *field* means, never a particular
+thing: no Rust outside tests may name an id like `"door"`
+(`tests/new_content.rs` proves a whole new mechanic can be added in JSON).
+
+| Folder | Module | What it is |
+|---|---|---|
+| `qualities/` | `quality.rs` | Tool qualities (LASER, SCREW, WRENCH…) and their levels |
+| `actions/` | `action.rs` | Verbs in the interact menu (open, cut, repair, pick up…): key, reach, time, effect |
+| `materials/` | `material.rs` | What things are made of, with real properties, tags (`metal`) and what works them |
+| `structures/` | `structure.rs` | What a tile *is* (bulkhead, door, hull breach), as a few physical properties |
+| `furniture/` | `furniture.rs` | Things standing on the floor, maybe several tiles across: lockers, chambers, a workbench |
+| `items/` | `item.rs` (+ `power.rs`, `suit.rs`) | Things you carry and wear: pockets, qualities, cells, canisters |
+| `recipes/` | `recipe.rs` | How a structure or furniture becomes something else (cut, repair, smash, dismantle) |
+| `crafts/` | `craft.rs` | How items become items (the `C` screen) |
+| `constructions/` | `construction.rs` | What you can build on a tile (the `B` screen) |
+| `maps/` | `map_file.rs` | The ship: decks of rows, a legend, items and furniture placed |
+
+`content.rs` loads them all, in the order of `CONTENT_FOLDERS` (a kind may
+refer only to kinds before it), into one `Content`. Each module has the
+same shape:
+
+- a content type deriving `Deserialize` with `deny_unknown_fields` (strict
+  JSON, D17) and `JsonSchema` (so `data/schema/` is generated from it, D48);
+- a `parse_*` function that checks every reference and value and returns an
+  error naming the folder, file and entry;
+- a `hash_into` that feeds every field into the state hash;
+- in its tests, a small `test_*()` set that `Content::for_tests()` uses.
+
+The `World` keeps its own copy of `Content` and saves it, so editing
+`data/` never changes a game in progress (D35). Tiles, items and commands
+refer to content by **number**: its place in the list (structure 3, item
+type 12, action 5).
+
+**Adding a new kind of content** touches only the sim: its own module, then
+`content.rs` (`CONTENT_FOLDERS`, the `Content` struct, `parse`, `hash_into`,
+`ContentError` and its `folder`/`Display`, the `minimal()` test helper and
+`for_tests`), `schema.rs` (one more schema), `lib.rs` (`mod` and `pub
+use`). The array destructuring in `parse`, `folder` and `data_schemas` means
+the compiler points at every place you missed. Then regenerate the schemas
+and add the folder to `data/README.md`.
+
+## The world and its one door: `World::apply`
+
+`world.rs` holds `World`: the map, the player, the clock (`seconds`), the
+RNG streams, the meters, the content, floor items, furniture, what you
+wear, what you've seen and the kinds of item you've ever carried. Every
+field is saved (D23) and fed into `World::state_hash` (D22).
+
+`World::apply(Command) -> Vec<Event>` is the **only** way the world
+changes and the only place time passes (D7):
+
+1. If you're blacked out, only `WakeUp` does anything.
+2. `act` dispatches the command (`walk`, `interact`, `craft`, `build`…).
+   Each checks its rules first; a refused command returns one event saying
+   why (`Unable`, `CannotCraft`, `CannotBuild`…) and **costs no time**.
+3. Work that succeeds calls `pass_time(seconds)`, which simulates the
+   world **one second at a time** (D29): air spreads and vents, heat moves,
+   you breathe and keep warm, cells charge and drain, ambient sounds roll.
+   If you black out mid-way, the work is abandoned: nothing is used up or
+   made.
+4. Then the work's effect happens (a tile changes, an item is made), with
+   an event for it.
+5. After any command: newly powered circuits get `Powered` events,
+   newly carried kinds may teach crafts and constructions (`Inspired`,
+   `InspiredToBuild`), and what you can see is worked out again.
+
+Rules the menu and the screens show ("can I do this, and if not why?")
+live in the sim, and the same function is checked again inside `apply`:
+`interact::options_at` / `interact::blocked`, `World::craft_blocked`,
+`World::build_blocked_at`. The reason is a `Blocked` value; the TUI turns
+it into words (`text.rs`).
+
+`world.rs` is long. New `World` code can go in a **child module** in
+`src/world/`, declared with `mod name;` at the top of `world.rs`, like
+`world/build.rs`. A child module may use its parent's private fields, so
+its `impl World` block works as if it were in `world.rs`.
+
+## The systems inside the world
+
+| Module | System |
+|---|---|
+| `pos.rs` | 3D positions (`Pos { x, y, z }`, D8) and the eight directions |
+| `map.rs` | The tile grid: each tile's structure number, material and physical properties (`Tile`), with air and heat per tile |
+| `air.rs`, `space.rs` | Gases per tile, evening out across each connected space each second, venting through breaches; `Survey` sums up each space |
+| `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull. Totals are conserved, and tested so |
+| `airlock.rs` | Breach interlocks and airlock cycling |
+| `body.rs`, `suit.rs` | Breath and warmth meters; sealed suits fed from canisters |
+| `power.rs` | Cells in joules, tools and lamps drawing watts, chargers. Circuits are only names for now (D66) |
+| `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
+| `interact.rs` | The interact menu's rules and `Blocked` |
+| `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses |
+| `rng.rs` | Seeded random streams, one per system (D22); never `rand::rng()` or the clock |
+| `hash.rs` | The stable hash behind `state_hash` |
+| `save.rs` | World ⇄ save text, with `SAVE_VERSION` (D23) |
+| `calendar.rs` | Seconds since the start → the ship's date and time |
+
+Numbers are whole numbers in real units: seconds, millikelvin, joules,
+watts, millilitres. There's no floating point in the sim, so every machine
+plays exactly the same game.
+
+## The terminal front-end
+
+| Module | What it does |
+|---|---|
+| `main.rs` | Finds `data/`, loads content and the start map, opens the save slot, runs the draw-and-read-a-key loop |
+| `content.rs` | Finds the data folder (`$NIGHTHAWK_DATA`, `./data`, the build-time path) and reads each content folder |
+| `saves.rs` | The save file on disk (`$NIGHTHAWK_SAVE_DIR`, or the platform's data folder) |
+| `keys.rs` | Keys to actions: plain lookup tables (`KEYMAP`, `GAME_KEYS`, `INVENTORY_KEYS`) that also describe each key for the help |
+| `app.rs` | `App`: which screen is open and what's highlighted (`inventory`, `crafting`, `building`, `wearing` are each an `Option<usize>`), the log, and what each action does. It sends `Command`s to the world |
+| `ui.rs` | Drawing: the map with overlays, the sidebar, the log, and each screen that takes the map's place. A `View` struct carries what's open |
+| `text.rs` | Every word the player reads: log lines for events, and the reasons for `Blocked` |
+| `help.rs` | The `?` screen, built from the key tables and the content |
+| `title.rs`, `args.rs` | The title menu; `--seed` and other options |
+
+The front-end decides nothing about the rules: if a screen needs to know
+whether something is possible, it asks the world.
+
+## Tests
+
+- **Unit tests** sit at the bottom of each module (`#[cfg(test)] mod
+  tests`), using `parse_map_for_tests` and the small test content (see
+  AGENTS.md's Gotchas for what's in it).
+- **Integration tests** in `crates/nighthawk-sim/tests/` load the real
+  `data/` through `tests/common/mod.rs`. Some are worth knowing by name:
+  - `determinism.rs`, the golden test: a scripted game must end in a
+    stored state hash. Content is hashed, so any content change moves the
+    hash; the seconds and ambient-sound count in its failure message say
+    whether the *game* changed.
+  - `reachable.rs`: everything craftable and buildable can be had on the
+    ship from a fresh start.
+  - `new_content.rs`: a new mechanic in JSON alone, and no Rust names it.
+  - `content.rs`: the shipped data and map are sound.
+  - `schemas.rs`: `data/schema/` matches the Rust types.
+- **TUI tests** draw into a test backend (`draw_screen(80, 24, …)`) and
+  check the text, including that everything fits 80×24.
+- `scripts/check.sh` runs every gate: format, clippy (warnings are
+  errors; `clippy.toml` caps functions at 60 lines and nesting at 4),
+  tests, docs, coverage (at least 90%; the sim stays near 100%) and
+  complexity (lizard, no function over 10).

@@ -24,6 +24,72 @@ JSON in `data/`. Design history and every decision are in `docs/`.
    where M2 left the game, a proposed plan and the questions to ask the
    owner before the first step.
 3. Run `git status` and `scripts/check.sh` so you start from a known-good state.
+4. Read [ARCHITECTURE.md](ARCHITECTURE.md): where the code lives, how a
+   command flows through `World::apply`, and what to touch to add a new
+   kind of content.
+
+## Starting in a fresh session
+
+What an agent with no memory of this project had to work out again (the
+M3.1 session, D75). Read this before your first edit.
+
+- **Install the gate tools first.** A fresh container may lack them, and
+  `scripts/check.sh` then *skips* coverage and complexity and still says
+  "All checks passed". Install them, then run with `CI=1` so a missing
+  tool fails instead:
+  `pip install lizard`, `rustup component add llvm-tools-preview`,
+  `cargo install cargo-llvm-cov --locked`, then `CI=1 scripts/check.sh`.
+- **Where you are.** The roadmap's milestone row lists the steps with ✅;
+  the newest `D<n>` rows of the decision log say what the last step
+  did and what's planned. The handoff file for the milestone (like
+  `04-m3-handoff.md`) has the next decision number and save version.
+- **Follow an existing feature end to end** before building a similar
+  one. Construction was modelled on crafting: `craft.rs` (content) →
+  `World::craft_blocked` and `World::craft` (rules and effect) →
+  `Command::Craft` and `Event::Crafted`/`CannotCraft` → `keys.rs`
+  (`GAME_KEYS`, `crafting_action`) → `app.rs` (`crafting: Option<usize>`,
+  `on_crafting`) → `ui.rs` (`crafting_panel`) → `text.rs` (log lines) →
+  `help.rs` (`HelpContext`). Grep for one name and follow it through.
+- **A new field on the TUI's `View` or `App`** must be added in every test
+  that builds one field by field (`View { … crafting: None, … }`): the
+  compiler lists them. Prefer `..View::default()` in new tests.
+- **The sidebar is full.** Each key-hint line is at most 22 characters
+  (`SIDEBAR_WIDTH` 24 minus the border), and the line count is what fits
+  80×24; tests fail if either grows. Repack the hints rather than adding
+  a line.
+- **Complexity limits bite on dispatch `match`es.** `World::act`,
+  `text::describe` and `text::describe_in` sit near CCN 10; a new command
+  or event goes in a helper (`handle_gear`, `build_text`, …) rather than
+  another arm.
+- **Clippy's 60-line limit applies to tests too.** Long tables of error
+  cases go in a helper that checks a list (see
+  `construction::tests::check_errors`).
+- **Content changes move the golden hash.** Read the failure message: the
+  same seconds (1866) and ambient count (74) mean the scripted game played
+  the same, so only content changed; take the new hash. A change in either
+  number means the game changed: find out why first.
+- **A new field in `Content` or `World` changes the save.** Bump
+  `SAVE_VERSION`, decide whether older versions still load (give the new
+  field `#[serde(default)]` and accept them in `check_header`), update the
+  version tests, then `agent-tools/bless.py` the `EXPECTED_SAVE` snapshot.
+- **New content can change existing tests' events.** Test content that
+  uses `scrap` teaches constructions, so tests that pick up scrap and
+  compare every event see an extra `InspiredToBuild`. That's expected;
+  update the test and say why.
+- **Edit JSON data as text.** Loading a data file and writing it back with
+  Python's `json` module reformats the whole file (every short array
+  spread over lines). Insert the new entry with an exact string
+  replacement instead.
+- **`agent-tools/play.py` names keys in braces** (`{Enter}`, `{Esc}`), and
+  long actions need time: the debug build simulates about 300 to 600 game
+  seconds per real second, so add `{wait:5000}` after a 20-minute job or
+  the screen hasn't caught up. To test something deep in the game, copy
+  `data/` to your scratch folder, place what you need on the map's `@`
+  tile, and pass `--data` that folder.
+- **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
+  scoping file. To add a decision, read the Decisions tab's table, then
+  insert a row after the last one; to change the roadmap, replace the
+  exact text in its cell.
 
 ## Commands
 
