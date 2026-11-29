@@ -224,6 +224,13 @@ impl Map {
             .unwrap_or_else(|| self.work_out_layout())
     }
 
+    /// Works the layout out now if there's none kept, so that later
+    /// surveys read it rather than each working one out (D90).
+    pub(crate) fn refresh_layout(&mut self) {
+        let layout = self.take_layout();
+        self.keep_layout(layout);
+    }
+
     /// Puts back the layout [`Map::take_layout`] took.
     pub(super) fn keep_layout(&mut self, layout: Layout) {
         self.layout.0 = Some(layout);

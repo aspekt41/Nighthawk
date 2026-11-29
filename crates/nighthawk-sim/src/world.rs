@@ -922,6 +922,11 @@ impl World {
         events.extend(self.power_changes(&powered_before));
         events.extend(self.remember_carried());
         self.refresh_view();
+        // If the command changed a tile (a door opened, a wall went up),
+        // work the layout out now, once: until the next second would, the
+        // screen and the interact menu would work it out again for every
+        // survey of the air they ask for.
+        self.map.refresh_layout();
         events
     }
 
@@ -4144,6 +4149,18 @@ mod tests {
         let floor = world.content().structure_index("floor").unwrap();
         assert_eq!(world.remembered(beyond).unwrap().structure, floor);
         assert_eq!(world.remembered(DOOR).unwrap().structure, SHUT);
+    }
+
+    #[test]
+    fn after_a_command_changes_a_tile_the_layout_is_already_worked_out() {
+        // Opening the door takes its time first, then changes the tile:
+        // the layout the seconds used is thrown away, and worked out
+        // again before the command ends, so surveys needn't.
+        let mut world = door_world();
+        world.apply(Command::Move(Dir::East));
+        assert_eq!(world.map.structure_index(DOOR), Some(OPENED));
+        assert!(world.map.has_layout());
+        assert_eq!(world.check_kept(), Ok(()));
     }
 
     #[test]
