@@ -7,6 +7,7 @@ mod grid;
 mod haul;
 mod sleep;
 mod status;
+mod unease;
 
 pub use haul::Nearby;
 pub use status::BodyStatus;
@@ -369,6 +370,13 @@ pub enum Event {
     },
     /// The player isn't tired enough to sleep yet. No time passes.
     CannotSleep,
+    /// The player has grown more uneasy, or calmer, to `level` (D88).
+    Unease {
+        level: body::Unease,
+        rising: bool,
+    },
+    /// The player is too frightened to sleep (D88). No time passes.
+    TooFrightenedToSleep,
     /// The player worked the hand crank at `at` for `seconds` (D78).
     Cranked {
         at: Pos,
@@ -576,6 +584,9 @@ pub struct World {
     /// How much sleep the player needs, in points (D80): see
     /// [`body::AWAKE_RISE`].
     sleep_pressure: u64,
+    /// How uneasy the player is, in points (D88): see
+    /// [`body::MOST_UNEASE`].
+    unease: u64,
     /// While the player sleeps, how fast their sleep pressure falls each
     /// second. Only set inside a sleep command, so never saved.
     #[serde(skip)]
@@ -609,6 +620,7 @@ impl World {
             suit_sealed: false,
             cranking: None,
             sleep_pressure: 0,
+            unease: 0,
             asleep: None,
         };
         world.remember_carried();
@@ -979,6 +991,9 @@ impl World {
         self.player = at;
         self.breath = BREATH_FULL;
         self.warmth = WARMTH_FULL;
+        self.calm_on_waking();
+        // Beside the chamber now: see that, not where you fell.
+        self.refresh_view();
         let mut while_out = Vec::new();
         self.pass_seconds(WAKE_SECONDS, &mut while_out);
         // Out cold, you heard none of the ship's noises; anything else (air
@@ -2103,8 +2118,13 @@ impl World {
     /// sleeping and cranking pass time exactly, with
     /// [`World::pass_seconds`].
     fn pass_time(&mut self, seconds: u64, events: &mut Vec<Event>) {
-        let percent = body::slowdown_percent(self.sleep_pressure);
-        self.pass_seconds(body::slowed(seconds, percent), events);
+        self.pass_seconds(body::slowed(seconds, self.slowdown_percent()), events);
+    }
+
+    /// How much longer everything takes, as a percentage: tiredness and
+    /// unease added together, so neither can be ignored (D88).
+    pub fn slowdown_percent(&self) -> u64 {
+        body::slowdown_percent(self.sleep_pressure) + body::unease_slowdown(self.unease)
     }
 
     /// Simulates exactly `seconds` of the world, one at a time.
@@ -2131,6 +2151,7 @@ impl World {
             self.run_power(events);
             self.run_grid();
             self.tire(events);
+            self.feel_uneasy(events);
             if !self.is_conscious() {
                 return;
             }
@@ -2377,6 +2398,13 @@ impl World {
                 self.warmth
             ));
         }
+        if self.unease > body::MOST_UNEASE {
+            return Err(format!(
+                "unease {} is over the most, {}",
+                self.unease,
+                body::MOST_UNEASE
+            ));
+        }
         match self.sleep_pressure > body::MOST_PRESSURE {
             true => Err(format!(
                 "sleep pressure {} is over the most, {}",
@@ -2487,6 +2515,7 @@ impl World {
         self.view.hash_into(&mut h);
         h.u8(u8::from(self.suit_sealed));
         h.u64(self.sleep_pressure);
+        h.u64(self.unease);
         h.u64(self.carried_kinds.len() as u64);
         for &kind in &self.carried_kinds {
             h.u64(u64::from(kind));

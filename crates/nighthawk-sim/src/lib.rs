@@ -55,7 +55,8 @@ pub use air::{Gas, Mix, TILE_VOLUME_CM3, VENT_SPEED_CM_PER_S, vent_ppm, vented_a
 pub use airlock::cycles_first;
 pub use body::{
     BODY_HEAT_W, BREATH_FULL, BreathLevel, COMFORT_MK, Cause, HOUR_AWAKE, MOST_PRESSURE,
-    SAFE_O2_PA, Tiredness, VACUUM_FEELS_LIKE_MK, WARMTH_FULL, WarmthLevel, slowdown_percent,
+    MOST_UNEASE, SAFE_O2_PA, Tiredness, Unease, VACUUM_FEELS_LIKE_MK, WARMTH_FULL, WarmthLevel,
+    slowdown_percent, unease_slowdown,
 };
 pub use calendar::{DateTime, SHIP_START};
 pub use construction::{Builds, Construction, ConstructionError};

@@ -15,9 +15,9 @@
 
 use nighthawk_sim::{
     ActionOption, BREATH_FULL, Builds, CableState, CableType, Colour, CraftMaterial, Dir, Dress,
-    HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, Levels, Material, Mix, Piece, PocketType, Pos,
-    PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk, cycles_first,
-    mk_to_tenths_celsius, options_at,
+    HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, Levels, MOST_UNEASE, Material, Mix, Piece,
+    PocketType, Pos, PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk,
+    cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -696,11 +696,13 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
         energy_line(world),
         meter_line("Breath", world.breath(), BREATH_FULL),
         meter_line("Warmth", world.warmth(), WARMTH_FULL),
+        nerve_line(world),
     ];
     lines.extend(air_lines_at(world, p));
     lines.push(temperature_line(world.map().temperature(p)));
+    // No blank line before the keys: the Nerve meter took its place, so
+    // the sidebar still fits 80×24.
     lines.extend([
-        Line::raw(""),
         Line::styled("move hjkl yubn  wait .", dim),
         Line::styled(format!("climb < >{}", shortcut_hints(world)), dim),
         // Full: each line is as wide as the sidebar allows. The help (`?`)
@@ -753,6 +755,15 @@ pub(crate) fn energy_line(world: &World) -> Line<'static> {
     // Hours awake fit easily in a u32 once divided down to minutes.
     let minutes = |points: u64| u32::try_from(points / 120).unwrap_or(u32::MAX);
     meter_line("Energy", minutes(left), minutes(spent))
+}
+
+/// How steady your nerves are (D88): full when calm, empty at the most
+/// unease there can be.
+pub(crate) fn nerve_line(world: &World) -> Line<'static> {
+    // Whole hundreds of points fit a u32 easily.
+    let hundreds = |points: u64| u32::try_from(points / 100).unwrap_or(u32::MAX);
+    let left = MOST_UNEASE - world.unease().min(MOST_UNEASE);
+    meter_line("Nerve ", hundreds(left), hundreds(MOST_UNEASE))
 }
 
 pub(crate) fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {

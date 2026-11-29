@@ -6,7 +6,7 @@
 //! come from the same rules the world runs each second (`body.rs`), so the
 //! screen can't disagree with what happens.
 
-use crate::body::{self, Tiredness};
+use crate::body::{self, Tiredness, Unease};
 
 use super::World;
 
@@ -35,8 +35,25 @@ pub struct BodyStatus {
     /// awake.
     pub awake_s: u64,
     pub tiredness: Tiredness,
-    /// How much longer everything takes, as a percentage.
+    /// How much longer everything takes, as a percentage: tiredness and
+    /// unease added together (D88).
     pub slowdown_percent: u64,
+    /// How uneasy you are, in points, and as a level.
+    pub unease: u64,
+    pub unease_level: Unease,
+    /// How many dark open tiles near you are in sight: what makes unease
+    /// rise.
+    pub dark_in_view: u32,
+    /// How much unease moves each second here: up by the dark tiles in
+    /// view, or down where you feel safe.
+    pub unease_per_s: i64,
+    /// Whether unease falls here: nothing dark in view, or beside your
+    /// stasis chamber.
+    pub feels_safe: bool,
+    /// The two parts of [`BodyStatus::slowdown_percent`]: from tiredness,
+    /// and from unease.
+    pub tired_slowdown: u64,
+    pub unease_slowdown: u64,
     /// The next level of tiredness, and how many more seconds awake until
     /// it, or `None` once you're spent.
     pub next: Option<(Tiredness, u64)>,
@@ -73,7 +90,18 @@ impl World {
             body_heat_w: body::BODY_HEAT_W,
             awake_s: pressure / body::AWAKE_RISE,
             tiredness: body::tiredness(pressure),
-            slowdown_percent: body::slowdown_percent(pressure),
+            slowdown_percent: self.slowdown_percent(),
+            unease: self.unease,
+            unease_level: self.unease_level(),
+            dark_in_view: self.dark_in_view(),
+            feels_safe: self.feels_safe(),
+            tired_slowdown: body::slowdown_percent(pressure),
+            unease_slowdown: body::unease_slowdown(self.unease),
+            unease_per_s: if self.feels_safe() {
+                -i64::try_from(body::CALMING).unwrap_or(i64::MAX)
+            } else {
+                i64::from(self.dark_in_view())
+            },
             next: next.map(|(level, at)| (level, (at - pressure).div_ceil(body::AWAKE_RISE))),
             can_sleep: pressure >= body::SLEEPY,
         }

@@ -71,6 +71,32 @@ pub(crate) struct View {
     /// Not saved either.
     #[serde(skip)]
     lit: Vec<bool>,
+    /// How many open tiles within [`crate::body::UNEASE_RADIUS`] are in
+    /// the player's line of sight but dark (D88). Worked out with the rest,
+    /// so not saved.
+    #[serde(skip)]
+    dark_near: u32,
+}
+
+/// How many of the tiles `in_view` from `eye` are near (within
+/// [`crate::body::UNEASE_RADIUS`]), open (they don't stop sight) and dark
+/// (not `lit`), each counted once: what wears on your nerves (D88).
+fn dark_near(lit: &[bool], scene: &Scene, eye: Pos, in_view: &[Pos]) -> u32 {
+    let radius = crate::body::UNEASE_RADIUS;
+    let mut counted = vec![false; lit.len()];
+    let mut dark = 0;
+    for &p in in_view {
+        let (dx, dy) = (p.x - eye.x, p.y - eye.y);
+        let near = dx * dx + dy * dy <= radius * radius;
+        let Some(i) = scene.map.index_of(p).filter(|_| near) else {
+            continue;
+        };
+        if !lit[i] && !counted[i] && !(scene.blocks)(p) {
+            counted[i] = true;
+            dark += 1;
+        }
+    }
+    dark
 }
 
 impl View {
@@ -82,6 +108,7 @@ impl View {
             seen_item: vec![NOTHING; tiles],
             visible: vec![false; tiles],
             lit: vec![false; tiles],
+            dark_near: 0,
         }
     }
 
@@ -94,6 +121,7 @@ impl View {
         field_of_view(eye, range, scene.blocks, &mut |p| in_view.push(p));
         self.lit = lit_tiles(map, scene.blocks, scene.lights);
         self.visible = vec![false; self.seen_structure.len()];
+        self.dark_near = dark_near(&self.lit, scene, eye, &in_view);
         for p in in_view {
             let (Some(i), Some(structure)) = (map.index_of(p), map.structure_index(p)) else {
                 continue; // off the map: nothing there to see
@@ -107,6 +135,11 @@ impl View {
             self.seen_furniture[i] = (scene.furniture)(p).unwrap_or(NOTHING);
             self.seen_item[i] = (scene.top_item)(p).unwrap_or(NOTHING);
         }
+    }
+
+    /// How many open tiles near the player are in sight but dark (D88).
+    pub(crate) fn dark_near(&self) -> u32 {
+        self.dark_near
     }
 
     /// Whether the tile at `p` can be seen right now.

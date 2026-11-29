@@ -49,6 +49,9 @@ impl World {
         if self.sleep_pressure < body::SLEEPY {
             return vec![Event::CannotSleep];
         }
+        if self.unease_level() >= body::Unease::Frightened {
+            return vec![Event::TooFrightenedToSleep];
+        }
         let in_bed = self.beside_furniture(|k| u32::from(k.bed)) > 0;
         let rate = if in_bed {
             body::BED_RECOVERY
@@ -74,8 +77,10 @@ impl World {
             let mut second = Vec::new();
             self.pass_seconds(1, &mut second);
             slept += 1;
-            // Asleep, you don't hear the ship creak; anything else wakes you.
-            second.retain(|e| !matches!(e, Event::Ambient(_)));
+            // Asleep, you don't hear the ship creak or notice yourself
+            // calming down; anything else wakes you.
+            second
+                .retain(|e| !matches!(e, Event::Ambient(_) | Event::Unease { rising: false, .. }));
             if !second.is_empty() || !self.is_conscious() {
                 return (slept, second);
             }
@@ -202,12 +207,13 @@ mod tests {
     #[test]
     fn you_wake_by_yourself_after_sixteen_hours() {
         // Sixteen hours needs a room with air enough to breathe all that
-        // time, at the hottest start a map allows, to stay warm through it.
+        // time, at the hottest start a map allows, to stay warm through it,
+        // and lit end to end, so nothing dark makes you uneasy (D88).
         let rows = [
-            "####*#######",
+            "##*######*##",
             "#..........#",
             "#.@........#",
-            "############",
+            "#####**#####",
         ];
         let mut world = drawn(&rows, crate::heat::MAX_CELSIUS);
         world.sleep_pressure = body::MOST_PRESSURE;

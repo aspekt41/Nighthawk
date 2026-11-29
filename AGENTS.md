@@ -88,6 +88,9 @@ M3.1 session, D75). Read this before your first edit.
   tests use a hot room (100 °C, or `heat::MAX_CELSIUS` and a bigger room
   for sixteen hours) so nothing but the rule under test wakes them. Set
   `world.sleep_pressure` directly in unit tests rather than waiting.
+  Dark tiles in view wake a sleeper too, by unease (D88): a sleep test
+  room must be lit end to end, and wall lamps leave a shadow along their
+  own wall, so light it from both sides. Set `world.unease` directly.
 - **Edit JSON data as text.** Loading a data file and writing it back with
   Python's `json` module reformats the whole file (every short array
   spread over lines). Insert the new entry with an exact string

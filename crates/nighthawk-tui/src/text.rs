@@ -2,7 +2,7 @@
 
 use nighthawk_sim::{
     Action, Blocked, BreathLevel, Builds, Cause, DateTime, Event, ItemRef, Pos, Sound,
-    SuitAirLevel, Tiredness, Vertical, WarmthLevel, World,
+    SuitAirLevel, Tiredness, Unease, Vertical, WarmthLevel, World,
 };
 
 /// What you'd bump into at `at`: the furniture there, or else the
@@ -263,8 +263,28 @@ fn sleep_text(event: Event) -> Option<String> {
             }
         }
         Event::CannotSleep => "You're not tired enough to sleep.".into(),
+        Event::TooFrightenedToSleep => {
+            "You're too frightened to sleep here. Find somewhere lit, and shut the door.".into()
+        }
+        Event::Unease { level, rising } => unease_text(level, rising).into(),
         _ => return None,
     })
+}
+
+/// What growing more uneasy feels like, or calming down (D88).
+fn unease_text(level: Unease, rising: bool) -> &'static str {
+    match (level, rising) {
+        (Unease::Calm, _) => "You feel calmer. The light helps.",
+        (_, false) => "Your nerves settle a little.",
+        (Unease::Uneasy, true) => "The dark around you makes you uneasy: you're a little slower.",
+        (Unease::Nervous, true) => "You keep glancing into the dark. Your hands aren't steady.",
+        (Unease::Frightened, true) => {
+            "You're frightened of the dark: too jumpy to sleep, and slow."
+        }
+        (Unease::Panicked, true) => {
+            "Panic grips you: everything takes twice as long. Get to the light!"
+        }
+    }
 }
 
 /// What growing more tired feels like, and how much slower it makes you.
@@ -1628,6 +1648,26 @@ mod tests {
         let said = describe_in(&world, beside).unwrap();
         assert!(said.ends_with("down to the south-west."), "{said}");
         assert_eq!(describe(beside).unwrap(), "You put it down beside you.");
+    }
+
+    #[test]
+    fn growing_uneasy_and_calming_down_each_have_a_line() {
+        let said = |level, rising| describe(Event::Unease { level, rising }).unwrap();
+        assert_eq!(
+            said(Unease::Calm, false),
+            "You feel calmer. The light helps."
+        );
+        assert_eq!(said(Unease::Nervous, false), "Your nerves settle a little.");
+        for level in [
+            Unease::Uneasy,
+            Unease::Nervous,
+            Unease::Frightened,
+            Unease::Panicked,
+        ] {
+            assert!(said(level, true).len() <= 78, "{level:?}");
+        }
+        let afraid = describe(Event::TooFrightenedToSleep).unwrap();
+        assert!(afraid.starts_with("You're too frightened to sleep"));
     }
 
     #[test]

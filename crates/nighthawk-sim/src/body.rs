@@ -203,6 +203,74 @@ pub fn slowdown_percent(pressure: u64) -> u64 {
     found.map_or(0, |&(_, _, percent)| percent)
 }
 
+// --- Unease (D88) ------------------------------------------------------------
+
+/// The most unease there can be, in points. Each second you're awake it
+/// rises by one point for every dark open tile you can see near you, so
+/// with sixty in view (a dark hall, no lamp) it fills in an hour.
+pub const MOST_UNEASE: u64 = 216_000;
+/// How near a dark tile must be to count, in tiles (as the crow flies).
+pub const UNEASE_RADIUS: i32 = 6;
+/// How fast unease falls each second where nothing you can see is dark,
+/// or beside your stasis chamber: half of it in half an hour.
+pub const CALMING: u64 = 60;
+/// Waking beside your stasis chamber, you're never more uneasy than this:
+/// halfway (D88). Calmer than that, you stay as calm as you were.
+pub const WAKING_UNEASE: u64 = MOST_UNEASE / 2;
+
+/// How uneasy the player is, from calm to panicked. Each level past calm
+/// makes everything you do take longer, as tiredness does, and the two add
+/// up (D88). Frightened or worse, you can't sleep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unease {
+    /// Under a quarter: no slower.
+    Calm,
+    /// A quarter: everything takes a tenth longer.
+    Uneasy,
+    /// Half: a quarter longer.
+    Nervous,
+    /// Three quarters: half as long again, and too frightened to sleep.
+    Frightened,
+    /// Nearly full: twice as long.
+    Panicked,
+}
+
+/// Each level past calm: the share of [`MOST_UNEASE`] it starts at, as a
+/// percentage, and how much longer actions take, as a percentage.
+const UNEASE: [(u64, Unease, u64); 4] = [
+    (25, Unease::Uneasy, 10),
+    (50, Unease::Nervous, 25),
+    (75, Unease::Frightened, 50),
+    (95, Unease::Panicked, 100),
+];
+
+/// How uneasy `points` of unease make you.
+pub fn unease_level(points: u64) -> Unease {
+    let reached = UNEASE
+        .iter()
+        .rev()
+        .find(|&&(percent, _, _)| points * 100 >= percent * MOST_UNEASE);
+    reached.map_or(Unease::Calm, |&(_, level, _)| level)
+}
+
+/// How much longer actions take at `points` of unease, as a percentage.
+pub fn unease_slowdown(points: u64) -> u64 {
+    let level = unease_level(points);
+    let found = UNEASE.iter().find(|&&(_, l, _)| l == level);
+    found.map_or(0, |&(_, _, percent)| percent)
+}
+
+/// Unease after one second with `dark` dark open tiles in view: up by one
+/// for each, or, with none (or `safe` beside your stasis chamber), down by
+/// [`CALMING`].
+pub(crate) fn unease_after(points: u64, dark: u32, safe: bool) -> u64 {
+    if dark == 0 || safe {
+        points.saturating_sub(CALMING)
+    } else {
+        (points + u64::from(dark)).min(MOST_UNEASE)
+    }
+}
+
 /// How long an action that takes `seconds` takes at `percent` slower,
 /// rounded up: at 10% slower, a 3-second step takes 4.
 pub fn slowed(seconds: u64, percent: u64) -> u64 {
@@ -245,6 +313,36 @@ fn levels_crossed<L: Copy>(before: u32, after: u32, warnings: &[(u32, L)], recov
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unease_levels_start_at_a_quarter_a_half_three_quarters_and_nearly_full() {
+        let at = |percent: u64| unease_level(MOST_UNEASE * percent / 100);
+        assert_eq!(at(0), Unease::Calm);
+        assert_eq!(at(24), Unease::Calm);
+        assert_eq!(at(25), Unease::Uneasy);
+        assert_eq!(at(50), Unease::Nervous);
+        assert_eq!(at(75), Unease::Frightened);
+        assert_eq!(at(95), Unease::Panicked);
+        let slower = [0, 25, 50, 75, 95].map(|p| unease_slowdown(MOST_UNEASE * p / 100));
+        assert_eq!(slower, [0, 10, 25, 50, 100]);
+    }
+
+    #[test]
+    fn unease_rises_with_the_dark_and_falls_where_it_is_safe() {
+        assert_eq!(unease_after(100, 7, false), 107);
+        assert_eq!(
+            unease_after(MOST_UNEASE, 7, false),
+            MOST_UNEASE,
+            "no higher"
+        );
+        assert_eq!(unease_after(100, 0, false), 100 - CALMING);
+        assert_eq!(
+            unease_after(100, 7, true),
+            100 - CALMING,
+            "safe beside the chamber"
+        );
+        assert_eq!(unease_after(10, 0, false), 0, "no lower");
+    }
     use crate::heat::celsius_to_mk;
 
     #[test]

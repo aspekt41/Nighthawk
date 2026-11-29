@@ -5,7 +5,7 @@
 //! from the world (`World::body_status`), so this only words it.
 
 use nighthawk_sim::{
-    BREATH_FULL, BodyStatus, COMFORT_MK, SAFE_O2_PA, Tiredness, WARMTH_FULL, World,
+    BREATH_FULL, BodyStatus, COMFORT_MK, SAFE_O2_PA, Tiredness, Unease, WARMTH_FULL, World,
 };
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -24,15 +24,15 @@ pub fn panel(world: &World) -> Paragraph<'static> {
 pub fn lines(world: &World) -> Vec<Line<'static>> {
     let status = world.body_status();
     let dim = Style::new().fg(Color::DarkGray);
+    // No headings: each meter's label says what follows it, and without
+    // them everything fits the 80×24 screen.
     let mut lines = breathing(world, &status);
     lines.extend(warmth(world, &status));
     lines.extend(energy(world, &status));
+    lines.extend(nerve(world, &status));
+    lines.push(Line::raw(slower(&status)));
     lines.extend([Line::raw(""), Line::styled("Esc @ q close", dim)]);
     lines
-}
-
-fn heading(text: &str) -> Line<'static> {
-    Line::styled(text.to_string(), Style::new().fg(Color::Yellow))
 }
 
 /// A meter's line with which way it's going after it.
@@ -78,7 +78,6 @@ fn kpa(pa: u32) -> String {
 
 fn breathing(world: &World, status: &BodyStatus) -> Vec<Line<'static>> {
     let mut lines = vec![
-        heading("Breathing"),
         meter("  Breath", world.breath(), BREATH_FULL, status.breath_per_s),
         Line::raw(format!(
             "  O₂ you breathe {}; you need {}.",
@@ -103,7 +102,6 @@ fn breathing(world: &World, status: &BodyStatus) -> Vec<Line<'static>> {
 
 fn warmth(world: &World, status: &BodyStatus) -> Vec<Line<'static>> {
     vec![
-        heading("Warmth"),
         meter("  Warmth", world.warmth(), WARMTH_FULL, status.warmth_per_s),
         Line::raw(format!(
             "  It feels {} here; you need {}.",
@@ -128,22 +126,43 @@ fn energy(world: &World, status: &BodyStatus) -> Vec<Line<'static>> {
         }
         None => format!("{up}. You can't get more tired."),
     };
-    let slower = match status.slowdown_percent {
-        0 => "  Nothing slows you yet.".to_string(),
-        p => format!("  Everything you do takes {p}% longer."),
-    };
-    let sleep = if status.can_sleep {
-        "  You can sleep (Z), faster beside a bunk."
-    } else {
+    let sleep = if !status.can_sleep {
         "  Not tired enough to sleep yet: up 2 h first."
+    } else if status.unease_level >= Unease::Frightened {
+        "  Too frightened to sleep here: find the light."
+    } else {
+        "  You can sleep (Z), faster beside a bunk."
     };
-    vec![
-        heading("Energy"),
-        energy,
-        Line::raw(next),
-        Line::raw(slower),
-        Line::raw(sleep),
-    ]
+    vec![energy, Line::raw(next), Line::raw(sleep)]
+}
+
+/// Your nerve (D88): its meter, which way it's going, and why.
+fn nerve(world: &World, status: &BodyStatus) -> Vec<Line<'static>> {
+    let mut nerve = ui::nerve_line(world);
+    nerve.spans.insert(0, Span::raw("  "));
+    let trend = match status.unease_per_s {
+        1.. => "fraying",
+        _ if status.unease > 0 => "steadying",
+        _ => "steady",
+    };
+    nerve.push_span(Span::raw(format!("  {trend}")));
+    let why = match status.dark_in_view {
+        _ if status.feels_safe && status.dark_in_view > 0 => {
+            "  Beside your stasis chamber you feel safe.".to_string()
+        }
+        0 => "  Nothing dark in view: you're calming down.".to_string(),
+        n => format!("  {n} dark tiles in view: find light, shut the door."),
+    };
+    vec![nerve, Line::raw(why)]
+}
+
+/// How much slower everything is, and why: tiredness and unease add up.
+fn slower(status: &BodyStatus) -> String {
+    let (tired, uneasy) = (status.tired_slowdown, status.unease_slowdown);
+    match status.slowdown_percent {
+        0 => "  Nothing slows you yet.".to_string(),
+        p => format!("  Everything takes {p}% longer: tired {tired}%, uneasy {uneasy}%."),
+    }
 }
 
 /// How tired you are, in a word or two.
@@ -192,7 +211,6 @@ mod tests {
     fn in_good_air_each_need_is_steady_and_says_what_you_need() {
         let said = texts(&room(false, 101, 20));
         let expected = [
-            "Breathing",
             "  Breath 100% █████  steady",
             "  O₂ you breathe 21.5 kPa; you need 14.0 kPa.",
             "  Warmth 100% █████  steady",
@@ -280,10 +298,70 @@ mod tests {
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(said[2], "  Up 50 h 0 min. You can't get more tired.");
-        assert_eq!(said[3], "  Everything you do takes 100% longer.");
-        assert_eq!(said[4], "  You can sleep (Z), faster beside a bunk.");
+        assert_eq!(said[1], "  Up 50 h 0 min. You can't get more tired.");
+        assert_eq!(said[2], "  You can sleep (Z), faster beside a bunk.");
+        let both = BodyStatus {
+            slowdown_percent: 125,
+            tired_slowdown: 100,
+            unease_slowdown: 25,
+            ..spent
+        };
+        assert_eq!(
+            slower(&both),
+            "  Everything takes 125% longer: tired 100%, uneasy 25%."
+        );
+        let frightened = BodyStatus {
+            unease_level: Unease::Frightened,
+            ..spent
+        };
+        let said = energy(&world, &frightened)[2].to_string();
+        assert_eq!(said, "  Too frightened to sleep here: find the light.");
         // The whole screen, as the game draws it.
         let _ = panel(&world);
+    }
+
+    #[test]
+    fn nerve_says_which_way_it_is_going_and_why() {
+        let world = room(false, 101, 20);
+        let status = world.body_status();
+        let said = |status: &BodyStatus| -> Vec<String> {
+            nerve(&world, status)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+        let dark = BodyStatus {
+            dark_in_view: 12,
+            unease_per_s: 12,
+            feels_safe: false,
+            ..status
+        };
+        assert!(said(&dark)[0].ends_with("fraying"), "{:?}", said(&dark));
+        assert_eq!(
+            said(&dark)[1],
+            "  12 dark tiles in view: find light, shut the door."
+        );
+        let lit = BodyStatus {
+            dark_in_view: 0,
+            unease: 500,
+            unease_per_s: -60,
+            feels_safe: true,
+            ..status
+        };
+        assert!(said(&lit)[0].ends_with("steadying"));
+        assert_eq!(
+            said(&lit)[1],
+            "  Nothing dark in view: you're calming down."
+        );
+        let calm = BodyStatus { unease: 0, ..lit };
+        assert!(said(&calm)[0].ends_with("steady"));
+        let by_the_chamber = BodyStatus {
+            dark_in_view: 5,
+            ..lit
+        };
+        assert_eq!(
+            said(&by_the_chamber)[1],
+            "  Beside your stasis chamber you feel safe."
+        );
     }
 }
