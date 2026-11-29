@@ -268,6 +268,44 @@ in the commit message.
 To reproduce a game by hand, run with the seed from its sidebar:
 `cargo run -p nighthawk-tui -- --seed <n>`.
 
+### Speed: the benchmark and profiling
+
+The sim must stay fast enough that a night's sleep on a big ship doesn't
+mean a minute of waiting (decision D90). `scripts/bench.sh` builds in
+release mode and times 8 hours of game time on two ships: the benchmark
+ship (`crates/nighthawk-sim/tests/bench_ship`, five decks of 64 × 32 built
+in code, standing in for the bigger ship to come), sleeping a full night
+in its bunk room, and today's ship, waiting the night out 5 s at a time.
+
+```sh
+scripts/bench.sh               # both ships, a full night
+scripts/bench.sh bench         # just the benchmark ship
+scripts/bench.sh today 2       # just today's ship, for 2 hours
+```
+
+Each line gives the seconds taken and the state hash at the end. Run it
+before and after a change that should only make the sim faster: the time
+should fall and the **hash must not change**. Timings vary between
+machines, so CI runs it only to show it still works; compare numbers from
+the same machine.
+
+To find *where* the time goes, profile with callgrind (part of valgrind;
+`apt-get install valgrind`). It counts every instruction, so it's slow
+(about 50 times slower than normal) but exact and the same every run: give
+it one hour of the benchmark rather than eight.
+
+```sh
+CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release -p nighthawk-sim --example bench_sleep
+valgrind --tool=callgrind --callgrind-out-file=/tmp/callgrind.out \
+    target/release/examples/bench_sleep bench 1
+callgrind_annotate --inclusive=yes /tmp/callgrind.out | head -40
+```
+
+`--inclusive=yes` counts each function with everything it calls, so the
+biggest numbers say which part of the sim costs most; without it, each
+function's own work. `CARGO_PROFILE_RELEASE_DEBUG=true` adds the debug
+symbols that let it name functions and lines, without changing the code.
+
 ## 11. All checks at once
 
 ```sh

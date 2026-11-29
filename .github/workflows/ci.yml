@@ -57,3 +57,8 @@ jobs:
 
       - name: Run the determinism test in release mode too
         run: cargo test --release -p nighthawk-sim --test determinism
+
+      # The timings vary from machine to machine, so they're shown, not
+      # checked: this only proves the benchmark still runs (D90).
+      - name: Run the speed benchmark
+        run: scripts/bench.sh
