@@ -38,9 +38,28 @@ pub(crate) struct Layout {
     /// Every tile of air beside the outer hull, in map order, with how
     /// many of its four sides face it.
     pub(super) hull: Vec<(usize, u64)>,
+    /// For each space, whether its air is settled: even, with no hull
+    /// damage, and untouched since. Settling it again would give exactly
+    /// the same air (see [`Map::spread_air`]), so it's skipped.
+    pub(super) settled: Vec<bool>,
 }
 
 impl Layout {
+    /// How many spaces there are.
+    pub(super) fn space_count(&self) -> usize {
+        self.spaces.len()
+    }
+
+    /// Space number `n`'s tiles and its hole area (cm²).
+    pub(super) fn space(&self, n: usize) -> (&[usize], u64) {
+        let (start, hole) = self.spaces[n];
+        let end = self
+            .spaces
+            .get(n + 1)
+            .map_or(self.space_tiles.len(), |&(next, _)| next);
+        (&self.space_tiles[start..end], hole)
+    }
+
     /// Every space, as its tiles and its hole area (cm²).
     pub(super) fn spaces(&self) -> impl Iterator<Item = (&[usize], u64)> {
         let ends = self.spaces.iter().skip(1).map(|&(start, _)| start);
@@ -123,6 +142,18 @@ impl Map {
         self.wiring.0 = None;
     }
 
+    /// Marks the space tile `i` is in as unsettled: its air has changed.
+    /// (If there's no layout kept, every space will start unsettled when
+    /// it's worked out.)
+    pub(super) fn stir(&mut self, i: usize) {
+        // A let-chain: each `let` must match for the body to run.
+        if let Some(layout) = &mut self.layout.0
+            && let Some(n) = layout.space_of[i]
+        {
+            layout.settled[n] = false;
+        }
+    }
+
     /// Whether the map has a layout kept, for tests.
     #[cfg(test)]
     pub(crate) fn has_layout(&self) -> bool {
@@ -150,6 +181,7 @@ impl Map {
             layout.space_tiles.extend(tiles);
         }
         layout.links = links;
+        layout.settled = vec![false; layout.spaces.len()];
         layout
     }
 
@@ -298,6 +330,45 @@ mod tests {
         map.spread_air();
         assert!(map.has_layout());
         assert_eq!(map.take_layout(), map.work_out_layout());
+    }
+
+    #[test]
+    fn a_settled_space_is_skipped_until_its_air_is_touched() {
+        let mut map = two_rooms();
+        map.place(Pos::new(1, 0, 0), 0, Tile::WALL); // no crack
+        map.spread_air();
+        let settled = |map: &mut Map| {
+            let layout = map.take_layout();
+            map.keep_layout(layout.clone());
+            layout.settled
+        };
+        assert_eq!(settled(&mut map), [true, true]);
+        // Touching the air in the west room unsettles it, and the next
+        // second it evens out again.
+        map.set_air(Pos::new(1, 1, 0), Mix::VACUUM);
+        assert_eq!(settled(&mut map), [false, true]);
+        map.spread_air();
+        let total = |x| map.air(Pos::new(x, 1, 0)).unwrap().total();
+        // Even, to the pascal of each gas left over when it splits.
+        assert!(
+            total(1).abs_diff(total(2)) <= 3,
+            "{} {}",
+            total(1),
+            total(2)
+        );
+        map.convert_air(Pos::new(4, 1, 0), 10, false);
+        assert_eq!(
+            settled(&mut map),
+            [true, false],
+            "breathing in the east one"
+        );
+        // A space beside hull damage never settles: it's always venting.
+        let mut holed = two_rooms();
+        holed.spread_air();
+        assert_eq!(settled(&mut holed), [false, true]);
+        // Outside any space (a solid tile), there's nothing to unsettle.
+        holed.set_air(Pos::new(0, 0, 0), Mix::VACUUM);
+        assert_eq!(settled(&mut holed), [false, true]);
     }
 
     #[test]

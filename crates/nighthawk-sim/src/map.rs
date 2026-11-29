@@ -392,6 +392,7 @@ impl Map {
         if let Some(i) = self.index(p) {
             self.air[i] = mix;
             self.heat[i] = mix.total() * u64::from(mk);
+            self.stir(i);
         }
     }
 
@@ -429,6 +430,7 @@ impl Map {
         let Some(i) = self.index(p) else {
             return 0;
         };
+        self.stir(i);
         let mix = &mut self.air[i];
         let (from, to) = match scrub {
             true => (&mut mix.co2, &mut mix.o2),
@@ -550,15 +552,26 @@ impl Map {
     ///
     /// Returns the tiles of every space that lost air this second, so the
     /// game can tell the player when the air around them is escaping.
+    ///
+    /// Most of a ship's air is still most of the time. A space with no
+    /// hull damage that has settled, and that nothing has touched since
+    /// (breathing, a scrubber, a sealed suit: anything through
+    /// [`Map::set_air`] or [`Map::convert_air`]), would split into exactly
+    /// the same air again, with no heat moving, so it's skipped (D90).
     pub(crate) fn spread_air(&mut self) -> Vec<usize> {
-        let layout = self.take_layout();
+        let mut layout = self.take_layout();
         let mut venting = Vec::new();
-        for (space, hole) in layout.spaces() {
+        for n in 0..layout.space_count() {
+            let (space, hole) = layout.space(n);
+            if layout.settled[n] && hole == 0 {
+                continue;
+            }
             // Only a space that really lost air: one already at vacuum
             // has nothing left to hiss out.
             if self.settle(space, hole) > 0 {
                 venting.extend_from_slice(space);
             }
+            layout.settled[n] = hole == 0;
         }
         self.keep_layout(layout);
         venting
