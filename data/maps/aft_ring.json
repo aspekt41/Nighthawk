@@ -45,6 +45,7 @@
     "R": "power_readout",
     "W": { "structure": "deck_plating", "furniture": "workbench" }
   },
+  "wiring_legend": { "=": "cable", "%": "burnt_cable" },
   "player_wears": [ { "item": "jumpsuit" }, { "item": "deck_shoes" } ],
   "intro": [
     "You wake by your stasis chamber. The power readout (≡) nearby shows a fault.",
@@ -59,7 +60,7 @@
         "H######......CC.CC.CC.CC.............H",
         "H######.......b...y..............>...H",
         "H######..............................H",
-        "H######G.............................H",
+        "H##l###G.............................H",
         "H.WW..#........R#....................H",
         "H.....#....PP..E#....................H",
         "H.....+...@................#E........H",
@@ -69,6 +70,19 @@
         "H######.............c.bc..A..A.E####.H",
         "H######.............c..c.S###X.......H",
         "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH"
+      ],
+      "wiring": [
+        "",
+        "",
+        "",
+        "",
+        "   ===",
+        "     ===       ==",
+        "       %        =",
+        "       %        =",
+        "       =        =",
+        "       ===========================",
+        "                                 ="
       ]
     },
     {

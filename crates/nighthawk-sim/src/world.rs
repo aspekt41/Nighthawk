@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 mod build;
+mod grid;
+
+pub use grid::{CableState, PowerGrid};
 
 use crate::action::Effect;
 use crate::airlock;
@@ -298,10 +301,14 @@ pub enum Event {
     WokeUp {
         beside: u16,
     },
-    /// Circuit number `circuit` (its place in [`Content::circuits`]) has
-    /// power again, and `lights` lights on it have come on (decision D66).
+    /// Machines that had no power have it now, `lights` of them lights
+    /// that have come on (decisions D66, D76).
     Powered {
-        circuit: u16,
+        lights: u16,
+    },
+    /// Machines that had power have lost it, `lights` of them lights that
+    /// have gone dark: a switch was turned off, or a cable taken up.
+    PoweredDown {
         lights: u16,
     },
     /// The open airlock door at `at` shut by itself before its partner
@@ -339,6 +346,14 @@ pub enum Event {
     /// furniture at `at`, of kind number `was`, and took it away (smashed
     /// it, took it apart).
     Removed {
+        at: Pos,
+        action: u16,
+        was: u16,
+    },
+    /// The player followed a recipe for action number `action` on the
+    /// cable at `at`, which was cable kind number `was`, and changed it
+    /// (mended it, switched it) or took it out (D76).
+    Rewired {
         at: Pos,
         action: u16,
         was: u16,
@@ -549,11 +564,11 @@ impl World {
     fn lights(&self) -> Vec<Light> {
         let z = self.player.z;
         let light_of = |item: &Item| power::light_now(item, self.content.item_types());
-        // A light on a circuit nothing feeds stays dark (D66).
-        let fed = self.fed_circuits();
+        // A light that draws power stays dark without it (D66, D76).
+        let grid = self.power_grid();
         let built = self.map.positions().filter(|p| p.z == z).map(|at| {
             let reach = self.map.get(at).map_or(0, |tile| tile.light);
-            let dark = reach > 0 && self.is_unpowered_with(at, &fed);
+            let dark = reach > 0 && self.is_unpowered_in(&grid, at);
             Light {
                 at,
                 reach: if dark { 0 } else { reach },
@@ -728,41 +743,8 @@ impl World {
         self.content.structures()
     }
 
-    /// The circuits something on the ship feeds right now, as their places
-    /// in [`Content::circuits`], in order (decision D66): a circuit is fed
-    /// while a structure that supplies it stands anywhere on the ship.
-    pub fn fed_circuits(&self) -> Vec<u16> {
-        let names = self.content.circuits();
-        let mut fed: Vec<u16> = self
-            .map
-            .positions()
-            .filter_map(|p| self.structure_at(p)?.supplies.as_deref())
-            .filter_map(|name| names.iter().position(|c| *c == name))
-            .filter_map(|n| u16::try_from(n).ok())
-            .collect();
-        fed.sort_unstable();
-        fed.dedup();
-        fed
-    }
-
-    /// Whether the structure at `p` is on a circuit that nothing feeds:
-    /// a dark lamp, or a readout showing a fault (D66).
-    pub fn is_unpowered(&self, p: Pos) -> bool {
-        self.is_unpowered_with(p, &self.fed_circuits())
-    }
-
-    /// The same, with the fed circuits already worked out.
-    fn is_unpowered_with(&self, p: Pos, fed: &[u16]) -> bool {
-        let Some(circuit) = self.structure_at(p).and_then(|s| s.circuit.as_deref()) else {
-            return false;
-        };
-        let names = self.content.circuits();
-        let number = names.iter().position(|c| *c == circuit);
-        !number.is_some_and(|n| fed.iter().any(|&f| usize::from(f) == n))
-    }
-
     /// What look mode says about the structure at `p`: its description,
-    /// or, while it's on a circuit with no power, its unpowered one.
+    /// or, while it needs power and has none, its unpowered one.
     pub fn structure_description(&self, p: Pos) -> Option<&str> {
         let structure = self.structure_at(p)?;
         let unpowered = structure
@@ -808,7 +790,7 @@ impl World {
     /// moves forward (decision D7). An action that fails, like bumping a
     /// wall, costs no time.
     pub fn apply(&mut self, command: Command) -> Vec<Event> {
-        let fed_before = self.fed_circuits();
+        let powered_before = self.powered_machines();
         // A blacked-out player can only wake up.
         let mut events = if self.is_conscious() {
             self.act(command)
@@ -817,33 +799,10 @@ impl World {
         } else {
             return Vec::new();
         };
-        events.extend(self.newly_fed(&fed_before));
+        events.extend(self.power_changes(&powered_before));
         events.extend(self.remember_carried());
         self.refresh_view();
         events
-    }
-
-    /// A `Powered` event for each circuit fed now that wasn't fed in
-    /// `before` (D66), with how many lights on it come on.
-    fn newly_fed(&self, before: &[u16]) -> Vec<Event> {
-        let names = self.content.circuits();
-        let fed = self
-            .fed_circuits()
-            .into_iter()
-            .filter(|c| !before.contains(c));
-        fed.map(|circuit| {
-            let name = names.get(usize::from(circuit)).copied();
-            let on_it = |p: &Pos| {
-                let s = self.structure_at(*p);
-                s.is_some_and(|s| s.light > 0 && s.circuit.as_deref() == name)
-            };
-            let lights = self.map.positions().filter(on_it).count();
-            Event::Powered {
-                circuit,
-                lights: u16::try_from(lights).unwrap_or(u16::MAX),
-            }
-        })
-        .collect()
     }
 
     /// Does `command` for a player who's awake.
@@ -1195,12 +1154,13 @@ impl World {
         let used = self.use_items(ingredients);
         // The done line comes after everything heard while working, so
         // it's what the log ends on (then anything that fell).
-        match &recipe.to {
-            Some(to) => {
+        match (&recipe.to, &recipe.cable) {
+            (Some(to), _) => {
                 let was = self.transform(at, to, &recipe, &used);
                 events.push(Event::Transformed { at, action, was });
             }
-            None => events.extend(self.take_away(at, action)),
+            (None, Some(_)) => events.push(self.rewire(at, action, &recipe)),
+            (None, None) => events.extend(self.take_away(at, action)),
         }
         let given = self.roll_gives(&recipe);
         let drop = if self.can_stand_at(at) {
@@ -1250,6 +1210,16 @@ impl World {
         let tile = self.structures()[usize::from(to)].tile();
         self.map.place(at, to, tile);
         was
+    }
+
+    /// Changes the cable at `at` (which the recipe checked is there) into
+    /// the recipe's `cable_to`, or takes it out if it has none (D76).
+    fn rewire(&mut self, at: Pos, action: u16, recipe: &Recipe) -> Event {
+        let was = self.map.cable_at(at).unwrap_or_default();
+        let to = recipe.cable_to.as_deref();
+        let now = to.and_then(|id| self.content.cable_index(id));
+        self.map.set_cable(at, now);
+        Event::Rewired { at, action, was }
     }
 
     /// Takes away the furniture at `at` (which the recipe checked is
@@ -1509,10 +1479,18 @@ impl World {
         let structure = self.structure_at(at).map(|s| s.id.as_str());
         let on_furniture =
             furniture.and_then(|k| for_action().find(|r| r.furniture.as_deref() == Some(k)));
-        on_furniture.or_else(|| {
+        let on_structure = || {
             let structure = structure?;
             for_action().find(|r| r.from.as_deref() == Some(structure))
-        })
+        };
+        // Cable comes last: a recipe for the furniture or the structure on
+        // the tile is what the player means (D76).
+        let on_cable = || {
+            let kind = self.map.cable_at(at)?;
+            let cable = self.content.cables().get(usize::from(kind))?;
+            for_action().find(|r| r.cable.as_deref() == Some(cable.id.as_str()))
+        };
+        on_furniture.or_else(on_structure).or_else(on_cable)
     }
 
     /// The best level of `quality` among everything at hand, or 0 with
@@ -2160,7 +2138,19 @@ impl World {
         let kinds = self.content.furniture();
         self.furniture
             .check(&self.map, kinds, self.materials().len())?;
+        self.check_cables()?;
         self.check_player()
+    }
+
+    /// Checks every tile's cable is a kind in the content.
+    fn check_cables(&self) -> Result<(), String> {
+        let kinds = self.content.cables().len();
+        match self.map.highest_cable() {
+            Some(highest) if usize::from(highest) >= kinds => Err(format!(
+                "a tile has cable of kind {highest}, but there are only {kinds}"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Checks the player stands somewhere they could have walked to.
@@ -3448,7 +3438,7 @@ mod tests {
             from: cabinet,
         };
         // Scrap is all the cutter craft uses: having it teaches you that,
-        // and to build the test wall and cabinet.
+        // and to build the test wall and cabinet, and lay cable.
         let scrap = u16::try_from(scrap).unwrap();
         let inspired = Event::Inspired {
             item: scrap,
@@ -3456,7 +3446,7 @@ mod tests {
         };
         let to_build = Event::InspiredToBuild {
             item: scrap,
-            builds: 2,
+            builds: 3,
         };
         assert_eq!(
             without_ambient(events),
@@ -4452,11 +4442,14 @@ mod tests {
     /// ########
     /// ```
     fn dead_generator_room() -> World {
+        // Cable runs from under the generator to the bulb (D76).
         let rows = ["#####o##", "#.@g...#", "########"];
+        let wiring = ["     =", "   ===", ""];
         let json = format!(
             r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
                   "legend": {{ "#": "wall", ".": "floor", "o": "bulb", "g": "dead_generator" }},
-                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+                  "wiring_legend": {{ "=": "cable" }},
+                  "decks": [ {{ "rows": {rows:?}, "wiring": {wiring:?} }} ] }}"##
         );
         let mut world = World::new(parse_map(&json).expect("test map is valid"), TEST_SEED);
         pocket(&mut world, SCRAP, 0);
@@ -4676,27 +4669,24 @@ mod tests {
     const BULB: Pos = Pos::new(5, 0, 0);
 
     #[test]
-    fn a_light_on_a_circuit_nothing_feeds_stays_dark() {
+    fn a_light_on_a_network_nothing_supplies_stays_dark() {
         let world = dead_generator_room();
-        assert!(world.fed_circuits().is_empty());
+        assert!(world.powered_machines().is_empty());
         assert!(world.is_unpowered(BULB));
         assert!(!world.is_lit(Pos::new(6, 1, 0)), "the far end is dark");
         assert_eq!(world.structure_description(BULB), Some("A dark bulb."));
-        assert!(!world.is_unpowered(GENERATOR), "it's on no circuit");
+        assert!(!world.is_unpowered(GENERATOR), "it draws nothing");
         assert_eq!(world.structure_description(Pos::new(-1, 0, 0)), None);
     }
 
     #[test]
-    fn repairing_the_generator_feeds_its_circuit_and_the_light_comes_on_at_once() {
+    fn repairing_the_generator_powers_its_network_and_the_light_comes_on_at_once() {
         let mut world = dead_generator_room();
         let events = world.apply(Command::Interact {
             at: GENERATOR,
             action: REPAIR,
         });
-        let powered = Event::Powered {
-            circuit: 0,
-            lights: 1,
-        };
+        let powered = Event::Powered { lights: 1 };
         assert_eq!(events.last(), Some(&powered), "{events:?}");
         let repaired = events
             .iter()
@@ -4705,8 +4695,7 @@ mod tests {
             repaired.is_some_and(|i| i + 1 < events.len()),
             "the repair is logged first: {events:?}"
         );
-        assert_eq!(world.fed_circuits(), [0]);
-        assert_eq!(world.content().circuits(), ["mains"]);
+        assert_eq!(world.powered_machines(), [BULB]);
         assert!(world.is_lit(Pos::new(6, 1, 0)), "the bulb lights the room");
         assert_eq!(world.structure_description(BULB), Some("A test structure."));
         let later = world.apply(Command::Wait);
@@ -4730,7 +4719,7 @@ mod tests {
             }]
         ));
         assert_eq!(world.seconds(), before, "no time passes");
-        assert!(world.fed_circuits().is_empty());
+        assert!(world.powered_machines().is_empty());
     }
 
     #[test]

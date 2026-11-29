@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 31;
+pub const SAVE_VERSION: u32 = 32;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -56,7 +56,7 @@ impl fmt::Display for SaveError {
             SaveError::NotASave => write!(f, "this is not a Nighthawk save file"),
             SaveError::UnsupportedVersion { found } => write!(
                 f,
-                "save file is version {found}, but this build reads versions 29 to {SAVE_VERSION}"
+                "save file is version {found}, but this build reads only version {SAVE_VERSION}"
             ),
             SaveError::Inconsistent(why) => write!(f, "save file is inconsistent: {why}"),
         }
@@ -126,10 +126,9 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        // Version 30 adds only optional cell compatibility to embedded
-        // content, and 31 only constructions, which older saves load
-        // without (D75).
-        Some(29..=SAVE_VERSION) => Ok(()),
+        // Version 32 (D77) renamed structures' power fields and added
+        // cable, so older saves no longer fit.
+        Some(SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
     }
@@ -192,13 +191,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 31"#));
+        assert!(text.contains(r#""version": 32"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 31,
+  "version": 32,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -236,6 +235,10 @@ mod tests {
       "structure": [
         0,
         0
+      ],
+      "cables": [
+        65535,
+        65535
       ]
     },
     "player": {
@@ -313,12 +316,13 @@ mod tests {
           "see_through": false,
           "light": 0,
           "interlock_tiles": null,
-          "supplies": null,
-          "circuit": null,
+          "supplies_w": 0,
+          "draws_w": 0,
           "unpowered_description": null
         }
       ],
       "furniture": [],
+      "cables": [],
       "item_types": [
         {
           "id": "smock",
@@ -456,39 +460,20 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 31,", "");
+        let text = save_with("\"version\": 32,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
     #[test]
-    fn a_version_29_world_without_cell_compatibility_still_loads() {
-        let text = save_with(r#""version": 31"#, r#""version": 29"#);
-        assert!(load_from_str(&text).is_ok());
-    }
-
-    #[test]
-    fn a_version_30_world_without_constructions_loads_with_none() {
-        let text = save_with(r#""version": 31"#, r#""version": 30"#);
-        // Take the constructions out of the saved content, as a version 30
-        // save never had them.
-        let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let content = file["world"]["content"].as_object_mut().unwrap();
-        assert!(content.remove("constructions").is_some(), "saved now");
-        let world = load_from_str(&file.to_string()).map_err(|e| e.to_string());
-        assert_eq!(world.map(|w| w.content().constructions().len()), Ok(0));
-    }
-
-    #[test]
     fn saves_from_other_versions_are_rejected_clearly() {
-        // A save from before furniture could be a workbench: exactly what
-        // an old save file on disk looks like after this build is
-        // installed.
-        let text = save_with(r#""version": 31"#, r#""version": 28"#);
+        // A save from before the ship's wiring: exactly what an old save
+        // file on disk looks like after this build is installed.
+        let text = save_with(r#""version": 32"#, r#""version": 31"#);
         let err = load_from_str(&text).unwrap_err();
-        assert!(matches!(err, SaveError::UnsupportedVersion { found: 28 }));
+        assert!(matches!(err, SaveError::UnsupportedVersion { found: 31 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 28, but this build reads versions 29 to 31"
+            "save file is version 31, but this build reads only version 32"
         );
     }
 

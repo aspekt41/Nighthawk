@@ -79,6 +79,13 @@
       "reach": 1,
       "clear_of_items": true,
       "done": "You weld the {was} shut."
+    },
+    {
+      "id": "flip",
+      "name": "Flip",
+      "key": "f",
+      "reach": 1,
+      "done": "You flip the switch."
     }
   ]
 }

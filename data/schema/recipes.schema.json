@@ -77,6 +77,22 @@
           "description": "The id of the action that follows it, like `\"cut\"`.",
           "type": "string"
         },
+        "cable": {
+          "description": "The id of the kind of cable it acts on, run through the tile (D76),\nlike `\"burnt_cable\"`. Instead of `from` and `to`, or `furniture`.\nUsed only where no structure or furniture recipe for the action\napplies.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cable_to": {
+          "description": "The id of the kind of cable that `cable` becomes, like `\"cable\"`.\nOnly with `cable`. Left out, the cable is taken out of the tile.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "from": {
           "description": "The id of the structure it acts on, with `to`. (Or give\n`furniture` instead.)",
           "type": [

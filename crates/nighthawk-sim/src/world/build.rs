@@ -77,9 +77,21 @@ impl World {
         tiles.into_iter().find_map(|p| self.tile_blocked(c, p))
     }
 
-    /// What's wrong with one tile `c` would cover, if anything.
+    /// What's wrong with one tile `c` would cover, if anything. Cable runs
+    /// under whatever is there, so for cable only the structure matters,
+    /// and that there's no cable already.
     fn tile_blocked(&self, c: &Construction, p: Pos) -> Option<Blocked> {
         let suits = |s: &crate::structure::Structure| c.on.contains(&s.id);
+        if let Builds::Cable(_) = c.builds() {
+            return match (
+                self.structure_at(p).is_some_and(suits),
+                self.map.cable_at(p),
+            ) {
+                (false, _) => Some(Blocked::NotPossible),
+                (true, Some(_)) => Some(Blocked::Occupied),
+                (true, None) => None,
+            };
+        }
         if !self.is_visible(p) {
             Some(Blocked::CantSee)
         } else if p == self.player {
@@ -96,11 +108,11 @@ impl World {
     }
 
     /// The tiles `c` would cover with its first (top-left) tile at `at`:
-    /// that one for a structure, every tile of the piece for furniture.
-    /// `None` if it names furniture that isn't in the content.
+    /// that one for a structure or cable, every tile of the piece for
+    /// furniture. `None` if it names furniture that isn't in the content.
     fn footprint(&self, c: &Construction, at: Pos) -> Option<Vec<Pos>> {
         match c.builds() {
-            Builds::Structure(_) => Some(vec![at]),
+            Builds::Structure(_) | Builds::Cable(_) => Some(vec![at]),
             Builds::Furniture(id) => {
                 let (kind, piece) = self.new_piece(id, at, None)?;
                 Some(piece.tiles(kind).collect())
@@ -183,6 +195,10 @@ impl World {
                     self.furniture.add(piece, &self.map, kinds);
                 }
             }
+            Builds::Cable(id) => {
+                let kind = self.content.cable_index(id);
+                self.map.set_cable(at, kind);
+            }
         }
     }
 }
@@ -197,6 +213,7 @@ mod tests {
     const WALL: u16 = 0;
     const CABINET: u16 = 1;
     const BENCH: u16 = 2;
+    const CABLE: u16 = 3;
     /// The test items' numbers.
     const SCRAP: u16 = 2;
     const CUTTER: u16 = 1;
@@ -255,7 +272,7 @@ mod tests {
         assert_eq!(world.build_blocked(WALL), Some(Blocked::NotKnown));
         assert_eq!(world.build_blocked_at(WALL, EAST), Some(Blocked::NotKnown));
         carry(&mut world, SCRAP, STEEL, 1);
-        assert_eq!(world.known_constructions(), [WALL, CABINET, BENCH]);
+        assert_eq!(world.known_constructions(), [WALL, CABINET, BENCH, CABLE]);
         assert_eq!(world.build_blocked(99), Some(Blocked::NotPossible));
         assert_eq!(world.build_blocked_at(99, EAST), Some(Blocked::NotPossible));
     }
@@ -276,7 +293,7 @@ mod tests {
         assert!(
             events.contains(&Event::InspiredToBuild {
                 item: SCRAP,
-                builds: 2
+                builds: 3
             }),
             "{events:?}"
         );
@@ -435,6 +452,44 @@ mod tests {
         assert!(events.iter().all(|e| !matches!(e, Event::Built { .. })));
         assert!(world.furniture().is_empty(), "nothing built");
         assert_eq!(world.carried_count(SCRAP), 1, "nothing used up");
+    }
+
+    #[test]
+    fn cable_runs_under_what_is_there_but_only_through_what_it_says() {
+        // A door to the west, a crate to the east and scrap to the south:
+        // cable goes under the crate and the scrap, not into the door.
+        let mut world = room_with(
+            &["##*###", "#+@c.#", "#.i..#", "######"],
+            r#", "+": "door", "c": { "structure": "floor", "furniture": "crate" },
+                 "i": { "structure": "floor", "items": [ { "item": "scrap" } ] }"#,
+        );
+        carry(&mut world, SCRAP, STEEL, 2);
+        let (door, crate_, scrap) = (Pos::new(1, 1, 0), Pos::new(3, 1, 0), Pos::new(2, 2, 0));
+        assert_eq!(
+            world.build_blocked_at(CABLE, door),
+            Some(Blocked::NotPossible)
+        );
+        assert_eq!(world.build_blocked_at(CABLE, crate_), None);
+        assert_eq!(world.build_blocked_at(CABLE, scrap), None);
+        assert_eq!(world.build_blocked_at(CABLE, world.player()), None);
+        let events = build(&mut world, CABLE, crate_);
+        assert!(events.contains(&Event::Built {
+            construction: CABLE,
+            at: crate_
+        }));
+        assert_eq!(world.map.cable_at(crate_), Some(0));
+        assert_eq!(
+            world.build_blocked_at(CABLE, crate_),
+            Some(Blocked::Occupied)
+        );
+    }
+
+    #[test]
+    fn a_save_with_cable_of_a_kind_that_does_not_exist_is_inconsistent() {
+        let mut world = room();
+        world.map.set_cable(EAST, Some(99));
+        let error = world.check_consistent().unwrap_err();
+        assert_eq!(error, "a tile has cable of kind 99, but there are only 4");
     }
 
     #[test]

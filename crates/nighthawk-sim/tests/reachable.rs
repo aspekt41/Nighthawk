@@ -38,12 +38,15 @@ struct Had {
     /// Each kind of furniture on the map or that can be built, with its
     /// material.
     furniture: BTreeSet<Thing>,
+    /// Each kind of cable in the ship's wiring or that can be laid or made
+    /// by a recipe, with its material (D76).
+    cables: BTreeSet<Thing>,
 }
 
 impl Had {
     /// How much is known, to tell when a round found nothing new.
     fn size(&self) -> usize {
-        self.items.len() + self.structures.len() + self.furniture.len()
+        self.items.len() + self.structures.len() + self.furniture.len() + self.cables.len()
     }
 
     fn has_item(&self, id: &str) -> bool {
@@ -74,6 +77,11 @@ fn on_the_ship(world: &World) -> Had {
     for p in world.map().positions() {
         if let (Some(s), Some(m)) = (world.structure_at(p), world.material_at(p)) {
             had.structures.insert((s.id.clone(), m.id.clone()));
+        }
+        let kind = world.map().cable_at(p);
+        if let Some(cable) = kind.and_then(|k| world.content().cables().get(usize::from(k))) {
+            had.cables
+                .insert((cable.id.clone(), cable.material.clone()));
         }
     }
     let (kinds, materials) = (world.content().furniture(), world.content().materials());
@@ -142,12 +150,13 @@ fn own_material(world: &World, item: &str) -> String {
 }
 
 /// The materials of the things `recipe` works on that can be had: its
-/// furniture, or else the structure it starts from.
+/// furniture, its cable, or else the structure it starts from.
 fn targets(had: &Had, recipe: &Recipe) -> Vec<String> {
-    let (pool, id) = match (&recipe.furniture, &recipe.from) {
-        (Some(id), _) => (&had.furniture, id),
-        (None, Some(id)) => (&had.structures, id),
-        (None, None) => return Vec::new(),
+    let (pool, id) = match (&recipe.furniture, &recipe.cable, &recipe.from) {
+        (Some(id), _, _) => (&had.furniture, id),
+        (None, Some(id), _) => (&had.cables, id),
+        (None, None, Some(id)) => (&had.structures, id),
+        (None, None, None) => return Vec::new(),
     };
     let same = pool.iter().filter(|(thing, _)| thing == id);
     same.map(|(_, material)| material.clone()).collect()
@@ -192,6 +201,9 @@ fn follow(world: &World, had: &mut Had, recipe: &Recipe, material: String) {
         let made_of = give.material.clone();
         let made_of = made_of.unwrap_or_else(|| own_material(world, &give.item));
         had.items.insert((give.item.clone(), made_of));
+    }
+    if let Some(to) = &recipe.cable_to {
+        had.cables.insert((to.clone(), cable_material(world, to)));
     }
     let Some(to) = &recipe.to else {
         return;
@@ -250,6 +262,7 @@ fn build(world: &World, had: &mut Had, construction: &Construction) {
             let f = world.content().furniture().iter().find(|f| f.id == id);
             (&mut had.furniture, id, f.map(|f| f.material.clone()))
         }
+        Builds::Cable(id) => (&mut had.cables, id, Some(cable_material(world, id))),
     };
     let materials = match (construction.material, construction.uses.first()) {
         (CraftMaterial::FromUsed, Some(first)) => {
@@ -264,6 +277,12 @@ fn build(world: &World, had: &mut Had, construction: &Construction) {
     for made_of in materials {
         pool.insert((id.to_string(), made_of));
     }
+}
+
+/// The material of the kind of cable `id`.
+fn cable_material(world: &World, id: &str) -> String {
+    let kind = world.content().cables().iter().find(|c| c.id == id);
+    kind.map(|c| c.material.clone()).unwrap_or_default()
 }
 
 /// Follows every recipe, makes every craft and builds every construction
@@ -367,6 +386,14 @@ fn every_construction_can_be_built_on_the_ship_from_a_fresh_start() {
     for id in ["locker", "workbench"] {
         let built = had.furniture.iter().filter(|(f, _)| f == id);
         assert!(built.count() >= 1, "{id}");
+    }
+    // And every kind of cable: on the ship, laid, mended or switched.
+    for kind in world.content().cables() {
+        assert!(
+            had.cables.iter().any(|(c, _)| *c == kind.id),
+            "nothing gives {}",
+            kind.id
+        );
     }
 }
 

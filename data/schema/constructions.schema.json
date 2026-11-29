@@ -28,6 +28,14 @@
       "description": "One construction.",
       "type": "object",
       "properties": {
+        "cable": {
+          "description": "The id of the kind of cable it runs through the tile (D76), under\nthe floor or inside the wall, like `\"cable\"`. Instead of\n`structure` or `furniture`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "furniture": {
           "description": "The id of the kind of furniture it puts on the tile, like\n`\"locker\"`. A piece more than one tile across has the chosen tile\nas its top-left one. Instead of `structure`.",
           "type": [

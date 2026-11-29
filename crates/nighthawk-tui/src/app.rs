@@ -1334,6 +1334,8 @@ mod tests {
         app.handle_key(key(KeyCode::Char('t')));
         app.handle_key(key(KeyCode::Char('t')));
         assert_eq!(app.overlay, None);
+        app.handle_key(key(KeyCode::Char('P')));
+        assert_eq!(app.overlay, Some(Overlay::Power), "and so does power");
         assert_eq!(world(&app).seconds(), 0);
     }
 

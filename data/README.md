@@ -16,8 +16,8 @@ the files in its folder. Mistakes name the folder and the file, for example
 `data/structures: invalid structures file doors.json: missing field "name"`.
 
 The folders load in this order, and each may refer to the ones before it:
-`qualities`, `actions`, `materials`, `structures`, `furniture`, `items`,
-`recipes`, `crafts`, `constructions`.
+`qualities`, `actions`, `materials`, `structures`, `furniture`, `cables`,
+`items`, `recipes`, `crafts`, `constructions`.
 
 Every tile on a map is a **structure** (what it is: a bulkhead, a door)
 made of a **material** (what it's made of: steel, Nanocarbon Alloy). A tile
@@ -176,9 +176,9 @@ other change.
 | `see_through` | Optional. You can see through it though it's solid, like a window. Left out, solid structures block sight. Walkable structures never block it, so it's for solid ones only. |
 | `light` | Optional. It gives light, reaching this many tiles (1 to 20) in a circle, with walls casting shadows; the emergency lights reach 10. Without light the ship is dark: you see only the tiles right around you. A light set into a wall shines out of every side of it. |
 | `interlock_tiles` | Optional, solid structures only. A pressure door's breach interlock: it won't open while the space on one side is venting to space and the space on another side holds more than this many tiles of air, so only a small sealed airlock can open onto a breach. An airlock cycles: if the door is held only because another open door in the spaces on either side of it could shut (some recipe turns it into a door with `interlock_tiles`, and nothing is in its way), opening this one shuts that one first, by its own closing recipe. Look mode shows such a door's gauges, the air on each side. The airlock doors use 4. |
-| `supplies` | Optional. The circuit it feeds while it stands, like `"emergency"`: it's a running power source, like a working generator. Until the power network (M3) a circuit is only a name: anything supplying it powers everything on it, anywhere on the ship. |
-| `circuit` | Optional. The circuit it's on: its `light` shines only while something feeds that circuit, and it's drawn dark grey while nothing does. Some structure must supply the circuit (a typo is a load error); a structure can't both feed a circuit and be on one. |
-| `unpowered_description` | Optional, only with `circuit`. What look mode says about it while its circuit has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
+| `supplies_w` | Optional. The watts it puts into the network of the cable run through its tile, while it stands: it's a running power source, like a working generator (the emergency generator gives 400). Until M3.3 sets watts against draw, any supply at all makes its network live. See [Cables](#cables-cablesjson). |
+| `draws_w` | Optional. The watts it draws from the network of the cable through its tile: it needs power. Its `light` shines only while that network is live, and it's drawn dark grey while it isn't. A structure can't both supply and draw. |
+| `unpowered_description` | Optional, only with `draws_w`. What look mode says about it while it has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
 | `material` | The material it's made of, unless a map legend says otherwise. |
 | `colour` | Optional. Draw it in this colour (same names as materials). Otherwise ladders are cyan, leaks red (bold from 100 cm²), floor dark grey, and solid structures their material's colour. Doors are `light_red`; a damaged door is `red`. |
 
@@ -244,6 +244,8 @@ standing there first, then for the structure.
 | `from` | The structure it acts on, with `to`. Only one recipe per action per structure. |
 | `to` | The structure it becomes. |
 | `furniture` | Instead of `from` and `to`: the kind of furniture it acts on, which it takes away (every tile of it); anything inside spills on the floor. Only one recipe per action per kind of furniture. |
+| `cable` | Instead of `from` and `to` or `furniture`: the kind of cable it acts on, run through the tile (D76). It's offered only where no recipe for the same action fits the furniture or the structure there. |
+| `cable_to` | Optional, only with `cable`: the kind of cable it becomes (a burnt-out cable mended into cable, a switch flipped). Left out, the cable is taken out of the tile. |
 | `seconds` | How long it takes (at least 1). If the player blacks out partway, nothing changes and nothing is used. |
 | `uses` | Optional. Items it uses up from your pockets, then from containers within reach, as `{ "item": id, "count": n }` (n at least 1), and optionally `"tag"`: only items of a material with that tag count and get used. The menu shows them ("Repair: 1 metal scrap") and says if you're short. |
 | `gives` | Optional. Items it leaves on the floor where the work was done (at your feet if the result is solid), as `{ "item": id, "material": id, "count": n }`: the material is optional (the item's own), and the count is a number or `[least, most]`, a range rolled each time (from the game's seed, so a replay rolls the same). Smashing gives ranges; dismantling gives everything. |
@@ -304,9 +306,10 @@ its items and tools can come from your pockets or a locker beside you.
 | Field | Meaning |
 |---|---|
 | `id` | Unique across all construction files. |
-| `structure` | The structure it turns the tile into, from `structures/`. Give this or `furniture`, not both. |
+| `structure` | The structure it turns the tile into, from `structures/`. Give exactly one of this, `furniture` and `cable`. |
 | `furniture` | The kind of furniture it puts on the tile, from `furniture/`. A piece more than one tile across has the chosen tile as its top-left one, and every tile it covers must suit it. |
-| `on` | The structures it can be built on (at least one). Furniture needs ones you can walk on. |
+| `cable` | The kind of cable it runs through the tile, from `cables/`: under the floor or inside the wall, whatever stands or lies there, so long as the tile has no cable yet. You can lay it under your own feet. |
+| `on` | The structures it can be built on (at least one), or for cable, run through. Furniture needs ones you can walk on. |
 | `material` | Optional. `own` (the default): the structure's or furniture's own material. `from_used`: the material of the first item used; needs `uses`. |
 | `uses` | Optional. Items it uses up, written as in crafts. Carrying every kind listed, once, teaches it; one that uses nothing is always known. |
 | `needs` | Optional. Tool levels it needs, all of them, like `{ "WRENCH": 1 }`. |
@@ -318,6 +321,38 @@ lies on it; the log says which. Taking a built thing down is an ordinary
 recipe: `dismantle_partition_wall` in `recipes/salvage.json` turns a
 partition wall back into deck plating, and lockers and workbenches
 already have dismantling recipes.
+
+## Cables (`cables/*.json`)
+
+Kinds of cable for the ship's hidden wiring (D76): what each tile's cable
+is, laid by maps (`decks[].wiring`), constructions and recipes. Cable runs
+under floors and inside walls, one per tile, and isn't drawn on the map;
+the power overlay (`P`) shows it, green where it's live, red where it's
+dead and magenta where it carries nothing.
+
+```json
+{ "cables": [
+  { "id": "cable", "name": "power cable", "description": "Insulated copper cable.",
+    "glyph": "=", "material": "copper" },
+  { "id": "burnt_cable", "name": "burnt-out cable", "description": "It carries nothing.",
+    "glyph": "%", "material": "copper", "conducts": false } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique across all cable files. |
+| `name`, `description` | What look mode says about the wiring in a tile. |
+| `glyph` | How the power overlay draws it. |
+| `material` | What it's made of. |
+| `conducts` | Optional, default `true`. Whether power passes along it. A burnt-out cable or a switch that's off doesn't, and so splits the network. |
+
+A **network** is a connected run of conducting cable: each cable joins the
+cables on the four tiles beside it, on the same deck. A structure with
+`supplies_w` on a network makes it live; a structure with `draws_w` has
+power while the cable through its tile is on a live network. Mending,
+switching and taking up cable are recipes with `cable` (see
+`recipes/wiring.json`); laying it and building a switch are constructions
+with `cable`.
 
 ## Items (`items/*.json`)
 
@@ -401,6 +436,8 @@ once, and the legend says what it stands on (something walkable).
 | `decks[].pressure` | Optional. The deck's starting air pressure as a percentage of normal ship air (101.3 kPa: 21% O2, 79% N2, a trace of CO2), from 0 (vacuum) to 200. Default 100. Each second, air evens out across every connected open space (joined by open floor, open doors and ladders), so a deck at 60% next to a full one shares their air as soon as time passes. |
 | `decks[].temperature` | Optional. The deck's starting air temperature in whole °C, from −270 (about as cold as deep space) to 200. Default 20. Vacuum has no temperature, so it doesn't matter on a deck at pressure 0. Warm and cold air mix where they meet, and heat slowly leaks out through the hull (the solid tiles around the map's border). |
 | `decks[].rows` | The deck drawn as text, one string per row. |
+| `wiring_legend` | Optional. One character → a kind of cable from `cables/`, for the decks' `wiring` rows: `{ "=": "cable", "%": "burnt_cable" }`. A space always means no cable, so it can't be a key. |
+| `decks[].wiring` | Optional. The ship's cable on that deck, drawn over `rows` in the characters of `wiring_legend`: cable runs under floors and through walls, one per tile. A space, or anything past the end of a short row or after the last row, is no cable. |
 
 ### Stairs
 
@@ -495,4 +532,4 @@ is built the same way.
 A floor grate is a walkable structure; a weak, leaky panel is a solid one
 with a `leak_cm2`; a ceiling lamp over a walkway is a walkable one with a
 `light`. Properties are all there is to a tile's simulation:
-`walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies` and `circuit` (see [Structures](#structures-structuresjson)).
+`walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies_w` and `draws_w` (see [Structures](#structures-structuresjson)).

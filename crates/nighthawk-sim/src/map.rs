@@ -177,7 +177,14 @@ pub struct Map {
     /// world's list of structures (decision D37). `tiles` holds its
     /// properties.
     structure: Vec<u16>,
+    /// The cable run through each tile (D76), in the same order as
+    /// `tiles`: an index into the world's list of cable kinds, or
+    /// [`NO_CABLE`].
+    cables: Vec<u16>,
 }
+
+/// Marks a tile with no cable in [`Map`]'s list of cables.
+const NO_CABLE: u16 = u16::MAX;
 
 impl Map {
     /// A map where every tile is `fill`.
@@ -198,7 +205,29 @@ impl Map {
             heat_lost: 0,
             made_of: vec![0; len],
             structure: vec![0; len],
+            cables: vec![NO_CABLE; len],
         }
+    }
+
+    /// The kind of cable run through the tile at `p` (an index into the
+    /// world's list of cable kinds), if there's one.
+    pub fn cable_at(&self, p: Pos) -> Option<u16> {
+        let i = self.index(p)?;
+        self.cables.get(i).copied().filter(|&c| c != NO_CABLE)
+    }
+
+    /// Runs cable of kind number `kind` through the tile at `p`, or takes
+    /// it out with `None`. Positions off the map are ignored.
+    pub(crate) fn set_cable(&mut self, p: Pos, kind: Option<u16>) {
+        if let Some(i) = self.index(p) {
+            self.cables[i] = kind.unwrap_or(NO_CABLE);
+        }
+    }
+
+    /// The highest cable kind any tile has, for checking a saved map
+    /// against its list of cable kinds; `None` if there's no cable.
+    pub(crate) fn highest_cable(&self) -> Option<u16> {
+        self.cables.iter().copied().filter(|&c| c != NO_CABLE).max()
     }
 
     /// What the tile at `p` is made of: an index into the world's list of
@@ -612,8 +641,21 @@ impl Map {
                 self.structure.len()
             ));
         }
-        self.check_heat()?;
+        // `and_then` runs the second check only if the first passed.
+        self.check_heat().and_then(|()| self.check_cables())?;
         self.check_stairs().map_err(|e| e.to_string())
+    }
+
+    /// A cable entry for every tile.
+    fn check_cables(&self) -> Result<(), String> {
+        let n = self.cables.len();
+        match n == self.tiles.len() {
+            true => Ok(()),
+            false => Err(format!(
+                "map has {} tiles but cable for {n}",
+                self.tiles.len()
+            )),
+        }
     }
 
     /// Checks no tile has heat without air to hold it.
@@ -664,6 +706,9 @@ impl Map {
         }
         for &structure in &self.structure {
             h.u64(u64::from(structure));
+        }
+        for &cable in &self.cables {
+            h.u64(u64::from(cable));
         }
         for &heat in &self.heat {
             h.u64(heat);
@@ -1424,6 +1469,27 @@ mod material_tests {
         assert_eq!(
             map.check_consistent(),
             Err("map has 2 tiles but materials for 1".to_string())
+        );
+    }
+
+    #[test]
+    fn cable_is_part_of_the_state_hash_and_must_cover_every_tile() {
+        let hash = |m: &Map| {
+            let mut h = Fnv64::new();
+            m.hash_into(&mut h);
+            h.finish()
+        };
+        let a = Map::filled(2, 1, 1, Tile::WALL);
+        let mut b = a.clone();
+        b.set_cable(Pos::new(1, 0, 0), Some(0));
+        assert_ne!(hash(&a), hash(&b));
+        assert_eq!((a.highest_cable(), b.highest_cable()), (None, Some(0)));
+        b.set_cable(Pos::new(5, 0, 0), Some(0)); // off the map: ignored
+        assert_eq!(b.cable_at(Pos::new(5, 0, 0)), None);
+        b.cables.pop();
+        assert_eq!(
+            b.check_consistent(),
+            Err("map has 2 tiles but cable for 1".to_string())
         );
     }
 

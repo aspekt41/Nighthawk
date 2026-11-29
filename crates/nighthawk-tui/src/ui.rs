@@ -14,9 +14,10 @@
 //! ```
 
 use nighthawk_sim::{
-    ActionOption, BREATH_FULL, Builds, Colour, CraftMaterial, Dir, Dress, Item, ItemAt, ItemPath,
-    ItemRef, Levels, Material, Mix, Piece, PocketType, Pos, Survey, Tile, Use, WARMTH_FULL, Wear,
-    World, celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
+    ActionOption, BREATH_FULL, Builds, CableState, CableType, Colour, CraftMaterial, Dir, Dress,
+    Item, ItemAt, ItemPath, ItemRef, Levels, Material, Mix, Piece, PocketType, Pos, PowerGrid,
+    Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk, cycles_first, mk_to_tenths_celsius,
+    options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -45,6 +46,8 @@ pub enum Overlay {
     Air,
     /// Floor shaded by air temperature (`t`).
     Heat,
+    /// The ship's hidden wiring, coloured by what it's doing (`P`, D76).
+    Power,
 }
 
 impl Overlay {
@@ -53,6 +56,7 @@ impl Overlay {
         match self {
             Overlay::Air => " [air overlay, red: venting]",
             Overlay::Heat => " [heat overlay]",
+            Overlay::Power => " [power: green live, red dead, magenta cut]",
         }
     }
 }
@@ -329,9 +333,16 @@ pub struct MapView<'a> {
 impl Widget for MapView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let centre = self.cursor.unwrap_or(self.world.player());
-        // Which spaces are venting, worked out once for the whole view
-        // rather than once per cell.
+        // Which spaces are venting, and with the power overlay on, which
+        // cable is live, worked out once for the whole view rather than
+        // once per cell.
         let survey = self.world.map().survey();
+        let grid = (self.overlay == Some(Overlay::Power)).then(|| self.world.power_grid());
+        let shading = Shading {
+            overlay: self.overlay,
+            survey: &survey,
+            grid: grid.as_ref(),
+        };
         // The map position that lands in the top-left cell of `area`.
         let origin_x = centre.x - i32::from(area.width) / 2;
         let origin_y = centre.y - i32::from(area.height) / 2;
@@ -343,7 +354,7 @@ impl Widget for MapView<'_> {
                     origin_y + i32::from(row),
                     centre.z,
                 );
-                let (glyph, style) = self.cell(pos, &survey);
+                let (glyph, style) = self.cell(pos, &shading);
                 buf[(area.x + col, area.y + row)]
                     .set_symbol(&glyph)
                     .set_style(style);
@@ -355,8 +366,8 @@ impl Widget for MapView<'_> {
 impl MapView<'_> {
     /// The character and style for the map cell at `pos`, highlighted
     /// (drawn in reverse) if it's under the look cursor.
-    fn cell(&self, pos: Pos, survey: &Survey) -> (String, Style) {
-        let (glyph, style) = glyph_with(self.world, pos, self.overlay, survey);
+    fn cell(&self, pos: Pos, shading: &Shading) -> (String, Style) {
+        let (glyph, style) = glyph_with(self.world, pos, shading);
         if Some(pos) == self.cursor {
             return (glyph, style.add_modifier(Modifier::REVERSED));
         }
@@ -369,26 +380,64 @@ impl MapView<'_> {
 /// remembered; off-map cells are blank.
 #[cfg(test)]
 fn glyph_at(world: &World, pos: Pos, overlay: Option<Overlay>) -> (String, Style) {
-    glyph_with(world, pos, overlay, &world.map().survey())
+    let grid = world.power_grid();
+    let shading = Shading {
+        overlay,
+        survey: &world.map().survey(),
+        grid: Some(&grid),
+    };
+    glyph_with(world, pos, &shading)
 }
 
-/// The same, with the map's spaces already surveyed, so the air overlay
-/// can draw venting spaces in red (decision D65).
-fn glyph_with(
-    world: &World,
-    pos: Pos,
+/// What the map's overlay needs, worked out once for the whole view: which
+/// overlay is on, the map's spaces surveyed, so the air overlay can draw
+/// venting spaces in red (decision D65), and for the power overlay, the
+/// power grid (D76).
+struct Shading<'a> {
     overlay: Option<Overlay>,
-    survey: &Survey,
-) -> (String, Style) {
+    survey: &'a Survey,
+    grid: Option<&'a PowerGrid>,
+}
+
+/// The same, with the overlay's workings to hand.
+fn glyph_with(world: &World, pos: Pos, shading: &Shading) -> (String, Style) {
     if pos == world.player() {
         let style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
         return ("@".into(), style);
     }
+    // The power overlay draws the wiring of every tile you've seen.
+    if shading.overlay == Some(Overlay::Power)
+        && let Some(grid) = shading.grid
+        && world.remembered(pos).is_some()
+        && let Some(drawn) = power_glyph(world, grid, pos)
+    {
+        return drawn;
+    }
     // Off the map is never in sight, so it goes the way of the unseen.
     match world.map().get(pos).filter(|_| world.is_visible(pos)) {
-        Some(tile) => visible_glyph(world, pos, tile, (overlay, survey)),
+        Some(tile) => visible_glyph(world, pos, tile, (shading.overlay, shading.survey)),
         None => remembered_glyph(world, pos),
     }
+}
+
+/// How the power overlay draws the tile at `pos`, if it has cable: a
+/// machine on it (a generator, a lamp) keeps its own glyph, anything else
+/// shows the cable's; either way coloured by what the cable is doing.
+fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Style)> {
+    let state = world.cable_state(grid, pos)?;
+    let colour = match state {
+        CableState::Live => Color::LightGreen,
+        CableState::Dead => Color::Red,
+        CableState::Broken => Color::Magenta,
+    };
+    let machine = world
+        .structure_at(pos)
+        .filter(|s| s.supplies_w > 0 || s.draws_w > 0)
+        .map(|s| s.glyph);
+    let kind = world.map().cable_at(pos)?;
+    let cable = world.content().cables().get(usize::from(kind))?.glyph;
+    let glyph = machine.unwrap_or(cable).to_string();
+    Some((glyph, Style::new().fg(colour).add_modifier(Modifier::BOLD)))
 }
 
 /// How a tile in sight looks: the top item lying on it, an overlay's
@@ -626,7 +675,7 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
         // lists every key, `q` for the menu among them.
         Line::styled("look V  use e  craft C", dim),
         Line::styled("wear W  inv i  build B", dim),
-        Line::styled("air a  heat t  help ?", dim),
+        Line::styled("overlays a t P  help ?", dim),
     ]);
     lines
 }
@@ -1264,9 +1313,14 @@ fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
         .filter_map(|id| content.structures().iter().find(|s| &s.id == id))
         .map(|s| s.name.as_str())
         .collect();
+    // Cable runs through what's there; anything else is built on it.
+    let goes = match construction.builds() {
+        Builds::Cable(_) => "Runs through",
+        _ => "Goes on",
+    };
     let mut lines = vec![
         Line::raw(format!("Builds a {name}{of}.")),
-        Line::raw(format!("Goes on {}, beside you.", on.join(" or "))),
+        Line::raw(format!("{goes} {}, beside you.", on.join(" or "))),
     ];
     if !construction.needs.is_empty() {
         lines.push(Line::raw(format!(
@@ -1285,6 +1339,11 @@ fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
             .iter()
             .find(|f| f.id == id)
             .map(|f| &f.description),
+        Builds::Cable(id) => content
+            .cables()
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| &k.description),
     };
     if let Some(description) = description {
         lines.push(Line::styled(
@@ -1511,7 +1570,24 @@ fn seen_description(world: &World, at: Pos) -> String {
         .map_or(String::new(), |m| format!("{}: {}", m.name, m.description));
     let items = items_here(world, at);
     let inside = inside_here(world, at);
-    format!("{items}{standing} {inside}{material}")
+    let wiring = cable_here(world, at).map_or(String::new(), |(kind, state)| {
+        format!("Wiring: {} ({state}). {} ", kind.name, kind.description)
+    });
+    format!("{items}{standing} {inside}{wiring}{material}")
+}
+
+/// The kind of cable run through the tile at `at`, if any, and what it's
+/// doing in a word: "live", "dead" (no power reaches it) or "cut" (it
+/// carries nothing) (D76).
+fn cable_here(world: &World, at: Pos) -> Option<(&CableType, &'static str)> {
+    let kind = world.map().cable_at(at)?;
+    let cable = world.content().cables().get(usize::from(kind))?;
+    let state = match world.cable_state(&world.power_grid(), at)? {
+        CableState::Live => "live",
+        CableState::Dead => "dead",
+        CableState::Broken => "cut",
+    };
+    Some((cable, state))
 }
 
 /// For a container standing at `at`: "Inside: basic laser cutter
@@ -3515,6 +3591,81 @@ mod tests {
         let lines = building_lines(&world, 0, Rect::new(0, 0, 120, 100));
         assert_eq!(lines[0].style.fg, Some(Color::DarkGray));
         assert_eq!(lines[1].to_string(), "    needs WRENCH 1");
+    }
+
+    #[test]
+    fn the_power_overlay_draws_the_wiring_coloured_by_what_it_is_doing() {
+        let world = real_world();
+        let power = Some(Overlay::Power);
+        let fg = |p: Pos| glyph_at(&world, p, power);
+        // The run from the blown generator is dead, so drawn red; the
+        // readout on it keeps its own glyph.
+        let run = fg(Pos::new(16, 9, 0));
+        assert_eq!((run.0.as_str(), run.1.fg), ("=", Some(Color::Red)));
+        let readout = fg(Pos::new(15, 5, 0));
+        assert_eq!((readout.0.as_str(), readout.1.fg), ("≡", Some(Color::Red)));
+        // The burnt-out stretch is drawn as cut.
+        let burnt = fg(Pos::new(7, 6, 0));
+        assert_eq!((burnt.0.as_str(), burnt.1.fg), ("%", Some(Color::Magenta)));
+        // Without cable, or without the overlay, a tile looks as ever.
+        let floor = Pos::new(11, 8, 0);
+        assert_eq!(fg(floor), glyph_at(&world, floor, None));
+        assert_ne!(glyph_at(&world, Pos::new(16, 9, 0), None).0, "=");
+        assert_eq!(fg(world.player()).0, "@", "you're drawn on top");
+    }
+
+    #[test]
+    fn with_the_generator_running_its_wiring_is_drawn_live() {
+        let rows = ["#G#", "#@#", "###"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "legend": {{ "#": "bulkhead", "@": "deck_plating", "G": "emergency_generator",
+                              "E": "emergency_light" }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "wiring": ["===", "", ""] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let cable = glyph_at(&world, Pos::new(0, 0, 0), Some(Overlay::Power));
+        assert_eq!(
+            (cable.0.as_str(), cable.1.fg),
+            ("=", Some(Color::LightGreen))
+        );
+        let screen = draw_screen(80, 24, |f| {
+            let view = View {
+                overlay: Some(Overlay::Power),
+                ..View::default()
+            };
+            render_game(&world, &[], view, f)
+        });
+        assert!(screen.contains("[power: green live, red dead, magenta cut]"));
+        assert_eq!(cable_here(&world, Pos::new(2, 1, 0)), None);
+    }
+
+    #[test]
+    fn look_mode_tells_of_the_wiring_in_a_tile() {
+        let world = real_world();
+        let burnt = seen_description(&world, Pos::new(7, 6, 0));
+        assert!(burnt.contains("Wiring: burnt-out cable (cut)."), "{burnt}");
+        let run = seen_description(&world, Pos::new(16, 9, 0));
+        assert!(run.contains("Wiring: power cable (dead)."), "{run}");
+    }
+
+    #[test]
+    fn the_build_screen_says_cable_runs_through_what_is_there() {
+        let world = real_world();
+        let list = world.content().constructions().iter();
+        let cable = list.zip(0..).find(|(c, _)| c.id == "cable").unwrap().1;
+        let texts: Vec<String> = built_lines(&world, cable)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(texts[0], "Builds a power cable.");
+        assert_eq!(
+            texts[1],
+            "Runs through deck plating or bulkhead or partition wall, beside you."
+        );
     }
 
     #[test]

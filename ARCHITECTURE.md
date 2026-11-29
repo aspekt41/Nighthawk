@@ -42,11 +42,12 @@ thing: no Rust outside tests may name an id like `"door"`
 | `materials/` | `material.rs` | What things are made of, with real properties, tags (`metal`) and what works them |
 | `structures/` | `structure.rs` | What a tile *is* (bulkhead, door, hull breach), as a few physical properties |
 | `furniture/` | `furniture.rs` | Things standing on the floor, maybe several tiles across: lockers, chambers, a workbench |
+| `cables/` | `wiring.rs` | Kinds of cable for the hidden wiring layer: whether each conducts (D76) |
 | `items/` | `item.rs` (+ `power.rs`, `suit.rs`) | Things you carry and wear: pockets, qualities, cells, canisters |
-| `recipes/` | `recipe.rs` | How a structure or furniture becomes something else (cut, repair, smash, dismantle) |
+| `recipes/` | `recipe.rs` | How a structure, furniture or cable becomes something else (cut, repair, smash, dismantle, flip) |
 | `crafts/` | `craft.rs` | How items become items (the `C` screen) |
 | `constructions/` | `construction.rs` | What you can build on a tile (the `B` screen) |
-| `maps/` | `map_file.rs` | The ship: decks of rows, a legend, items and furniture placed |
+| `maps/` | `map_file.rs` (+ `map_file/wiring.rs`) | The ship: decks of rows, a legend, items and furniture placed, and the wiring drawn over them |
 
 `content.rs` loads them all, in the order of `CONTENT_FOLDERS` (a kind may
 refer only to kinds before it), into one `Content`. Each module has the
@@ -93,7 +94,8 @@ changes and the only place time passes (D7):
    made.
 4. Then the work's effect happens (a tile changes, an item is made), with
    an event for it.
-5. After any command: newly powered circuits get `Powered` events,
+5. After any command: machines that gained or lost power get `Powered`
+   or `PoweredDown` events,
    newly carried kinds may teach crafts and constructions (`Inspired`,
    `InspiredToBuild`), and what you can see is worked out again.
 
@@ -105,8 +107,10 @@ it into words (`text.rs`).
 
 `world.rs` is long. New `World` code can go in a **child module** in
 `src/world/`, declared with `mod name;` at the top of `world.rs`, like
-`world/build.rs`. A child module may use its parent's private fields, so
-its `impl World` block works as if it were in `world.rs`.
+`world/build.rs` (building) and `world/grid.rs` (which machines have
+power). A child module may use its parent's private fields, so its `impl
+World` block works as if it were in `world.rs`. `map_file/wiring.rs` is
+the same idea for the map loader.
 
 ## The systems inside the world
 
@@ -118,7 +122,8 @@ its `impl World` block works as if it were in `world.rs`.
 | `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull. Totals are conserved, and tested so |
 | `airlock.rs` | Breach interlocks and airlock cycling |
 | `body.rs`, `suit.rs` | Breath and warmth meters; sealed suits fed from canisters |
-| `power.rs` | Cells in joules, tools and lamps drawing watts, chargers. Circuits are only names for now (D66) |
+| `power.rs` | Cells in joules, tools and lamps drawing watts, chargers |
+| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and which networks are live: the power grid (D76, D77). Worked out when needed, never saved |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
 | `interact.rs` | The interact menu's rules and `Blocked` |
 | `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses |

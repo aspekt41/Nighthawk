@@ -72,20 +72,20 @@ pub struct Structure {
     /// Optional: no interlock.
     #[serde(default)]
     pub interlock_tiles: Option<u32>,
-    /// The circuit it feeds while it stands, like `"emergency"`: it's a
-    /// running power source, such as a working generator (decision D66).
-    /// Until the power network (M3), a circuit is only a name. Optional:
-    /// it feeds nothing.
+    /// The watts it puts into the network of the cable under it, while it
+    /// stands: it's a running power source, such as a working generator
+    /// (decision D76). Until M3.3 sets watts against draw, any supply at
+    /// all makes the network live. Optional: 0, it supplies nothing.
     #[serde(default)]
-    pub supplies: Option<String>,
-    /// The circuit it's on: its light shines only while something on the
-    /// ship feeds that circuit (D66). Some structure must supply it.
-    /// Optional: it needs no power.
+    pub supplies_w: u32,
+    /// The watts it draws from the network of the cable under it: it needs
+    /// power, and a light shines only while its network is live (D76).
+    /// Optional: 0, it needs no power.
     #[serde(default)]
-    pub circuit: Option<String>,
-    /// What look mode says about it while its `circuit` has no power, in
-    /// place of `description` (a dark lamp, a readout showing a fault).
-    /// Only with `circuit`. Optional: the description always.
+    pub draws_w: u32,
+    /// What look mode says about it while it has no power, in place of
+    /// `description` (a dark lamp, a readout showing a fault). Only with
+    /// `draws_w`. Optional: the description always.
     #[serde(default)]
     pub unpowered_description: Option<String>,
 }
@@ -114,9 +114,9 @@ impl Structure {
             .u8(u8::from(self.see_through))
             .u8(self.light)
             .u64(self.interlock_tiles.map_or(u64::MAX, u64::from));
-        // An empty string stands for "none": no real name is empty.
-        h.str(self.supplies.as_deref().unwrap_or(""))
-            .str(self.circuit.as_deref().unwrap_or(""))
+        // An empty string stands for "none": no real description is empty.
+        h.u64(u64::from(self.supplies_w))
+            .u64(u64::from(self.draws_w))
             .str(self.unpowered_description.as_deref().unwrap_or(""));
     }
 }
@@ -147,34 +147,6 @@ impl Structures {
     pub(crate) fn list_mut(&mut self) -> &mut Vec<Structure> {
         &mut self.list
     }
-
-    /// Every circuit some structure feeds, each once, in the order they
-    /// first appear (D66). Events name a circuit by its place here.
-    pub fn circuits(&self) -> Vec<&str> {
-        let mut names: Vec<&str> = Vec::new();
-        for name in self.list.iter().filter_map(|s| s.supplies.as_deref()) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    }
-
-    /// A structure on a circuit that nothing could ever feed is a typo.
-    fn check_circuits(&self) -> Result<(), StructureError> {
-        let fed = self.circuits();
-        let unfed = self
-            .list
-            .iter()
-            .find(|s| s.circuit.as_deref().is_some_and(|c| !fed.contains(&c)));
-        match unfed {
-            Some(s) => Err(StructureError::UnfedCircuit {
-                structure: s.id.clone(),
-                circuit: s.circuit.clone().unwrap_or_default(),
-            }),
-            None => Ok(()),
-        }
-    }
 }
 
 /// Everything that can be wrong with the structures files.
@@ -202,11 +174,6 @@ pub enum StructureError {
         structure: String,
         problem: &'static str,
     },
-    /// A structure on a circuit that no structure supplies.
-    UnfedCircuit {
-        structure: String,
-        circuit: String,
-    },
 }
 
 impl fmt::Display for StructureError {
@@ -232,10 +199,6 @@ impl fmt::Display for StructureError {
             StructureError::Mismatch { structure, problem } => {
                 write!(f, "structure {structure:?}: {problem}")
             }
-            StructureError::UnfedCircuit { structure, circuit } => write!(
-                f,
-                "structure {structure:?} is on circuit {circuit:?}, which no structure supplies"
-            ),
         }
     }
 }
@@ -262,9 +225,7 @@ pub(crate) fn parse_structures(
     let list = read_all(files, |f: StructuresFile| f.structures).map_err(StructureError::File)?;
     check_list(&list)?;
     list.iter().try_for_each(|s| check_one(s, materials))?;
-    let structures = Structures { list };
-    structures.check_circuits()?;
-    Ok(structures)
+    Ok(Structures { list })
 }
 
 fn check_list(list: &[Structure]) -> Result<(), StructureError> {
@@ -314,12 +275,12 @@ fn check_one(structure: &Structure, materials: &Materials) -> Result<(), Structu
             "only solid structures (shut doors) can have a breach interlock (interlock_tiles)",
         ),
         (
-            structure.supplies.is_some() && structure.circuit.is_some(),
-            "a structure can feed a circuit (supplies) or be on one (circuit), not both",
+            structure.supplies_w > 0 && structure.draws_w > 0,
+            "a structure can supply power (supplies_w) or draw it (draws_w), not both",
         ),
         (
-            structure.unpowered_description.is_some() && structure.circuit.is_none(),
-            "only a structure on a circuit can have an unpowered_description",
+            structure.unpowered_description.is_some() && structure.draws_w == 0,
+            "only a structure that draws power can have an unpowered_description",
         ),
     ];
     match problems.into_iter().find(|&(wrong, _)| wrong) {
@@ -371,15 +332,16 @@ pub(crate) mod tests {
             // What the test recipes open an airlock door into, and shut
             // back: the other door of an airlock it can cycle (D69).
             structure("airlock_open", '\'', WALKABLE),
-            // A generator feeding the "mains" circuit, one that's dead (a
-            // test recipe repairs it into the first), and a bulb on the
-            // circuit, bright enough for any test room while it's fed.
-            structure("generator", 'G', r#", "supplies": "mains""#),
+            // A generator supplying 100 W to the cable under it, one
+            // that's dead (a test recipe repairs it into the first), and a
+            // bulb drawing 10 W, bright enough for any test room while
+            // its network is live.
+            structure("generator", 'G', r#", "supplies_w": 100"#),
             structure("dead_generator", 'g', ""),
             structure(
                 "bulb",
                 'o',
-                r#", "light": 20, "circuit": "mains", "unpowered_description": "A dark bulb.""#,
+                r#", "light": 20, "draws_w": 10, "unpowered_description": "A dark bulb.""#,
             ),
         ];
         format!(r#"{{ "structures": [ {} ] }}"#, all.join(", "))
@@ -467,27 +429,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn circuits_are_named_by_what_feeds_them_and_must_be_fed() {
+    fn a_structure_supplies_or_draws_power_not_both() {
         let structures = test_structures();
-        assert_eq!(structures.circuits(), ["mains"]);
+        let generator = structures.index_of("generator").unwrap();
+        assert_eq!(structures.list()[usize::from(generator)].supplies_w, 100);
         let both = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("relay", 'r', r#", "supplies": "a", "circuit": "a""#)
+            structure("relay", 'r', r#", "supplies_w": 5, "draws_w": 5"#)
         );
         assert!(error_of(&both).contains("not both"));
         let unpowered_alone = format!(
             r#"{{ "structures": [ {} ] }}"#,
             structure("lamp", '*', r#", "unpowered_description": "Dark.""#)
         );
-        assert!(error_of(&unpowered_alone).contains("only a structure on a circuit"));
-        let unfed = format!(
-            r#"{{ "structures": [ {} ] }}"#,
-            structure("lamp", '*', r#", "circuit": "mians""#)
-        );
-        assert_eq!(
-            error_of(&unfed),
-            r#"structure "lamp" is on circuit "mians", which no structure supplies"#
-        );
+        assert!(error_of(&unpowered_alone).contains("only a structure that draws power"));
     }
 
     #[test]
@@ -591,8 +546,8 @@ pub(crate) mod tests {
         };
         let base = test_structures().list()[4].clone();
         let changes: [fn(&mut Structure); 13] = [
-            |s| s.supplies = Some("mains".into()),
-            |s| s.circuit = Some("mains".into()),
+            |s| s.supplies_w += 1,
+            |s| s.draws_w += 1,
             |s| s.unpowered_description = Some("Dark.".into()),
             |s| s.interlock_tiles = Some(0),
             |s| s.light += 1,

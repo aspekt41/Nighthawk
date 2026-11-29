@@ -26,6 +26,7 @@ use crate::material::Materials;
 use crate::quality::{LevelError, Levels, Qualities, hash_levels};
 use crate::recipe::Use;
 use crate::structure::Structures;
+use crate::wiring::CableTypes;
 
 /// One construction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -41,6 +42,11 @@ pub struct Construction {
     /// as its top-left one. Instead of `structure`.
     #[serde(default)]
     pub furniture: Option<String>,
+    /// The id of the kind of cable it runs through the tile (D76), under
+    /// the floor or inside the wall, like `"cable"`. Instead of
+    /// `structure` or `furniture`.
+    #[serde(default)]
+    pub cable: Option<String>,
     /// The ids of the structures it can be built on, like
     /// `["deck_plating"]`. Furniture needs floor you can walk on.
     pub on: Vec<String>,
@@ -61,20 +67,23 @@ pub struct Construction {
     pub seconds: u32,
 }
 
-/// What a construction builds: a structure or a kind of furniture, by id.
+/// What a construction builds: a structure, a kind of furniture or a kind
+/// of cable, by id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builds<'a> {
     Structure(&'a str),
     Furniture(&'a str),
+    Cable(&'a str),
 }
 
 impl Construction {
-    /// What it builds. Loading checks it names exactly one thing, so the
-    /// structure is only `None` here when the furniture is set.
+    /// What it builds. Loading checks it names exactly one thing, so if
+    /// it's neither a structure nor furniture, it's cable.
     pub fn builds(&self) -> Builds<'_> {
         match (&self.structure, &self.furniture) {
             (Some(structure), _) => Builds::Structure(structure),
-            (None, furniture) => Builds::Furniture(furniture.as_deref().unwrap_or_default()),
+            (None, Some(furniture)) => Builds::Furniture(furniture),
+            (None, None) => Builds::Cable(self.cable.as_deref().unwrap_or_default()),
         }
     }
 
@@ -82,7 +91,7 @@ impl Construction {
         // A 1 or 0 before each optional id, so `None` and `Some("")`
         // differ, then the lists with their lengths first.
         h.str(&self.id);
-        for built in [&self.structure, &self.furniture] {
+        for built in [&self.structure, &self.furniture, &self.cable] {
             match built {
                 Some(id) => h.u8(1).str(id),
                 None => h.u8(0),
@@ -220,11 +229,13 @@ pub(crate) struct ConstructionRefs<'a> {
     pub materials: &'a Materials,
     pub structures: &'a Structures,
     pub furniture: &'a FurnitureTypes,
+    pub cables: &'a CableTypes,
     pub items: &'a ItemTypes,
 }
 
-/// What's wrong with naming both a structure and furniture, or neither.
-const NOT_ONE_THING: &str = "must build exactly one thing: a structure or furniture";
+/// What's wrong with naming two of structure, furniture and cable, or
+/// none.
+const NOT_ONE_THING: &str = "must build exactly one thing: a structure, furniture or cable";
 /// What's wrong with an empty `on`.
 const ON_NOTHING: &str = "can be built on nothing";
 /// What's wrong with furniture on a structure you can't walk on.
@@ -274,15 +285,22 @@ fn unknown(construction: &Construction, kind: &'static str, name: &str) -> Const
 
 /// Checks it builds exactly one thing, and that the thing exists.
 fn check_built(c: &Construction, refs: &ConstructionRefs) -> Result<(), ConstructionError> {
-    match (&c.structure, &c.furniture) {
-        (Some(id), None) if refs.structures.index_of(id).is_none() => {
-            Err(unknown(c, "a structure", id))
-        }
-        (None, Some(id)) if refs.furniture.index_of(id).is_none() => {
-            Err(unknown(c, "a kind of furniture", id))
-        }
-        (Some(_), None) | (None, Some(_)) => Ok(()),
-        _ => Err(problem(c, NOT_ONE_THING)),
+    let named = [&c.structure, &c.furniture, &c.cable];
+    if named.iter().filter(|n| n.is_some()).count() != 1 {
+        return Err(problem(c, NOT_ONE_THING));
+    }
+    let (exists, kind, id) = match c.builds() {
+        Builds::Structure(id) => (refs.structures.index_of(id).is_some(), "a structure", id),
+        Builds::Furniture(id) => (
+            refs.furniture.index_of(id).is_some(),
+            "a kind of furniture",
+            id,
+        ),
+        Builds::Cable(id) => (refs.cables.index_of(id).is_some(), "a kind of cable", id),
+    };
+    match exists {
+        true => Ok(()),
+        false => Err(unknown(c, kind, id)),
     }
 }
 
@@ -355,7 +373,8 @@ pub(crate) mod tests {
     /// Test constructions: a `"wall"` on `"floor"` from 2 metal scrap, of
     /// the scrap's material, with SCREW 1 (60 s); a `"cabinet"` on
     /// `"floor"` from 1 scrap (30 s); and a `"bench"`, two tiles across,
-    /// on `"floor"`, using nothing, so always known (10 s).
+    /// on `"floor"`, using nothing, so always known (10 s); and `"cable"`,
+    /// run through a `"floor"` or a `"wall"` from 1 scrap (5 s).
     pub(crate) fn test_constructions_json() -> String {
         r#"{ "constructions": [
             { "id": "wall", "structure": "wall", "on": ["floor"], "material": "from_used",
@@ -363,7 +382,9 @@ pub(crate) mod tests {
               "needs": { "SCREW": 1 } },
             { "id": "cabinet", "furniture": "cabinet", "on": ["floor"], "seconds": 30,
               "uses": [ { "item": "scrap", "count": 1 } ] },
-            { "id": "bench", "furniture": "bench", "on": ["floor"], "seconds": 10 }
+            { "id": "bench", "furniture": "bench", "on": ["floor"], "seconds": 10 },
+            { "id": "cable", "cable": "cable", "on": ["floor", "wall"], "seconds": 5,
+              "uses": [ { "item": "scrap", "count": 1 } ] }
         ] }"#
             .into()
     }
@@ -371,11 +392,13 @@ pub(crate) mod tests {
     fn parse_test(json: &str) -> Result<Constructions, ConstructionError> {
         let (qualities, materials, items) = (test_qualities(), test_materials(), test_items());
         let (structures, furniture) = (test_structures(), test_furniture());
+        let cables = crate::wiring::tests::test_cables();
         let refs = ConstructionRefs {
             qualities: &qualities,
             materials: &materials,
             structures: &structures,
             furniture: &furniture,
+            cables: &cables,
             items: &items,
         };
         parse_constructions(&[ContentFile::new("walls.json", json)], &refs)
@@ -394,7 +417,8 @@ pub(crate) mod tests {
     fn a_valid_file_loads_with_its_defaults() {
         let constructions = test_constructions();
         let list = constructions.list();
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[3].builds(), Builds::Cable("cable"));
         let (wall, cabinet, bench) = (&list[0], &list[1], &list[2]);
         assert_eq!(wall.builds(), Builds::Structure("wall"));
         assert_eq!(wall.material, CraftMaterial::FromUsed);
@@ -467,6 +491,11 @@ pub(crate) mod tests {
                 "construction \"cabinet\" names \"throne\", which isn't a kind of furniture",
             ),
             (
+                "\"cable\": \"cable\"",
+                "\"cable\": \"rope\"",
+                "construction \"cable\" names \"rope\", which isn't a kind of cable",
+            ),
+            (
                 "\"on\": [\"floor\"], \"material\"",
                 "\"on\": [\"lawn\"], \"material\"",
                 "construction \"wall\" names \"lawn\", which isn't a structure",
@@ -520,7 +549,8 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_constructions();
-        let changes: [fn(&mut Construction); 11] = [
+        let changes: [fn(&mut Construction); 12] = [
+            |c| c.cable = Some("cable".into()),
             |c| c.id.push('!'),
             |c| c.structure = None,
             |c| c.furniture = Some("crate".into()),

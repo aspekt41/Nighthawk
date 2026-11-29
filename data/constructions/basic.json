@@ -63,6 +63,25 @@
         { "item": "glass_lens", "count": 1 }
       ],
       "needs": { "WRENCH": 1 }
+    },
+    {
+      "id": "cable",
+      "cable": "cable",
+      "on": ["deck_plating", "bulkhead", "partition_wall"],
+      "seconds": 120,
+      "uses": [{ "item": "insulated_cable", "count": 1 }],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "switch",
+      "cable": "switch_on",
+      "on": ["deck_plating", "bulkhead", "partition_wall"],
+      "seconds": 600,
+      "uses": [
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ],
+      "needs": { "SCREW": 1 }
     }
   ]
 }

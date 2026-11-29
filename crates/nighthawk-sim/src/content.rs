@@ -1,7 +1,7 @@
 //! Content: the JSON in `data/` (decisions D17 and D43).
 //!
 //! Each kind of content (qualities, actions, materials, structures,
-//! furniture, items, recipes, crafts, constructions) has a folder, and every `.json` file in it is read, so content can be grouped
+//! furniture, cables, items, recipes, crafts, constructions) has a folder, and every `.json` file in it is read, so content can be grouped
 //! into as many files as reads best (`metals.json`, `fabrics.json`…). The
 //! sim never touches the disk (decision D18): the front-end reads the files
 //! and passes in each one's name and text, and the name is used to say
@@ -31,19 +31,21 @@ use crate::material::{Material, MaterialError, Materials, parse_materials};
 use crate::quality::{self, Qualities, Quality, QualityError, parse_qualities};
 use crate::recipe::{self, Recipe, RecipeError, RecipeRefs, Recipes, parse_recipes};
 use crate::structure::{Structure, StructureError, Structures, parse_structures};
+use crate::wiring::{CableError, CableType, CableTypes, parse_cables};
 
 /// The content folders, in the order they're loaded. A kind may refer to
-/// the kinds before it (materials name actions and qualities; structures
-/// and furniture name materials; items name materials and qualities;
+/// the kinds before it (materials name actions and qualities; structures,
+/// furniture and cables name materials; items name materials and qualities;
 /// recipes name all of those; crafts name items, materials and
 /// qualities; constructions name structures and furniture as well),
 /// which is why the order matters.
-pub const CONTENT_FOLDERS: [&str; 9] = [
+pub const CONTENT_FOLDERS: [&str; 10] = [
     "qualities",
     "actions",
     "materials",
     "structures",
     "furniture",
+    "cables",
     "items",
     "recipes",
     "crafts",
@@ -124,12 +126,10 @@ pub struct Content {
     pub(crate) materials: Materials,
     pub(crate) structures: Structures,
     pub(crate) furniture: FurnitureTypes,
+    pub(crate) cables: CableTypes,
     pub(crate) item_types: ItemTypes,
     pub(crate) recipes: Recipes,
     pub(crate) crafts: Crafts,
-    /// Saves from before construction (layout 30 and older) have none, so
-    /// they load with an empty list.
-    #[serde(default)]
     pub(crate) constructions: Constructions,
 }
 
@@ -165,10 +165,32 @@ impl Content {
             materials,
             structures,
             furniture,
+            cables,
             items,
             recipes,
             crafts,
             constructions,
+        ] = files;
+        let mut content = Self::parse_things([
+            qualities, actions, materials, structures, furniture, cables, items,
+        ])?;
+        content.parse_how([recipes, crafts, constructions])?;
+        Ok(content)
+    }
+
+    /// Parses the kinds of thing there are, in order: qualities, actions,
+    /// materials, structures, furniture, cables and items. The ways to
+    /// make and change things (recipes, crafts, constructions) are left
+    /// empty for [`Content::parse_how`].
+    fn parse_things(files: [Vec<ContentFile>; 7]) -> Result<Self, ContentError> {
+        let [
+            qualities,
+            actions,
+            materials,
+            structures,
+            furniture,
+            cables,
+            items,
         ] = files;
         let qualities = parse_qualities(&qualities).map_err(ContentError::Qualities)?;
         let actions = parse_actions(&actions).map_err(ContentError::Actions)?;
@@ -177,43 +199,55 @@ impl Content {
         let structures =
             parse_structures(&structures, &materials).map_err(ContentError::Structures)?;
         let furniture = parse_furniture(&furniture, &materials).map_err(ContentError::Furniture)?;
+        let cables = parse_cables(&cables, &materials).map_err(ContentError::Cables)?;
         let item_types =
             parse_items(&items, &materials, &qualities).map_err(ContentError::Items)?;
-        let refs = RecipeRefs {
-            actions: &actions,
-            qualities: &qualities,
-            materials: &materials,
-            structures: &structures,
-            furniture: &furniture,
-            items: &item_types,
-        };
-        let recipes = parse_recipes(&recipes, &refs).map_err(ContentError::Recipes)?;
-        let craft_refs = CraftRefs {
-            qualities: &qualities,
-            materials: &materials,
-            items: &item_types,
-        };
-        let crafts = parse_crafts(&crafts, &craft_refs).map_err(ContentError::Crafts)?;
-        let construction_refs = ConstructionRefs {
-            qualities: &qualities,
-            materials: &materials,
-            structures: &structures,
-            furniture: &furniture,
-            items: &item_types,
-        };
-        let constructions = parse_constructions(&constructions, &construction_refs)
-            .map_err(ContentError::Constructions)?;
         Ok(Self {
             qualities,
             actions,
             materials,
             structures,
             furniture,
+            cables,
             item_types,
-            recipes,
-            crafts,
-            constructions,
+            recipes: Recipes::default(),
+            crafts: Crafts::default(),
+            constructions: Constructions::default(),
         })
+    }
+
+    /// Parses the recipes, crafts and constructions, which refer to the
+    /// kinds of thing already parsed.
+    fn parse_how(&mut self, files: [Vec<ContentFile>; 3]) -> Result<(), ContentError> {
+        let [recipes, crafts, constructions] = files;
+        let refs = RecipeRefs {
+            actions: &self.actions,
+            qualities: &self.qualities,
+            materials: &self.materials,
+            structures: &self.structures,
+            furniture: &self.furniture,
+            cables: &self.cables,
+            items: &self.item_types,
+        };
+        let recipes = parse_recipes(&recipes, &refs).map_err(ContentError::Recipes)?;
+        let craft_refs = CraftRefs {
+            qualities: &self.qualities,
+            materials: &self.materials,
+            items: &self.item_types,
+        };
+        let crafts = parse_crafts(&crafts, &craft_refs).map_err(ContentError::Crafts)?;
+        let construction_refs = ConstructionRefs {
+            qualities: &self.qualities,
+            materials: &self.materials,
+            structures: &self.structures,
+            furniture: &self.furniture,
+            cables: &self.cables,
+            items: &self.item_types,
+        };
+        let constructions = parse_constructions(&constructions, &construction_refs)
+            .map_err(ContentError::Constructions)?;
+        (self.recipes, self.crafts, self.constructions) = (recipes, crafts, constructions);
+        Ok(())
     }
 
     /// Every tool quality, like LASER.
@@ -247,10 +281,15 @@ impl Content {
         self.structures.list()
     }
 
-    /// Every circuit some structure feeds, each once, in order (D66).
-    /// Events name a circuit by its place in this list.
-    pub fn circuits(&self) -> Vec<&str> {
-        self.structures.circuits()
+    /// Every kind of cable (D76), in the order the map's wiring refers to
+    /// them.
+    pub fn cables(&self) -> &[CableType] {
+        self.cables.list()
+    }
+
+    /// The number of the kind of cable with this id, if there is one.
+    pub fn cable_index(&self, id: &str) -> Option<u16> {
+        self.cables.index_of(id)
     }
 
     /// Every tag any material has, each once, in order; see
@@ -325,6 +364,7 @@ impl Content {
             structure.hash_into(h);
         }
         self.furniture.hash_into(h);
+        self.cables.hash_into(h);
         item::hash_types(self.item_types(), h);
         recipe::hash_recipes(self.recipes(), h);
         self.crafts.hash_into(h);
@@ -347,6 +387,7 @@ impl Content {
             materials: crate::material::tests::test_materials(),
             structures: crate::structure::tests::test_structures(),
             furniture: crate::furniture::tests::test_furniture(),
+            cables: crate::wiring::tests::test_cables(),
             item_types: crate::item::tests::test_items(),
             recipes: crate::recipe::tests::test_recipes(),
             crafts: crate::craft::tests::test_crafts(),
@@ -363,6 +404,7 @@ pub enum ContentError {
     Materials(MaterialError),
     Structures(StructureError),
     Furniture(FurnitureError),
+    Cables(CableError),
     Items(ItemError),
     Recipes(RecipeError),
     Crafts(CraftError),
@@ -378,6 +420,7 @@ impl ContentError {
             materials,
             structures,
             furniture,
+            cables,
             items,
             recipes,
             crafts,
@@ -389,6 +432,7 @@ impl ContentError {
             ContentError::Materials(_) => materials,
             ContentError::Structures(_) => structures,
             ContentError::Furniture(_) => furniture,
+            ContentError::Cables(_) => cables,
             ContentError::Items(_) => items,
             ContentError::Recipes(_) => recipes,
             ContentError::Crafts(_) => crafts,
@@ -405,6 +449,7 @@ impl fmt::Display for ContentError {
             ContentError::Materials(e) => write!(f, "{e}"),
             ContentError::Structures(e) => write!(f, "{e}"),
             ContentError::Furniture(e) => write!(f, "{e}"),
+            ContentError::Cables(e) => write!(f, "{e}"),
             ContentError::Items(e) => write!(f, "{e}"),
             ContentError::Recipes(e) => write!(f, "{e}"),
             ContentError::Crafts(e) => write!(f, "{e}"),
@@ -479,6 +524,7 @@ mod tests {
                 r#"{ "items": [ { "id": "bolt", "name": "bolt", "description": "B.",
                      "glyph": "*", "material": "steel", "volume_ml": 1, "solid_percent": 100 } ] }"#
             }
+            "cables" => r#"{ "cables": [] }"#,
             "recipes" => r#"{ "recipes": [] }"#,
             "crafts" => r#"{ "crafts": [] }"#,
             _ => r#"{ "constructions": [] }"#,

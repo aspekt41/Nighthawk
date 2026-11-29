@@ -76,6 +76,12 @@ M3.1 session, D75). Read this before your first edit.
   uses `scrap` teaches constructions, so tests that pick up scrap and
   compare every event see an extra `InspiredToBuild`. That's expected;
   update the test and say why.
+- **Power needs cable (D77).** A machine (`supplies_w` or `draws_w`) is
+  connected only through the cable run through its tile: a test map with
+  a generator and a bulb and no `wiring` rows leaves the bulb dark. Map
+  changes can also crowd the look and interact panels (16 lines each at
+  80×24): cable under a door adds a menu line, so the shipped wiring runs
+  around doors and the gear locker.
 - **Edit JSON data as text.** Loading a data file and writing it back with
   Python's `json` module reformats the whole file (every short array
   spread over lines). Insert the new entry with an exact string
@@ -271,9 +277,12 @@ precise error and exits with code 1 before entering raw mode.
   structures (one for each kind of tile, named for it
   it: `"wall"`, `"floor"`, `"door"`, `"open_door"`…, plus `"frame"`, a
   floor, `"lamp"`, a wall with light 20, `"airlock"`, a door with a
-  breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which feeds the `"mains"`
-  circuit, `"dead_generator"`, and `"bulb"`, a light 20 on `"mains"`,
-  dark while nothing feeds it) and items
+  breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which
+  supplies 100 W to the cable under it, `"dead_generator"`, and `"bulb"`,
+  a light 20 drawing 10 W, dark without power), cables (D76: `"cable"`
+  `=`, `"burnt"` `%`, which conducts nothing, `"switch_on"` `/` and
+  `"switch_off"` `|`; lay them in a test map with a `wiring_legend` and
+  each deck's `wiring` rows) and items
   (`"suit"`, worn on the `"body"`, with two 1 L pockets, `"cutter"` with LASER 1, `"scrap"`,
   `"lamp"` with light 2 and no cell; then `"cell"`, a 10 kJ power cell,
   `"torch"`, a light 3 lamp drawing 10 W, and `"saw"`, LASER 2 drawing
@@ -291,13 +300,17 @@ precise error and exits with code 1 before entering raw mode.
   opening an `"airlock"` makes an `"airlock_open"` and closing turns it
   back, 2 s each, and welding
   one with WELD 2 makes a `"wall"`, 40 s; repairing a `"dead_generator"`
-  with 1 scrap makes a `"generator"`, 10 s)
+  with 1 scrap makes a `"generator"`, 10 s; on cable, repairing `"burnt"`
+  with 1 scrap makes `"cable"`, 30 s, dismantling `"cable"` (SCREW 1)
+  takes it out for 1 scrap, 10 s, and opening `"switch_on"` makes
+  `"switch_off"` and closing turns it back, 1 s)
   and crafts (craft 0 makes a `"cutter"` from 2 metal scrap, of the scrap's
   material, 60 s; craft 1 makes 2 `"lamp"`s from a scrap and a cutter
   with LASER 1, 30 s) and constructions (construction 0 builds a
   `"wall"` on `"floor"` from 2 metal scrap, of the scrap's material, with
   SCREW 1, 60 s; 1 builds a `"cabinet"` from 1 scrap, 30 s; 2 builds a
-  `"bench"` from nothing, so it's always known, 10 s), and puts the
+  `"bench"` from nothing, so it's always known, 10 s; 3 lays `"cable"`
+  through a `"floor"` or a `"wall"` from 1 scrap, 5 s), and puts the
   player on
   `"floor"` if the legend doesn't say what `@` is. Test furniture: a
   `"crate"` in the way, a `"bench"` two tiles across that makes crafts

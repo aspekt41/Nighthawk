@@ -332,6 +332,11 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
         GameAction::ToggleOverlay(Overlay::Heat),
         "show or hide the heat overlay",
     ),
+    (
+        'P',
+        GameAction::ToggleOverlay(Overlay::Power),
+        "show or hide the power overlay (wiring)",
+    ),
     ('S', GameAction::Save, "save"),
     ('q', GameAction::ToTitle, "save and return to the menu"),
     (
@@ -644,7 +649,10 @@ mod tests {
     fn the_shipped_action_keys_are_the_agreed_ones_and_clash_with_nothing() {
         let actions = actions();
         let keys: Vec<char> = actions.iter().map(|a| a.key).collect();
-        assert_eq!(keys, vec!['o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w']);
+        assert_eq!(
+            keys,
+            vec!['o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w', 'f']
+        );
         assert_eq!(check_action_keys(&actions), Ok(()));
     }
 
@@ -697,10 +705,14 @@ mod tests {
     }
 
     #[test]
-    fn a_and_t_toggle_the_air_and_heat_overlays() {
+    fn a_t_and_capital_p_toggle_the_air_heat_and_power_overlays() {
         assert_eq!(
             game(press(KeyCode::Char('a'))),
             Some(GameAction::ToggleOverlay(Overlay::Air))
+        );
+        assert_eq!(
+            game(press(KeyCode::Char('P'))),
+            Some(GameAction::ToggleOverlay(Overlay::Power))
         );
         assert_eq!(
             game(press(KeyCode::Char('t'))),

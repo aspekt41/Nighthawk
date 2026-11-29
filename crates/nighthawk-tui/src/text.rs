@@ -28,6 +28,7 @@ pub fn describe_in(world: &World, event: Event) -> Option<String> {
         // stays under the complexity limit.
         _ => item_event_text(world, event)
             .or_else(|| build_text(Some(world), event))
+            .or_else(|| grid_text(Some(world), event))
             .or_else(|| power_text(Some(world), event))
             .or_else(|| dress_text(Some(world), event))
             .or_else(|| describe(event)),
@@ -96,6 +97,11 @@ pub fn construction_name(world: &World, construction: u16) -> String {
             .iter()
             .find(|f| f.id == id)
             .map(|f| &f.name),
+        Builds::Cable(id) => content
+            .cables()
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| &k.name),
     };
     name.cloned().unwrap_or_else(|| c.id.clone())
 }
@@ -165,7 +171,6 @@ fn power_text(world: Option<&World>, event: Event) -> Option<String> {
             )
         }
         Event::CannotPower(blocked) => cannot_power_text(blocked).into(),
-        Event::Powered { circuit, lights } => powered_text(world, circuit, lights),
         _ => return None,
     };
     Some(line)
@@ -223,19 +228,42 @@ fn suit_text(event: Event) -> Option<String> {
     Some(line)
 }
 
-/// "Power returns to the emergency circuit: 1 light comes on." (D66)
-fn powered_text(world: Option<&World>, circuit: u16, lights: u16) -> String {
-    let circuits = world.map(|w| w.content().circuits()).unwrap_or_default();
-    let name = circuits
-        .get(usize::from(circuit))
-        .copied()
-        .unwrap_or("ship's");
-    let back = format!("Power returns to the {name} circuit");
-    match lights {
-        0 => format!("{back}."),
-        1 => format!("{back}: 1 light comes on."),
-        n => format!("{back}: {n} lights come on."),
-    }
+/// Log lines for the power grid (D76): power coming or going, and cable
+/// mended, switched or taken up. `world`, if given, names the cable.
+/// `None` for any other event.
+fn grid_text(world: Option<&World>, event: Event) -> Option<String> {
+    Some(match event {
+        Event::Powered { lights } => match lights {
+            0 => "Power comes on.".into(),
+            1 => "Power comes on: 1 light comes on.".into(),
+            n => format!("Power comes on: {n} lights come on."),
+        },
+        Event::PoweredDown { lights } => match lights {
+            0 => "The power goes off.".into(),
+            1 => "The power goes off: 1 light goes dark.".into(),
+            n => format!("The power goes off: {n} lights go dark."),
+        },
+        Event::Rewired { at, action, was } => match world {
+            Some(world) => rewired_text(world, at, action, was),
+            None => "Done.".into(),
+        },
+        _ => return None,
+    })
+}
+
+/// The action's `done` log line for cable changed or taken out, naming
+/// what was there and what is now: "You repair the burnt-out cable."
+fn rewired_text(world: &World, at: Pos, action: u16, was: u16) -> String {
+    let cables = world.content().cables();
+    let name = |kind: Option<u16>| {
+        kind.and_then(|k| cables.get(usize::from(k)))
+            .map_or("cable", |c| c.name.as_str())
+    };
+    let now = world.map().cable_at(at);
+    action_of(Some(world), action).map_or_else(
+        || "Done.".into(),
+        |a| a.done_text(name(Some(was)), name(now)),
+    )
 }
 
 /// Why you couldn't load, unload or switch something.
@@ -396,6 +424,7 @@ fn storing_text(event: Event) -> String {
         _ => power_text(None, event)
             .or_else(|| dress_text(None, event))
             .or_else(|| build_text(None, event))
+            .or_else(|| grid_text(None, event))
             .or_else(|| suit_text(event))
             .unwrap_or_else(|| movement_text(event).into()),
     }
@@ -1509,21 +1538,46 @@ mod tests {
     }
 
     #[test]
-    fn power_returning_names_the_circuit_and_counts_the_lights() {
+    fn power_coming_and_going_counts_the_lights() {
         let world = real_world();
-        let powered = |lights| Event::Powered { circuit: 0, lights };
+        let on = |lights| Event::Powered { lights };
+        let off = |lights| Event::PoweredDown { lights };
+        let cases = [
+            (on(1), "Power comes on: 1 light comes on."),
+            (on(2), "Power comes on: 2 lights come on."),
+            (on(0), "Power comes on."),
+            (off(1), "The power goes off: 1 light goes dark."),
+            (off(3), "The power goes off: 3 lights go dark."),
+            (off(0), "The power goes off."),
+        ];
+        for (event, line) in cases {
+            assert_eq!(describe_in(&world, event).as_deref(), Some(line));
+            assert_eq!(describe(event).as_deref(), Some(line));
+        }
+    }
+
+    #[test]
+    fn rewiring_names_the_cable_with_its_actions_done_line() {
+        let world = real_world();
+        let burnt = world.content().cable_index("burnt_cable").unwrap();
+        let repair = world.content().action_index("repair").unwrap();
+        let at = Pos::new(7, 6, 0); // still burnt in the real world
+        let event = Event::Rewired {
+            at,
+            action: repair,
+            was: burnt,
+        };
         assert_eq!(
-            describe_in(&world, powered(1)).as_deref(),
-            Some("Power returns to the emergency circuit: 1 light comes on.")
+            describe_in(&world, event).as_deref(),
+            Some("You repair the burnt-out cable.")
         );
-        assert_eq!(
-            describe(powered(2)).as_deref(),
-            Some("Power returns to the ship's circuit: 2 lights come on.")
-        );
-        assert_eq!(
-            describe(powered(0)).as_deref(),
-            Some("Power returns to the ship's circuit.")
-        );
+        assert_eq!(describe(event).as_deref(), Some("Done."));
+        let unknown = Event::Rewired {
+            at,
+            action: 999,
+            was: 999,
+        };
+        assert_eq!(describe_in(&world, unknown).as_deref(), Some("Done."));
     }
 
     #[test]

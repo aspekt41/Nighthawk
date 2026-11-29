@@ -29,6 +29,7 @@ use crate::item::ItemTypes;
 use crate::material::Materials;
 use crate::quality::{LevelError, Levels, Qualities, hash_levels};
 use crate::structure::Structures;
+use crate::wiring::CableTypes;
 
 /// Some items a recipe uses up: `count` of the item type `item`, made of
 /// any material, or only of materials with the tag `tag`.
@@ -107,6 +108,16 @@ pub struct Recipe {
     /// Instead of `from` and `to`.
     #[serde(default)]
     pub furniture: Option<String>,
+    /// The id of the kind of cable it acts on, run through the tile (D76),
+    /// like `"burnt_cable"`. Instead of `from` and `to`, or `furniture`.
+    /// Used only where no structure or furniture recipe for the action
+    /// applies.
+    #[serde(default)]
+    pub cable: Option<String>,
+    /// The id of the kind of cable that `cable` becomes, like `"cable"`.
+    /// Only with `cable`. Left out, the cable is taken out of the tile.
+    #[serde(default)]
+    pub cable_to: Option<String>,
     /// How long it takes, in seconds.
     pub seconds: u32,
     /// The items it uses up. Optional: none if left out.
@@ -135,7 +146,13 @@ fn hash_option(text: Option<&str>, h: &mut Fnv64) {
 impl Recipe {
     pub(crate) fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.action);
-        for target in [&self.from, &self.to, &self.furniture] {
+        for target in [
+            &self.from,
+            &self.to,
+            &self.furniture,
+            &self.cable,
+            &self.cable_to,
+        ] {
             hash_option(target.as_deref(), h);
         }
         h.u64(u64::from(self.seconds))
@@ -155,18 +172,20 @@ impl Recipe {
         hash_levels(&self.needs, h);
     }
 
-    /// What it acts on: a structure's id or a kind of furniture's id. Two
-    /// recipes for one action may not act on the same thing.
-    fn target(&self) -> (bool, Option<&str>) {
-        match &self.furniture {
-            Some(furniture) => (true, Some(furniture)),
-            None => (false, self.from.as_deref()),
+    /// What it acts on: a structure's id, a kind of furniture's id or a
+    /// kind of cable's id, with which of the three. Two recipes for one
+    /// action may not act on the same thing.
+    fn target(&self) -> (u8, Option<&str>) {
+        match (&self.furniture, &self.cable) {
+            (Some(furniture), _) => (1, Some(furniture)),
+            (None, Some(cable)) => (2, Some(cable)),
+            (None, None) => (0, self.from.as_deref()),
         }
     }
 }
 
 /// Every recipe from the files in `data/recipes/`, saved as just the list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Recipes {
     list: Vec<Recipe>,
@@ -303,6 +322,7 @@ pub(crate) struct RecipeRefs<'a> {
     pub materials: &'a Materials,
     pub structures: &'a Structures,
     pub furniture: &'a FurnitureTypes,
+    pub cables: &'a CableTypes,
     pub items: &'a ItemTypes,
 }
 
@@ -318,7 +338,7 @@ pub(crate) fn parse_recipes(
     }
     for (i, recipe) in list.iter().enumerate() {
         check_action(recipe, refs)?;
-        check_one(recipe, refs)?;
+        check_target(recipe, refs)?;
         check_uses(recipe, refs)?;
         check_gives(recipe, refs)?;
         let earlier = &list[..i];
@@ -355,6 +375,15 @@ fn check_action(recipe: &Recipe, refs: &RecipeRefs) -> Result<(), RecipeError> {
         })
 }
 
+/// Checks what a recipe acts on: cable (D76), or else a structure or
+/// furniture.
+fn check_target(recipe: &Recipe, refs: &RecipeRefs) -> Result<(), RecipeError> {
+    match recipe.cable.is_some() || recipe.cable_to.is_some() {
+        true => check_cable(recipe, refs),
+        false => check_one(recipe, refs),
+    }
+}
+
 /// Checks what a recipe acts on: a structure it turns into another
 /// (`from` and `to`, both real), or a real kind of furniture it takes
 /// away; and that it takes time.
@@ -383,6 +412,39 @@ fn check_one(recipe: &Recipe, refs: &RecipeRefs) -> Result<(), RecipeError> {
     Ok(())
 }
 
+/// Checks a recipe that acts on cable: it names a real `cable` (and
+/// `cable_to`, if any), nothing else to act on, no material from what it
+/// uses (a tile's cable has no material of its own), and takes time.
+fn check_cable(recipe: &Recipe, refs: &RecipeRefs) -> Result<(), RecipeError> {
+    let shape = |problem| RecipeError::Shape {
+        recipe: recipe.id.clone(),
+        problem,
+    };
+    let others = [&recipe.from, &recipe.to, &recipe.furniture];
+    let problem = match &recipe.cable {
+        None => Some(CABLE_TO_ALONE),
+        Some(_) if others.iter().any(|o| o.is_some()) => Some(CABLE_AND_MORE),
+        Some(_) if recipe.material == RecipeMaterial::FromUsed => Some(MAKES_NO_STRUCTURE),
+        Some(_) if recipe.seconds == 0 => Some(NO_TIME),
+        Some(_) => None,
+    };
+    if let Some(problem) = problem {
+        return Err(shape(problem));
+    }
+    let named = [&recipe.cable, &recipe.cable_to].into_iter().flatten();
+    match named
+        .into_iter()
+        .find(|id| refs.cables.index_of(id).is_none())
+    {
+        Some(cable) => Err(RecipeError::unknown(recipe, "kind of cable", cable)),
+        None => Ok(()),
+    }
+}
+
+/// What's wrong with `cable_to` without `cable`.
+const CABLE_TO_ALONE: &str = "has \"cable_to\", so it needs \"cable\": what it acts on";
+/// What's wrong with a recipe acting on cable and something else.
+const CABLE_AND_MORE: &str = "acts on cable, so it can't have \"from\", \"to\" or \"furniture\"";
 /// What's wrong with a recipe naming furniture and a structure.
 const FURNITURE_AND_STRUCTURE: &str =
     "acts on furniture, which it takes away, so it can't have \"from\" or \"to\"";
@@ -514,7 +576,15 @@ pub(crate) mod tests {
             { "id": "fix_generator", "action": "repair", "from": "dead_generator",
               "to": "generator", "seconds": 10, "uses": [ { "item": "scrap", "count": 1 } ] },
             { "id": "weld_airlock", "action": "weld", "from": "airlock", "to": "wall",
-              "seconds": 40, "needs": { "WELD": 2 } }
+              "seconds": 40, "needs": { "WELD": 2 } },
+            { "id": "mend_cable", "action": "repair", "cable": "burnt", "cable_to": "cable",
+              "seconds": 30, "uses": [ { "item": "scrap", "count": 1 } ] },
+            { "id": "take_up_cable", "action": "dismantle", "cable": "cable", "seconds": 10,
+              "needs": { "SCREW": 1 }, "gives": [ { "item": "scrap", "count": 1 } ] },
+            { "id": "switch_off", "action": "open", "cable": "switch_on",
+              "cable_to": "switch_off", "seconds": 1 },
+            { "id": "switch_on", "action": "close", "cable": "switch_off",
+              "cable_to": "switch_on", "seconds": 1 }
         ] }"#
             .to_string()
     }
@@ -524,12 +594,14 @@ pub(crate) mod tests {
         let (actions, qualities) = (test_actions(), test_qualities());
         let (structures, items) = (test_structures(), test_items());
         let (materials, furniture) = (test_materials(), test_furniture());
+        let cables = crate::wiring::tests::test_cables();
         let refs = RecipeRefs {
             actions: &actions,
             qualities: &qualities,
             materials: &materials,
             structures: &structures,
             furniture: &furniture,
+            cables: &cables,
             items: &items,
         };
         let files: Vec<ContentFile> = (!json.is_empty())
@@ -549,7 +621,10 @@ pub(crate) mod tests {
     /// (with its breach interlock) into an open one, and shut it back (2 s
     /// each); repair a dead
     /// generator with 1 scrap into a running one (10 s); weld an airlock
-    /// door shut into a wall with WELD 2 (40 s).
+    /// door shut into a wall with WELD 2 (40 s); and, on cable (D76),
+    /// repair burnt cable with 1 scrap into cable (30 s), take up cable
+    /// with SCREW 1 for 1 scrap (10 s), and open a switch that's on into
+    /// one that's off, and close it back (1 s each).
     pub(crate) fn test_recipes() -> Recipes {
         parse_test("test.json", &test_recipes_json()).expect("test recipes are valid")
     }
@@ -561,7 +636,7 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads() {
         let recipes = test_recipes();
-        assert_eq!(recipes.list().len(), 14);
+        assert_eq!(recipes.list().len(), 18);
         let patch = &recipes.list()[2];
         assert_eq!(patch.action, "repair");
         assert_eq!(patch.uses[0].count, 2);
@@ -583,6 +658,15 @@ pub(crate) mod tests {
             "needs nothing by default"
         );
         assert_eq!(recipes.list()[4].needs.get("WELD"), Some(&2));
+    }
+
+    #[test]
+    fn a_recipe_can_change_cable_or_take_it_out() {
+        let recipes = test_recipes();
+        let mend = &recipes.list()[14];
+        assert_eq!(mend.cable.as_deref(), Some("burnt"));
+        assert_eq!(mend.cable_to.as_deref(), Some("cable"));
+        assert_eq!(recipes.list()[15].cable_to, None, "taken up");
     }
 
     #[test]
@@ -710,6 +794,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_recipe_on_cable_names_real_cable_and_nothing_else() {
+        let shape = |fields: &str| {
+            error_of(&with_recipe(&format!(
+                r#"{{ "id": "odd", "action": "smash", "seconds": 5 {fields} }}"#
+            )))
+        };
+        let odd = |problem: &str| format!("recipe \"odd\" {problem}");
+        assert_eq!(shape(r#", "cable_to": "cable""#), odd(CABLE_TO_ALONE));
+        assert_eq!(
+            shape(r#", "cable": "cable", "furniture": "crate""#),
+            odd(CABLE_AND_MORE)
+        );
+        assert_eq!(
+            shape(
+                r#", "cable": "cable", "material": "from_used", "uses": [ { "item": "scrap", "count": 1 } ]"#
+            ),
+            odd(MAKES_NO_STRUCTURE)
+        );
+        assert_eq!(
+            shape(r#", "cable": "rope""#),
+            odd("names \"rope\", which isn't a kind of cable")
+        );
+        assert_eq!(
+            shape(r#", "cable": "cable", "cable_to": "string""#),
+            odd("names \"string\", which isn't a kind of cable")
+        );
+        let no_time =
+            with_recipe(r#"{ "id": "odd", "action": "smash", "seconds": 0, "cable": "cable" }"#);
+        assert_eq!(error_of(&no_time), odd(NO_TIME));
+        // The same action on the same cable twice is ambiguous, but on a
+        // structure of the same name it isn't.
+        let again = r#"{ "id": "odd", "action": "repair", "cable": "burnt", "seconds": 5 }"#;
+        assert_eq!(
+            error_of(&with_recipe(again)),
+            odd("does the same action to the same thing as an earlier one")
+        );
+    }
+
+    #[test]
     fn what_a_recipe_gives_must_exist_and_come_to_something() {
         let gives = |give: &str| {
             error_of(&with_recipe(&format!(
@@ -765,7 +888,9 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_recipes().list().to_vec();
-        let changes: [fn(&mut Recipe); 12] = [
+        let changes: [fn(&mut Recipe); 14] = [
+            |r| r.cable = Some("cable".into()),
+            |r| r.cable_to = Some("cable".into()),
             |r| r.action.push('!'),
             |r| r.furniture = Some("crate".into()),
             |r| r.uses.push(use_scrap(Some("metal"))),
