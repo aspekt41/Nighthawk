@@ -394,10 +394,16 @@ impl World {
     /// pieces of furniture, by where they stand.
     pub(super) fn powered_machines(&self) -> Vec<Pos> {
         let grid = self.power_grid();
-        let pieces = self.furniture.pieces().iter().map(|p| p.at);
-        let places = self.map.positions().chain(pieces);
-        let powered = places.zip(grid.powered);
-        powered.filter(|&(_, on)| on).map(|(p, _)| p).collect()
+        let tiles = self.map.tile_count();
+        let pieces = self.furniture.pieces();
+        // Only the slots with power are turned into places: a slot below
+        // `tiles` is a tile, the rest are pieces of furniture by number.
+        let on = grid.powered.iter().enumerate().filter(|&(_, &on)| on);
+        on.map(|(slot, _)| match slot.checked_sub(tiles) {
+            None => self.map.pos_of(slot),
+            Some(number) => pieces[number].at,
+        })
+        .collect()
     }
 
     /// A `Powered` event if machines that had no power `before` have it
