@@ -9,6 +9,11 @@ use crate::pos::{Dir, Pos, Vertical};
 use crate::space::{Space, Survey};
 use crate::wear::CONDITION_FULL;
 
+// The air and heat code as it was before M4.3 made it faster, for the
+// tests to check the fast code against (D90).
+#[cfg(test)]
+mod reference;
+
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
 /// leaks to space. Which structure a tile is, and its material, are kept

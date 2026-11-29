@@ -1,0 +1,406 @@
+//! The reference air and heat code (M4.3, decision D90): the plain,
+//! straightforward version from before the sim was made faster, kept for
+//! tests only so the fast code can be checked against it.
+//!
+//! It works the whole ship's layout out again every second, as the game
+//! once did: which tiles connect (`connected_spaces`), the links air and
+//! heat move along (`air_links`), the hull damage round each space and
+//! the hull faces of each tile. The fast code keeps those instead, and
+//! skips what has nothing to do. The equivalence tests below step a map
+//! both ways, changing it as a game would, and compare every bit of it
+//! every second: any difference fails them.
+//!
+//! Don't change this file to make a test pass. If the rules change on
+//! purpose (that would move the golden hash too), change both.
+
+use crate::air::{Mix, vent_ppm, vented_amount};
+use crate::heat;
+use crate::pos::{Dir, Pos, Vertical};
+use crate::space::{Space, Survey};
+
+use super::{Map, root};
+
+impl Map {
+    /// [`Map::spread_air`], worked out from scratch.
+    pub(crate) fn reference_spread_air(&mut self) -> Vec<usize> {
+        let mut venting = Vec::new();
+        for space in self.reference_spaces() {
+            let hole = self.reference_hole_area(&space);
+            if self.reference_settle(&space, hole) > 0 {
+                venting.extend_from_slice(&space);
+            }
+        }
+        venting
+    }
+
+    /// [`Map::spread_heat`], worked out from scratch.
+    pub(crate) fn reference_spread_heat(&mut self) {
+        let pressure: Vec<u64> = self.air.iter().map(|mix| mix.total()).collect();
+        let links = self.reference_links();
+        reference_exchange(&mut self.heat, &pressure, &links);
+        for (i, &pa) in pressure.iter().enumerate() {
+            let faces = self.reference_hull_faces(i);
+            let lost = heat::hull_loss(self.heat[i], pa, faces);
+            self.heat[i] -= lost;
+            self.heat_lost += lost;
+        }
+    }
+
+    /// [`Map::survey`], worked out from scratch.
+    pub(crate) fn reference_survey(&self) -> Survey {
+        let mut space_of = vec![None; self.air.len()];
+        let mut spaces = Vec::new();
+        for (number, tiles) in self.reference_spaces().iter().enumerate() {
+            for &i in tiles {
+                space_of[i] = Some(number);
+            }
+            let air: u64 = tiles.iter().map(|&i| self.air[i].total()).sum();
+            let count = tiles.len() as u64;
+            spaces.push(Space {
+                tiles: u32::try_from(tiles.len()).unwrap_or(u32::MAX),
+                hole_cm2: self.reference_hole_area(tiles),
+                pressure_pa: air / count,
+            });
+        }
+        Survey::new((self.width, self.height, self.depth), space_of, spaces)
+    }
+
+    fn reference_hull_faces(&self, i: usize) -> u64 {
+        if !self.tiles[i].holds_air() {
+            return 0;
+        }
+        let p = self.pos_of(i);
+        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
+        sides.into_iter().filter(|&q| self.is_outer_hull(q)).count() as u64
+    }
+
+    fn reference_hole_area(&self, space: &[usize]) -> u64 {
+        let mut holes: Vec<usize> = space
+            .iter()
+            .flat_map(|&i| self.reference_damage_beside(i))
+            .collect();
+        holes.sort_unstable();
+        holes.dedup();
+        holes.iter().map(|&h| self.tiles[h].hole_cm2()).sum()
+    }
+
+    fn reference_damage_beside(&self, i: usize) -> Vec<usize> {
+        let p = self.pos_of(i);
+        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
+        sides
+            .into_iter()
+            .filter_map(|q| self.index(q))
+            .filter(|&q| self.tiles[q].hole_cm2() > 0)
+            .collect()
+    }
+
+    fn reference_settle(&mut self, space: &[usize], hole_cm2: u64) -> u64 {
+        let before: Vec<u64> = space.iter().map(|&i| self.air[i].total()).collect();
+        let mut totals = space.iter().fold([0u64; 3], |sum, &i| {
+            let amounts = self.air[i].amounts();
+            [
+                sum[0] + amounts[0],
+                sum[1] + amounts[1],
+                sum[2] + amounts[2],
+            ]
+        });
+        let count = space.len() as u64;
+        let ppm = vent_ppm(hole_cm2, count);
+        let mut escaped = 0;
+        for (gas, total) in totals.iter_mut().enumerate() {
+            let lost = vented_amount(*total, ppm);
+            *total -= lost;
+            self.vented[gas] += lost;
+            escaped += lost;
+        }
+        for (k, &i) in space.iter().enumerate() {
+            let share = totals.map(|total| total / count + u64::from((k as u64) < total % count));
+            self.air[i] = Mix::from_amounts(share);
+        }
+        let after: Vec<u64> = space.iter().map(|&i| self.air[i].total()).collect();
+        self.heat_lost += reference_carry(&mut self.heat, space, &before, &after);
+        escaped
+    }
+
+    fn reference_spaces(&self) -> Vec<Vec<usize>> {
+        let mut parent: Vec<usize> = (0..self.air.len()).collect();
+        for (a, b) in self.reference_links() {
+            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+            parent[ra.max(rb)] = ra.min(rb);
+        }
+        let mut group_of_root: Vec<Option<usize>> = vec![None; self.air.len()];
+        let mut spaces: Vec<Vec<usize>> = Vec::new();
+        for i in (0..self.air.len()).filter(|&i| self.tiles[i].holds_air()) {
+            let r = root(&mut parent, i);
+            let group = *group_of_root[r].get_or_insert_with(|| {
+                spaces.push(Vec::new());
+                spaces.len() - 1
+            });
+            spaces[group].push(i);
+        }
+        spaces
+    }
+
+    fn reference_links(&self) -> Vec<(usize, usize)> {
+        self.positions()
+            .flat_map(|p| self.reference_links_from(p))
+            .collect()
+    }
+
+    fn reference_links_from(&self, p: Pos) -> Vec<(usize, usize)> {
+        let Some(from) = self.reference_air_index(p) else {
+            return Vec::new();
+        };
+        let mut targets = vec![Pos::new(p.x + 1, p.y, p.z), Pos::new(p.x, p.y + 1, p.z)];
+        if self.get(p).and_then(|t| t.climb) == Some(Vertical::Up) {
+            targets.push(p.climb(Vertical::Up));
+        }
+        targets
+            .into_iter()
+            .filter_map(|t| Some((from, self.reference_air_index(t)?)))
+            .collect()
+    }
+
+    fn reference_air_index(&self, p: Pos) -> Option<usize> {
+        self.get(p).filter(|tile| tile.holds_air())?;
+        self.index(p)
+    }
+}
+
+/// `heat::carry`, as it was.
+fn reference_carry(heat: &mut [u64], space: &[usize], before: &[u64], after: &[u64]) -> u64 {
+    let (pool_heat, pool_air) = reference_outflow(heat, space, before, after);
+    let vented_air = before.iter().sum::<u64>() - after.iter().sum::<u64>();
+    let lost = reference_share(pool_heat, vented_air, pool_air);
+    reference_inflow(
+        heat,
+        space,
+        before,
+        after,
+        (pool_heat - lost, pool_air - vented_air),
+    );
+    lost
+}
+
+fn reference_share(amount: u64, part: u64, whole: u64) -> u64 {
+    if whole == 0 {
+        return 0;
+    }
+    let exact = u128::from(amount) * u128::from(part) / u128::from(whole);
+    u64::try_from(exact).expect("a share is never more than the amount")
+}
+
+fn reference_outflow(
+    heat: &mut [u64],
+    space: &[usize],
+    before: &[u64],
+    after: &[u64],
+) -> (u64, u64) {
+    let mut pool = (0, 0);
+    for (k, &i) in space.iter().enumerate() {
+        if after[k] < before[k] {
+            let left = before[k] - after[k];
+            let given = if after[k] == 0 {
+                heat[i]
+            } else {
+                reference_share(heat[i], left, before[k])
+            };
+            heat[i] -= given;
+            pool = (pool.0 + given, pool.1 + left);
+        }
+    }
+    pool
+}
+
+fn reference_inflow(
+    heat: &mut [u64],
+    space: &[usize],
+    before: &[u64],
+    after: &[u64],
+    pool: (u64, u64),
+) {
+    let (pool_heat, pool_air) = pool;
+    let gainers: Vec<(usize, u64)> = space
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| after[k] > before[k])
+        .map(|(k, &i)| (i, after[k] - before[k]))
+        .collect();
+    let mut handed_out = 0;
+    for &(i, gained) in &gainers {
+        let given = reference_share(pool_heat, gained, pool_air);
+        heat[i] += given;
+        handed_out += given;
+    }
+    let leftover = (pool_heat - handed_out) as usize;
+    for &(i, _) in gainers.iter().take(leftover) {
+        heat[i] += 1;
+    }
+}
+
+/// `heat::exchange`, as it was.
+fn reference_exchange(heat: &mut [u64], pressure: &[u64], links: &[(usize, usize)]) {
+    let flows: Vec<(usize, usize, u64)> = links
+        .iter()
+        .filter_map(|&(a, b)| reference_flow(heat, pressure, a, b))
+        .collect();
+    for (from, to, amount) in flows {
+        heat[from] -= amount;
+        heat[to] += amount;
+    }
+}
+
+fn reference_flow(
+    heat: &[u64],
+    pressure: &[u64],
+    a: usize,
+    b: usize,
+) -> Option<(usize, usize, u64)> {
+    let (pa, pb) = (pressure[a], pressure[b]);
+    let (ta, tb) = (
+        heat::temperature(heat[a], pa)?,
+        heat::temperature(heat[b], pb)?,
+    );
+    let (from, to) = if ta >= tb { (a, b) } else { (b, a) };
+    let difference = u128::from(ta.abs_diff(tb));
+    let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
+    let amount = difference * capacity * u128::from(heat::MIXING_PER_MILLE) / 1000;
+    let amount = u64::try_from(amount).expect("a flow is less than a tile's heat");
+    (amount > 0).then_some((from, to, amount))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::Tile;
+
+    /// Two decks of 16 × 8: on each, two rooms side by side with a door
+    /// (`+`, shut to start) between them, joined to the other deck by a
+    /// ladder, and a pillar. Deck 0 is warm, deck 1 cold and thin.
+    const DECKS: [[&str; 8]; 2] = [
+        [
+            "################",
+            "#......#.......#",
+            "#..#...#.......#",
+            "#......+....>..#",
+            "#......#.......#",
+            "#......#.......#",
+            "#......#.......#",
+            "################",
+        ],
+        [
+            "################",
+            "#.............##",
+            "#..............#",
+            "#......#....<..#",
+            "#......#.......#",
+            "#......+.......#",
+            "#......#.......#",
+            "################",
+        ],
+    ];
+
+    /// The test ship, full of air, with a hot and a cold spot.
+    fn ship() -> Map {
+        let mut map = Map::filled(16, 8, 2, Tile::WALL);
+        let glyphs = DECKS.iter().enumerate().flat_map(|(z, rows)| {
+            rows.iter().enumerate().flat_map(move |(y, row)| {
+                row.chars()
+                    .enumerate()
+                    .map(move |(x, glyph)| (Pos::new(x as i32, y as i32, z as i32), glyph))
+            })
+        });
+        for (p, glyph) in glyphs {
+            let tile = match glyph {
+                '.' => Tile::FLOOR,
+                '>' => Tile::LADDER_UP,
+                '<' => Tile::LADDER_DOWN,
+                _ => Tile::WALL,
+            };
+            map.place(p, 0, tile);
+        }
+        map.fill_deck_air(0, Mix::STANDARD);
+        map.fill_deck_air(1, Mix::from_amounts([10_000, 40_000, 500]));
+        map.set_deck_temperature(0, heat::celsius_to_mk(20));
+        map.set_deck_temperature(1, heat::celsius_to_mk(-20));
+        map.set_temperature(Pos::new(2, 2, 0), heat::celsius_to_mk(90));
+        map.set_temperature(Pos::new(10, 5, 1), heat::celsius_to_mk(-90));
+        map
+    }
+
+    /// What happens in second `t`, before the air and heat move: doors
+    /// open and shut, a wall goes up and comes down, a breach opens and
+    /// is patched, someone breathes, a machine warms the air, and a tile
+    /// is emptied. Everything a game does to a map between seconds.
+    fn change(map: &mut Map, t: u64) {
+        let toggle = |map: &mut Map, p: Pos| {
+            let open = map.get(p).is_some_and(Tile::holds_air);
+            map.place(p, 0, if open { Tile::WALL } else { Tile::FLOOR });
+        };
+        if t % 7 == 3 {
+            toggle(map, Pos::new(7, 3, 0));
+        }
+        if t % 11 == 5 {
+            toggle(map, Pos::new(7, 5, 1));
+        }
+        let events: [(u64, Pos, Tile); 6] = [
+            (40, Pos::new(0, 4, 0), Tile::BREACH),
+            (70, Pos::new(0, 4, 0), Tile::WALL),
+            (90, Pos::new(10, 4, 0), Tile::WALL),
+            (130, Pos::new(10, 4, 0), Tile::FLOOR),
+            (150, Pos::new(15, 2, 1), Tile::CRACK),
+            (160, Pos::new(14, 1, 1), Tile::FLOOR),
+        ];
+        for &(_, p, tile) in events.iter().filter(|e| e.0 == t) {
+            map.place(p, 0, tile);
+        }
+        map.convert_air(Pos::new(3, 4, 0), 5, false);
+        map.convert_air(Pos::new(12, 2, 0), 3, true);
+        map.add_heat(Pos::new(5, 5, 0), 300);
+        if t == 100 {
+            map.set_air(Pos::new(2, 5, 1), Mix::VACUUM);
+        }
+    }
+
+    /// Steps the ship `seconds` times both ways, changing it the same
+    /// way each second, and checks the two agree on everything, every
+    /// second: the map itself (air, heat and every tally), which tiles
+    /// vented, and the survey.
+    fn check_equivalent(seconds: u64) {
+        let mut fast = ship();
+        let mut reference = ship();
+        for t in 0..seconds {
+            change(&mut fast, t);
+            change(&mut reference, t);
+            assert_eq!(fast.survey(), reference.reference_survey(), "second {t}");
+            let vented = fast.spread_air();
+            assert_eq!(vented, reference.reference_spread_air(), "second {t}");
+            fast.spread_heat();
+            reference.reference_spread_heat();
+            assert!(fast == reference, "the maps differ after second {t}");
+        }
+    }
+
+    #[test]
+    fn the_fast_air_and_heat_match_the_reference_every_second() {
+        check_equivalent(240);
+    }
+
+    #[test]
+    fn the_reference_ship_really_changes() {
+        // The equivalence test means something only if the ship does:
+        // air vents, heat moves, and rooms join and part.
+        let mut map = ship();
+        let start = map.clone();
+        let mut vented_any = false;
+        for t in 0..240 {
+            change(&mut map, t);
+            vented_any |= !map.reference_spread_air().is_empty();
+            map.reference_spread_heat();
+        }
+        assert!(vented_any);
+        assert!(map.vented().iter().sum::<u64>() > 0);
+        assert!(map.heat_lost() > 0);
+        assert_ne!(map.air, start.air);
+    }
+}
