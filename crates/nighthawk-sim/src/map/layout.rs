@@ -33,16 +33,46 @@ pub(crate) struct Layout {
     /// For each tile, the number of the space it's in; `None` for solid
     /// tiles.
     space_of: Vec<Option<usize>>,
-    /// Every pair of tiles air can move between: see [`Map::air_links`].
+    /// Every pair of tiles air can move between (see [`Map::air_links`]),
+    /// grouped by space (a link joins two tiles of the same space), and
+    /// in map order within each. Where each space's links start.
     pub(super) links: Vec<(usize, usize)>,
-    /// Every tile of air beside the outer hull, in map order, with how
-    /// many of its four sides face it.
+    link_starts: Vec<usize>,
+    /// Every tile of air beside the outer hull, with how many of its four
+    /// sides face it, grouped by space the same way, and where each
+    /// space's start.
     pub(super) hull: Vec<(usize, u64)>,
+    hull_starts: Vec<usize>,
     /// For each space, whether its air is settled: even, with no hull
     /// damage, and untouched since. Settling it again would give exactly
     /// the same air (see [`Map::spread_air`]), so it's skipped.
     pub(super) settled: Vec<bool>,
+    /// For each space, whether its heat is still: no heat moved in it
+    /// last second (between its tiles, or out through the hull), and
+    /// nothing has touched its air or heat since. Its heat would stay
+    /// exactly as it is again (see [`Map::spread_heat`]), so it's skipped.
+    pub(super) still: Vec<bool>,
+    /// Room to work in: each tile's pressure and temperature this second,
+    /// filled in only for the spaces whose heat moves.
+    scratch: Scratch,
 }
+
+/// Each tile's pressure (Pa) and temperature (mK, or `None` for vacuum),
+/// worked out at the start of a second's heat moving.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Scratch {
+    pub(super) pressure: Vec<u64>,
+    pub(super) temperatures: Vec<Option<u64>>,
+}
+
+/// What moving the heat in one space needs: its tiles, its links, its
+/// tiles beside the hull, and room to work in.
+pub(super) type HeatParts<'a> = (
+    &'a [usize],
+    &'a [(usize, usize)],
+    &'a [(usize, u64)],
+    &'a mut Scratch,
+);
 
 impl Layout {
     /// How many spaces there are.
@@ -58,6 +88,31 @@ impl Layout {
             .get(n + 1)
             .map_or(self.space_tiles.len(), |&(next, _)| next);
         (&self.space_tiles[start..end], hole)
+    }
+
+    /// What moving space number `n`'s heat needs. Taking the layout apart
+    /// into its fields lets Rust lend out the scratch to change while the
+    /// lists are read: they're different fields, so they can't overlap.
+    pub(super) fn heat_parts(&mut self, n: usize) -> HeatParts<'_> {
+        let Layout {
+            space_tiles,
+            spaces,
+            links,
+            link_starts,
+            hull,
+            hull_starts,
+            scratch,
+            ..
+        } = self;
+        let links = &links[link_starts[n]..link_starts[n + 1]];
+        let hull = &hull[hull_starts[n]..hull_starts[n + 1]];
+        // `self.space(n)` can't be called now (its fields are lent out),
+        // so its tiles are found here the same way.
+        let (start, _) = spaces[n];
+        let end = spaces
+            .get(n + 1)
+            .map_or(space_tiles.len(), |&(next, _)| next);
+        (&space_tiles[start..end], links, hull, scratch)
     }
 
     /// Every space, as its tiles and its hole area (cm²).
@@ -84,6 +139,35 @@ impl Layout {
         let size = (map.width, map.height, map.depth);
         Survey::new(size, self.space_of.clone(), spaces.collect())
     }
+}
+
+/// Sorts `items` into groups by the space `space_of` says each is in,
+/// keeping their order within each group, and says where each of the
+/// `count` groups starts (with one more start at the end, so group `n`
+/// runs from `starts[n]` to `starts[n + 1]`).
+///
+/// It's a *counting sort*: count each group's items, turn the counts into
+/// starts, then drop each item into the next free place in its group.
+fn by_space<T: Copy>(
+    items: Vec<T>,
+    count: usize,
+    space_of: impl Fn(&T) -> usize,
+) -> (Vec<T>, Vec<usize>) {
+    let mut starts = vec![0; count + 1];
+    for item in &items {
+        starts[space_of(item) + 1] += 1;
+    }
+    for n in 0..count {
+        starts[n + 1] += starts[n];
+    }
+    let mut next = starts.clone();
+    let mut sorted = items.clone();
+    for item in items {
+        let place = &mut next[space_of(&item)];
+        sorted[*place] = item;
+        *place += 1;
+    }
+    (sorted, starts)
 }
 
 /// Something a map keeps that's worked out from its tiles (its layout,
@@ -151,6 +235,17 @@ impl Map {
             && let Some(n) = layout.space_of[i]
         {
             layout.settled[n] = false;
+            layout.still[n] = false;
+        }
+    }
+
+    /// Marks the space tile `i` is in as no longer still: its heat has
+    /// changed.
+    pub(super) fn warm(&mut self, i: usize) {
+        if let Some(layout) = &mut self.layout.0
+            && let Some(n) = layout.space_of[i]
+        {
+            layout.still[n] = false;
         }
     }
 
@@ -180,8 +275,17 @@ impl Map {
             }
             layout.space_tiles.extend(tiles);
         }
-        layout.links = links;
-        layout.settled = vec![false; layout.spaces.len()];
+        let count = layout.spaces.len();
+        let space_of = |i: usize| layout.space_of[i].expect("a tile of air is in a space");
+        (layout.links, layout.link_starts) = by_space(links, count, |&(a, _)| space_of(a));
+        let hull = std::mem::take(&mut layout.hull);
+        (layout.hull, layout.hull_starts) = by_space(hull, count, |&(i, _)| space_of(i));
+        layout.settled = vec![false; count];
+        layout.still = vec![false; count];
+        layout.scratch = Scratch {
+            pressure: vec![0; self.tiles.len()],
+            temperatures: vec![None; self.tiles.len()],
+        };
         layout
     }
 
@@ -369,6 +473,52 @@ mod tests {
         // Outside any space (a solid tile), there's nothing to unsettle.
         holed.set_air(Pos::new(0, 0, 0), Mix::VACUUM);
         assert_eq!(settled(&mut holed), [false, true]);
+    }
+
+    #[test]
+    fn items_are_grouped_by_space_keeping_their_order() {
+        let items = [(1, 'a'), (0, 'b'), (1, 'c'), (0, 'd'), (1, 'e')];
+        let (sorted, starts) = by_space(items.to_vec(), 3, |&(n, _)| n);
+        let letters: String = sorted.iter().map(|&(_, c)| c).collect();
+        assert_eq!(letters, "bdace");
+        assert_eq!(starts, [0, 2, 5, 5], "space 2 has none");
+    }
+
+    #[test]
+    fn heat_that_has_stopped_moving_is_skipped_until_it_is_touched() {
+        // A room away from the hull, all at one temperature: nothing moves.
+        let mut map = Map::filled(7, 5, 1, Tile::WALL);
+        for x in 2..5 {
+            map.place(Pos::new(x, 2, 0), 0, Tile::FLOOR);
+        }
+        map.fill_deck_air(0, Mix::STANDARD);
+        let still = |map: &mut Map| {
+            let layout = map.take_layout();
+            map.keep_layout(layout.clone());
+            layout.still
+        };
+        map.spread_air();
+        assert_eq!(still(&mut map), [false], "the air just moved");
+        map.spread_heat();
+        assert_eq!(still(&mut map), [true]);
+        let start = map.clone();
+        map.spread_air();
+        map.spread_heat();
+        assert_eq!(map, start, "a still, settled room stays exactly as it is");
+        // A machine's warmth starts heat moving again, and it moves.
+        map.add_heat(Pos::new(2, 2, 0), 100);
+        assert_eq!(still(&mut map), [false]);
+        let warm = map.temperature(Pos::new(2, 2, 0));
+        map.spread_heat();
+        assert_eq!(still(&mut map), [false], "heat moved");
+        assert!(map.temperature(Pos::new(2, 2, 0)) < warm);
+        map.set_temperature(Pos::new(4, 2, 0), 300_000);
+        map.convert_air(Pos::new(3, 2, 0), 1, false);
+        assert_eq!(still(&mut map), [false]);
+        // A room against the hull loses heat every second: never still.
+        let mut hulled = two_rooms();
+        hulled.spread_heat();
+        assert_eq!(still(&mut hulled), [false, false]);
     }
 
     #[test]

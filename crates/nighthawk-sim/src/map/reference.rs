@@ -274,9 +274,10 @@ mod tests {
     use super::*;
     use crate::map::Tile;
 
-    /// Two decks of 16 × 8: on each, two rooms side by side with a door
-    /// (`+`, shut to start) between them, joined to the other deck by a
-    /// ladder, and a pillar. Deck 0 is warm, deck 1 cold and thin.
+    /// Two decks of 16 × 8: on each, rooms with a door (`+`, shut to
+    /// start) between them, joined to the other deck by a ladder, and on
+    /// deck 0 a pillar. On deck 1, a sealed room away from the hull, whose
+    /// air and heat soon stop moving. Deck 0 is warm, deck 1 cold and thin.
     const DECKS: [[&str; 8]; 2] = [
         [
             "################",
@@ -290,11 +291,11 @@ mod tests {
         ],
         [
             "################",
-            "#.............##",
-            "#..............#",
-            "#......#....<..#",
-            "#......#.......#",
-            "#......+.......#",
+            "#######.......##",
+            "##....#........#",
+            "##....#.....<..#",
+            "##....#........#",
+            "#######+.......#",
             "#......#.......#",
             "################",
         ],
@@ -358,7 +359,7 @@ mod tests {
         map.convert_air(Pos::new(12, 2, 0), 3, true);
         map.add_heat(Pos::new(5, 5, 0), 300);
         if t == 100 {
-            map.set_air(Pos::new(2, 5, 1), Mix::VACUUM);
+            map.set_air(Pos::new(3, 3, 1), Mix::VACUUM);
         }
     }
 
@@ -369,7 +370,14 @@ mod tests {
     fn check_equivalent(seconds: u64) {
         let mut fast = ship();
         let mut reference = ship();
+        // How many seconds the fast code skipped a settled space's air,
+        // and a still space's heat: the test must reach both.
+        let (mut settled, mut still) = (0, 0);
         for t in 0..seconds {
+            if let Some(layout) = &fast.layout.0 {
+                settled += u32::from(layout.settled.contains(&true));
+                still += u32::from(layout.still.contains(&true));
+            }
             change(&mut fast, t);
             change(&mut reference, t);
             assert_eq!(fast.survey(), reference.reference_survey(), "second {t}");
@@ -379,6 +387,7 @@ mod tests {
             reference.reference_spread_heat();
             assert!(fast == reference, "the maps differ after second {t}");
         }
+        assert!(settled > 0 && still > 0, "skipped {settled} and {still}");
     }
 
     #[test]

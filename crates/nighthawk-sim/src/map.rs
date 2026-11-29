@@ -413,6 +413,7 @@ impl Map {
         let heat = joules * heat::HEAT_PER_JOULE;
         self.heat[i] += heat;
         self.heat_added += heat;
+        self.warm(i);
         true
     }
 
@@ -459,6 +460,7 @@ impl Map {
     pub fn set_temperature(&mut self, p: Pos, mk: u32) {
         if let Some(i) = self.index(p) {
             self.heat[i] = self.air[i].total() * u64::from(mk);
+            self.warm(i);
         }
     }
 
@@ -486,21 +488,45 @@ impl Map {
     /// even out a little, and tiles against the outer hull lose some to
     /// space. (Heat carried by moving air is handled by
     /// [`Map::spread_air`], as the air moves.)
+    ///
+    /// Heat moves only within a space (the links join its tiles), so each
+    /// space is worked on its own. A space where no heat moved last
+    /// second, and that nothing has touched since (air moving or being
+    /// breathed, a machine's or a body's warmth: anything through the
+    /// `Map` methods that change air or heat), is still: its heat would
+    /// stay exactly as it is, so it's skipped (D90).
     pub(crate) fn spread_heat(&mut self) {
-        let pressure: Vec<u64> = self.air.iter().map(|mix| mix.total()).collect();
-        // The layout is taken out of the map while it's read: `exchange`
+        // The layout is taken out of the map while it's used: `exchange`
         // borrows `self.heat` mutably, and Rust won't let `self` be
         // borrowed again while that's going on.
-        let layout = self.take_layout();
-        heat::exchange(&mut self.heat, &pressure, &layout.links);
+        let mut layout = self.take_layout();
+        for n in 0..layout.space_count() {
+            if !layout.still[n] {
+                layout.still[n] = !self.spread_heat_in(&mut layout, n);
+            }
+        }
+        self.keep_layout(layout);
+    }
+
+    /// One second of heat moving in space number `n` of `layout`: between
+    /// its tiles, then out through the hull. Returns whether any moved.
+    fn spread_heat_in(&mut self, layout: &mut layout::Layout, n: usize) -> bool {
+        let (tiles, links, hull, scratch) = layout.heat_parts(n);
+        for &i in tiles {
+            scratch.pressure[i] = self.air[i].total();
+        }
+        let pressure = &scratch.pressure;
+        let temperatures = &mut scratch.temperatures;
+        let mut moved = heat::exchange(&mut self.heat, pressure, temperatures, tiles, links);
         // Only tiles beside the hull lose heat to it: for the rest, the
         // loss through no faces is nothing.
-        for &(i, faces) in &layout.hull {
+        for &(i, faces) in hull {
             let lost = heat::hull_loss(self.heat[i], pressure[i], faces);
             self.heat[i] -= lost;
             self.heat_lost += lost;
+            moved |= lost > 0;
         }
-        self.keep_layout(layout);
+        moved
     }
 
     /// Whether `p` is part of the outer hull: a solid tile on the map's
@@ -572,6 +598,8 @@ impl Map {
                 venting.extend_from_slice(space);
             }
             layout.settled[n] = hole == 0;
+            // Moving air carries heat, and changes temperatures.
+            layout.still[n] = false;
         }
         self.keep_layout(layout);
         venting
