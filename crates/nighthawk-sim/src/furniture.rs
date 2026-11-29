@@ -119,6 +119,10 @@ pub struct FurnitureType {
     /// `draws_w`. Optional: it always draws.
     #[serde(default)]
     pub thermostat_celsius: Option<i32>,
+    /// It's a bed, like a bunk: sleeping beside one sleeps off sleep
+    /// pressure faster than sleeping on the floor (D80). Optional: it isn't.
+    #[serde(default)]
+    pub bed: bool,
 }
 
 /// The default `priority`. Serde's `default = "..."` names a function.
@@ -166,6 +170,7 @@ impl FurnitureType {
             Some(c) => h.u8(1).i32(c),
             None => h.u8(0),
         };
+        h.u8(u8::from(self.bed));
     }
 
     /// How much it stores, in joules: 0 unless it's a battery bank.
@@ -605,7 +610,7 @@ pub(crate) mod tests {
               "glyph": "=", "material": "steel", "size": [2, 1],
               "crafting_speed_percent": 200 },
             { "id": "stool", "name": "stool", "description": "A stool.",
-              "glyph": "h", "material": "steel", "walkable": true },
+              "glyph": "h", "material": "steel", "walkable": true, "bed": true },
             { "id": "cabinet", "name": "cabinet", "description": "A cabinet.",
               "glyph": "{", "material": "steel", "blocks_sight": true, "colour": "red",
               "holds_ml": 1000 },
@@ -795,7 +800,8 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_furniture();
-        let changes: [fn(&mut FurnitureType); 22] = [
+        let changes: [fn(&mut FurnitureType); 23] = [
+            |f| f.bed = true,
             |f| f.stores_kj = 1,
             |f| f.battery_w = 1,
             |f| f.crank_w = 1,

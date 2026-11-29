@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 mod build;
 mod grid;
+mod sleep;
 
 pub use grid::{Budget, CableState, PowerGrid};
 
@@ -111,6 +112,9 @@ pub enum Command {
     /// (D63). Does nothing while you're awake, or if nothing can revive
     /// you.
     WakeUp,
+    /// Sleep where you are until you're rested, or something wakes you
+    /// (D80).
+    Sleep,
     /// Build construction number `construction` (its place in the world's
     /// list of constructions) with its first tile at `at`, beside you
     /// (D75).
@@ -314,6 +318,17 @@ pub enum Event {
         lights: u16,
         short: bool,
     },
+    /// The player has grown more tired, to `Tiredness` (D80): everything
+    /// takes longer from now on.
+    Tired(body::Tiredness),
+    /// The player slept for `seconds`; `woken` if something woke them
+    /// before they were rested (D80).
+    Slept {
+        seconds: u32,
+        woken: bool,
+    },
+    /// The player isn't tired enough to sleep yet. No time passes.
+    CannotSleep,
     /// The player worked the hand crank at `at` for `seconds` (D78).
     Cranked {
         at: Pos,
@@ -515,6 +530,13 @@ pub struct World {
     /// commands.
     #[serde(skip)]
     cranking: Option<usize>,
+    /// How much sleep the player needs, in points (D80): see
+    /// [`body::AWAKE_RISE`].
+    sleep_pressure: u64,
+    /// While the player sleeps, how fast their sleep pressure falls each
+    /// second. Only set inside a sleep command, so never saved.
+    #[serde(skip)]
+    asleep: Option<u64>,
 }
 
 impl World {
@@ -543,6 +565,8 @@ impl World {
             carried_kinds: Vec::new(),
             suit_sealed: false,
             cranking: None,
+            sleep_pressure: 0,
+            asleep: None,
         };
         world.remember_carried();
         world.refresh_view();
@@ -830,11 +854,12 @@ impl World {
             Command::Build { construction, at } => self.build(construction, at),
             Command::Wait => {
                 let mut events = vec![Event::Waited];
-                self.pass_time(WAIT_SECONDS, &mut events);
+                self.pass_seconds(WAIT_SECONDS, &mut events);
                 events
             }
             // Already awake: nothing to do.
             Command::WakeUp => Vec::new(),
+            Command::Sleep => self.sleep(),
             // The rest are about your own things, handled in their own
             // function so this `match` stays under the complexity limit.
             _ => self.handle_gear(command),
@@ -905,7 +930,7 @@ impl World {
         self.breath = BREATH_FULL;
         self.warmth = WARMTH_FULL;
         let mut while_out = Vec::new();
-        self.pass_time(WAKE_SECONDS, &mut while_out);
+        self.pass_seconds(WAKE_SECONDS, &mut while_out);
         // Out cold, you heard none of the ship's noises; anything else (air
         // hissing out, a light gone flat) you notice as you come to.
         let noticed = while_out
@@ -1974,7 +1999,18 @@ impl World {
     ///
     /// If the player blacks out, time stops there: the rest of the action
     /// never happens.
+    ///
+    /// This is for an action's work, so it's the slowdown rule's place
+    /// (D74, D80): the more tired you are, the longer it takes. Waiting,
+    /// sleeping and cranking pass time exactly, with
+    /// [`World::pass_seconds`].
     fn pass_time(&mut self, seconds: u64, events: &mut Vec<Event>) {
+        let percent = body::slowdown_percent(self.sleep_pressure);
+        self.pass_seconds(body::slowed(seconds, percent), events);
+    }
+
+    /// Simulates exactly `seconds` of the world, one at a time.
+    fn pass_seconds(&mut self, seconds: u64, events: &mut Vec<Event>) {
         let mut heard_escaping = false;
         for _ in 0..seconds {
             self.seconds += 1;
@@ -1993,6 +2029,7 @@ impl World {
             self.keep_warm(events);
             self.run_power(events);
             self.run_grid();
+            self.tire(events);
             if !self.is_conscious() {
                 return;
             }
@@ -2233,7 +2270,14 @@ impl World {
                 self.warmth
             ));
         }
-        Ok(())
+        match self.sleep_pressure > body::MOST_PRESSURE {
+            true => Err(format!(
+                "sleep pressure {} is over the most, {}",
+                self.sleep_pressure,
+                body::MOST_PRESSURE
+            )),
+            false => Ok(()),
+        }
     }
 
     /// Checks every item makes sense, everything on the floor lies on a
@@ -2335,6 +2379,7 @@ impl World {
         self.furniture.hash_into(&mut h);
         self.view.hash_into(&mut h);
         h.u8(u8::from(self.suit_sealed));
+        h.u64(self.sleep_pressure);
         h.u64(self.carried_kinds.len() as u64);
         for &kind in &self.carried_kinds {
             h.u64(u64::from(kind));

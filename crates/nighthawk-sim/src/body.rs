@@ -126,6 +126,75 @@ pub(crate) fn warmth_levels(before: u32, after: u32) -> Vec<WarmthLevel> {
     levels_crossed(before, after, &WARMTH_WARNINGS, WarmthLevel::Recovered)
 }
 
+// --- Sleep (D80) ------------------------------------------------------------
+
+/// Sleep pressure is how much sleep you need, counted in points: it rises
+/// by this many each second you're awake. So an hour awake is 7200 points.
+pub const AWAKE_RISE: u64 = 2;
+/// How fast it falls each second you sleep beside a bed: eight hours in a
+/// bunk sleeps off sixteen awake.
+pub const BED_RECOVERY: u64 = 4;
+/// How fast it falls each second you sleep on the floor: worse than a bed,
+/// so the same day takes nearly eleven hours to sleep off.
+pub const FLOOR_RECOVERY: u64 = 3;
+/// One hour awake, in sleep-pressure points.
+pub const HOUR_AWAKE: u64 = 3600 * AWAKE_RISE;
+/// You can't sleep until you've been up this long: two hours.
+pub const SLEEPY: u64 = 2 * HOUR_AWAKE;
+/// The most sleep pressure there can be: 72 hours awake. It stops rising
+/// there.
+pub const MOST_PRESSURE: u64 = 72 * HOUR_AWAKE;
+/// The longest a sleep lasts before you wake by yourself: 16 hours.
+pub const LONGEST_SLEEP_S: u64 = 16 * 3600;
+
+/// How tired the player is, from rested to spent. Each level past rested
+/// makes everything you do take longer: the slowdown rule (D74, D80).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tiredness {
+    /// Up less than 16 hours: no slower.
+    Rested,
+    /// 16 hours: everything takes a tenth longer.
+    Tired,
+    /// 24 hours: a quarter longer.
+    VeryTired,
+    /// 36 hours: half as long again.
+    Exhausted,
+    /// 48 hours or more: twice as long.
+    Spent,
+}
+
+/// Each level past rested: the sleep pressure it starts at (in hours
+/// awake), and how much longer actions take, as a percentage.
+const TIREDNESS: [(u64, Tiredness, u64); 4] = [
+    (16, Tiredness::Tired, 10),
+    (24, Tiredness::VeryTired, 25),
+    (36, Tiredness::Exhausted, 50),
+    (48, Tiredness::Spent, 100),
+];
+
+/// How tired `pressure` sleep pressure makes you.
+pub fn tiredness(pressure: u64) -> Tiredness {
+    let reached = TIREDNESS
+        .iter()
+        .rev()
+        .find(|&&(hours, _, _)| pressure >= hours * HOUR_AWAKE);
+    reached.map_or(Tiredness::Rested, |&(_, level, _)| level)
+}
+
+/// How much longer actions take at `pressure` sleep pressure, as a
+/// percentage: 0 when rested, up to 100 when spent.
+pub fn slowdown_percent(pressure: u64) -> u64 {
+    let level = tiredness(pressure);
+    let found = TIREDNESS.iter().find(|&&(_, l, _)| l == level);
+    found.map_or(0, |&(_, _, percent)| percent)
+}
+
+/// How long an action that takes `seconds` takes at `percent` slower,
+/// rounded up: at 10% slower, a 3-second step takes 4.
+pub fn slowed(seconds: u64, percent: u64) -> u64 {
+    (seconds * (100 + percent)).div_ceil(100)
+}
+
 // --- Shared -----------------------------------------------------------------
 
 /// What made the player black out.
@@ -163,6 +232,40 @@ fn levels_crossed<L: Copy>(before: u32, after: u32, warnings: &[(u32, L)], recov
 mod tests {
     use super::*;
     use crate::heat::celsius_to_mk;
+
+    #[test]
+    fn tiredness_comes_in_steps_each_slower_than_the_last() {
+        let hours = |h: u64| h * HOUR_AWAKE;
+        let cases = [
+            (0, Tiredness::Rested, 0),
+            (hours(16) - 1, Tiredness::Rested, 0),
+            (hours(16), Tiredness::Tired, 10),
+            (hours(24), Tiredness::VeryTired, 25),
+            (hours(36), Tiredness::Exhausted, 50),
+            (hours(48), Tiredness::Spent, 100),
+            (MOST_PRESSURE, Tiredness::Spent, 100),
+        ];
+        for (pressure, level, percent) in cases {
+            assert_eq!(tiredness(pressure), level, "{pressure}");
+            assert_eq!(slowdown_percent(pressure), percent, "{pressure}");
+        }
+        assert!(Tiredness::Tired < Tiredness::Spent);
+    }
+
+    #[test]
+    fn a_slowed_action_takes_longer_rounded_up() {
+        assert_eq!(slowed(3, 0), 3);
+        assert_eq!(slowed(3, 10), 4);
+        assert_eq!(slowed(60, 25), 75);
+        assert_eq!(slowed(40, 100), 80);
+    }
+
+    #[test]
+    fn a_bed_sleeps_off_a_day_in_eight_hours_and_the_floor_in_under_eleven() {
+        let day = 16 * HOUR_AWAKE;
+        assert_eq!(day / BED_RECOVERY, 8 * 3600);
+        assert!(day / FLOOR_RECOVERY < 11 * 3600);
+    }
 
     /// Seconds for a full warmth meter to run out in air at `air` mK (or
     /// in vacuum, for `None`).

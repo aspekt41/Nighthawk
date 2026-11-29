@@ -272,7 +272,7 @@ impl World {
     pub(super) fn crank(&mut self, at: Pos, seconds: u64) -> Vec<Event> {
         self.cranking = self.furniture.number_at(&self.map, at);
         let mut events = Vec::new();
-        self.pass_time(seconds, &mut events);
+        self.pass_seconds(seconds, &mut events);
         self.cranking = None;
         if self.is_conscious() {
             let seconds = u32::try_from(seconds).unwrap_or(u32::MAX);

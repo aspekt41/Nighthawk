@@ -15,9 +15,9 @@
 
 use nighthawk_sim::{
     ActionOption, BREATH_FULL, Builds, CableState, CableType, Colour, CraftMaterial, Dir, Dress,
-    Item, ItemAt, ItemPath, ItemRef, Levels, Material, Mix, Piece, PocketType, Pos, PowerGrid,
-    Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk, cycles_first, mk_to_tenths_celsius,
-    options_at,
+    HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, Levels, Material, Mix, Piece, PocketType, Pos,
+    PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk, cycles_first,
+    mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -680,8 +680,8 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
             world.now().date_text(),
             world.now().time_text()
         )),
-        Line::raw(format!("Seed  {}", world.seed())),
         suit_line(world),
+        energy_line(world),
         meter_line("Breath", world.breath(), BREATH_FULL),
         meter_line("Warmth", world.warmth(), WARMTH_FULL),
     ];
@@ -719,9 +719,11 @@ fn shortcut_hints(world: &World) -> String {
 /// coloured like the meters below it ("Suit 3:42 █████"), or that it has
 /// no canister; blank with no sealed suit on (D67). It fills the
 /// sidebar's spare line, so the panel still fits 80×24.
+/// A sealed suit's air left, if you wear one; otherwise the game's seed,
+/// which has the line to itself until you suit up.
 fn suit_line(world: &World) -> Line<'static> {
     if world.worn_suit().is_none() {
-        return Line::raw("");
+        return Line::raw(format!("Seed  {}", world.seed()));
     }
     let (Some((left, full)), Some(seconds)) = (world.suit_o2(), world.suit_seconds_left()) else {
         return Line::styled("Suit   no canister", Style::new().fg(Color::Red));
@@ -729,6 +731,16 @@ fn suit_line(world: &World) -> Line<'static> {
     let (_, blocks, colour) = gauge(left, full.max(1));
     let text = format!("Suit  {:>5} {blocks}", text::minutes_seconds(seconds));
     Line::styled(text, Style::new().fg(colour))
+}
+
+/// How much sleep you have left in you (D80): full when rested, empty at
+/// 48 hours awake, when everything takes twice as long.
+fn energy_line(world: &World) -> Line<'static> {
+    let spent = 48 * HOUR_AWAKE;
+    let left = spent - world.sleep_pressure().min(spent);
+    // Hours awake fit easily in a u32 once divided down to minutes.
+    let minutes = |points: u64| u32::try_from(points / 120).unwrap_or(u32::MAX);
+    meter_line("Energy", minutes(left), minutes(spent))
 }
 
 fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
@@ -3031,7 +3043,7 @@ mod tests {
     #[test]
     fn the_sidebar_counts_down_the_suit_air_and_says_when_there_is_no_canister() {
         let mut world = suited();
-        let suit_line = |world: &World| sidebar_lines(world)[3].to_string();
+        let suit_line = |world: &World| sidebar_lines(world)[2].to_string();
         assert_eq!(suit_line(&world), "Suit   3:42 █████", "8 L at 36 ml/s");
         world.apply(Command::Wait);
         assert_eq!(suit_line(&world), "Suit   3:37 █████");
@@ -3041,11 +3053,9 @@ mod tests {
             act: nighthawk_sim::PowerAct::Unload,
         });
         assert_eq!(suit_line(&world), "Suit   no canister");
-        assert_eq!(
-            sidebar_lines(&real_world())[3].to_string(),
-            "",
-            "no suit on"
-        );
+        let unsuited = sidebar_lines(&real_world());
+        assert_eq!(unsuited[2].to_string(), "Seed  1", "no suit on");
+        assert_eq!(unsuited[3].to_string(), "Energy 100% █████", "rested");
     }
 
     #[test]

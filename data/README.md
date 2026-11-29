@@ -217,6 +217,7 @@ tile, and it's still one thing: a stasis chamber is two tiles long.
 | `priority` | Optional, for a machine: when its network can't power everything, the lowest priority switches off first. Default 5; the shipped heater is 4 and the scrubber 7. |
 | `scrubs_pa_per_s` | Optional, with `draws_w`. While it has power, it turns this many pascals of CO₂ in the air of its tile back into O₂ each second, like the oxygen scrubber (2). You breathe out about two-thirds of a pascal of CO₂ a second into the air of your tile. |
 | `thermostat_celsius` | Optional, with `draws_w`. It draws power only while the air of its tile is colder than this (whole °C), like the heater (20). Idling, it still counts as having power. |
+| `bed` | Optional. It's a bed, like the crew bunks: you sleep faster beside one (D80), losing 4 points of sleep pressure a second instead of 3 on the floor. Left out, it isn't. |
 | `refills_ml_per_s` | Optional. It refills oxygen canisters at this many millilitres a second, like your stasis chamber's emergency oxygen line (20): each second, the first canister inside it that isn't full (on its own or in a suit), and the canister of a sealed suit you wear while you stand beside it. Left out, it refills nothing. |
 
 A game may have no furniture at all; the folder must still exist.

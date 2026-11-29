@@ -791,3 +791,21 @@ fn every_shipped_item_can_be_had_on_the_ship() {
         assert!(had.contains(&kind.id), "nothing provides a {}", kind.id);
     }
 }
+
+#[test]
+fn the_crew_bunks_are_the_only_beds_and_are_on_the_ship() {
+    let world = common::start_world(1);
+    let kinds = world.content().furniture();
+    let beds: Vec<&str> = kinds
+        .iter()
+        .filter(|k| k.bed)
+        .map(|k| k.id.as_str())
+        .collect();
+    assert_eq!(beds, ["bunk"], "sleeping beside one is faster (D80)");
+    let bunk = kinds.iter().position(|k| k.bed).unwrap();
+    let placed = world
+        .furniture()
+        .iter()
+        .any(|p| usize::from(p.kind) == bunk);
+    assert!(placed, "there's a bunk to sleep in");
+}

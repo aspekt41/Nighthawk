@@ -2,7 +2,7 @@
 
 use nighthawk_sim::{
     Action, Blocked, BreathLevel, Builds, Cause, DateTime, Event, ItemRef, Pos, Sound,
-    SuitAirLevel, Vertical, WarmthLevel, World,
+    SuitAirLevel, Tiredness, Vertical, WarmthLevel, World,
 };
 
 /// What you'd bump into at `at`: the furniture there, or else the
@@ -250,6 +250,34 @@ fn grid_text(world: Option<&World>, event: Event) -> Option<String> {
     })
 }
 
+/// Log lines for tiredness and sleep (D80): growing more tired, sleeping,
+/// and not being tired enough to. `None` for any other event.
+fn sleep_text(event: Event) -> Option<String> {
+    Some(match event {
+        Event::Tired(level) => tired_text(level).into(),
+        Event::Slept { seconds, woken } => {
+            let hours = format!("{}:{:02}", seconds / 3600, seconds / 60 % 60);
+            match woken {
+                false => format!("You sleep for {hours} and wake rested."),
+                true => format!("You wake after {hours}, still tired."),
+            }
+        }
+        Event::CannotSleep => "You're not tired enough to sleep.".into(),
+        _ => return None,
+    })
+}
+
+/// What growing more tired feels like, and how much slower it makes you.
+fn tired_text(level: Tiredness) -> &'static str {
+    match level {
+        Tiredness::Rested => "You feel rested.",
+        Tiredness::Tired => "You're getting tired: everything takes a little longer. Z to sleep.",
+        Tiredness::VeryTired => "You're very tired, and slow at everything. Sleep soon (Z).",
+        Tiredness::Exhausted => "You're exhausted: everything takes half as long again.",
+        Tiredness::Spent => "You can barely stand: everything takes twice as long.",
+    }
+}
+
 /// "The power goes off: 1 light goes dark.", or for a brown-out (D78),
 /// when the network still has power but not enough for everything on it,
 /// "Not enough power: 1 light goes dark."
@@ -439,6 +467,7 @@ fn storing_text(event: Event) -> String {
             .or_else(|| dress_text(None, event))
             .or_else(|| build_text(None, event))
             .or_else(|| grid_text(None, event))
+            .or_else(|| sleep_text(event))
             .or_else(|| suit_text(event))
             .unwrap_or_else(|| movement_text(event).into()),
     }
@@ -1582,6 +1611,30 @@ mod tests {
             assert_eq!(describe_in(&world, event).as_deref(), Some(line));
             assert_eq!(describe(event).as_deref(), Some(line));
         }
+    }
+
+    #[test]
+    fn growing_tired_and_sleeping_have_lines_that_point_to_z() {
+        let said = |event| describe(event).unwrap();
+        assert!(said(Event::Tired(Tiredness::Tired)).ends_with("Z to sleep."));
+        for level in [
+            Tiredness::Rested,
+            Tiredness::VeryTired,
+            Tiredness::Exhausted,
+            Tiredness::Spent,
+        ] {
+            assert!(said(Event::Tired(level)).len() <= 78, "{level:?}");
+        }
+        let slept = |seconds, woken| Event::Slept { seconds, woken };
+        assert_eq!(
+            said(slept(8 * 3600 + 5 * 60, false)),
+            "You sleep for 8:05 and wake rested."
+        );
+        assert_eq!(said(slept(3600, true)), "You wake after 1:00, still tired.");
+        assert_eq!(
+            said(Event::CannotSleep),
+            "You're not tired enough to sleep."
+        );
     }
 
     #[test]

@@ -87,10 +87,13 @@ changes and the only place time passes (D7):
 2. `act` dispatches the command (`walk`, `interact`, `craft`, `build`…).
    Each checks its rules first; a refused command returns one event saying
    why (`Unable`, `CannotCraft`, `CannotBuild`…) and **costs no time**.
-3. Work that succeeds calls `pass_time(seconds)`, which simulates the
+3. Work that succeeds calls `pass_time(seconds)`, which first makes the
+   time longer if you're tired (D80: `body::slowdown_percent`), then simulates the
    world **one second at a time** (D29): air spreads and vents, heat moves,
    you breathe and keep warm, cells charge and drain, battery banks charge
-   and drain with their networks, ambient sounds roll.
+   and drain with their networks, sleep pressure builds, ambient sounds roll.
+   Waiting, sleeping and cranking call `pass_seconds` instead, which
+   passes the time exactly: being tired doesn't make a wait longer.
    If you black out mid-way, the work is abandoned: nothing is used up or
    made.
 4. Then the work's effect happens (a tile changes, an item is made), with
@@ -108,8 +111,8 @@ it into words (`text.rs`).
 
 `world.rs` is long. New `World` code can go in a **child module** in
 `src/world/`, declared with `mod name;` at the top of `world.rs`, like
-`world/build.rs` (building) and `world/grid.rs` (which machines have
-power). A child module may use its parent's private fields, so its `impl
+`world/build.rs` (building), `world/grid.rs` (which machines have
+power) and `world/sleep.rs` (sleep pressure and sleeping). A child module may use its parent's private fields, so its `impl
 World` block works as if it were in `world.rs`. `map_file/wiring.rs` is
 the same idea for the map loader.
 
@@ -122,7 +125,7 @@ the same idea for the map loader.
 | `air.rs`, `space.rs` | Gases per tile, evening out across each connected space each second, venting through breaches; `Survey` sums up each space |
 | `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull, and added by machines (`HEAT_PER_JOULE`). Heat on board plus heat lost equals the start plus heat added, and is tested so |
 | `airlock.rs` | Breach interlocks and airlock cycling |
-| `body.rs`, `suit.rs` | Breath and warmth meters; sealed suits fed from canisters |
+| `body.rs`, `suit.rs`, `world/sleep.rs` | Breath and warmth meters; sealed suits fed from canisters; sleep pressure, tiredness and the slowdown it brings (D80) |
 | `power.rs` | Cells in joules, tools and lamps drawing watts, chargers |
 | `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority, and each powered machine's waste heat and scrubbing (D76–D79). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |

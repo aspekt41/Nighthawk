@@ -59,6 +59,11 @@
           "default": 0,
           "minimum": 0
         },
+        "bed": {
+          "description": "It's a bed, like a bunk: sleeping beside one sleeps off sleep\npressure faster than sleeping on the floor (D80). Optional: it isn't.",
+          "type": "boolean",
+          "default": false
+        },
         "blocks_sight": {
           "description": "It's tall enough to hide what's behind it, like a locker.\nOptional: you can see over it.",
           "type": "boolean",

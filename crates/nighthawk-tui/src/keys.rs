@@ -321,6 +321,11 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
     ('i', GameAction::Inventory, "inventory"),
     ('C', GameAction::Crafting, "craft"),
     ('B', GameAction::Building, "build"),
+    (
+        'Z',
+        GameAction::Sim(Command::Sleep),
+        "sleep until rested (faster beside a bunk)",
+    ),
     ('W', GameAction::Wear, "wear: put on and take off"),
     (
         'a',
@@ -836,6 +841,14 @@ mod tests {
             assert_eq!(crafting_action(press(code)), action, "{code:?}");
         }
         assert_eq!(crafting_action(release(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn capital_z_sleeps() {
+        assert_eq!(
+            game(press(KeyCode::Char('Z'))),
+            Some(GameAction::Sim(Command::Sleep))
+        );
     }
 
     #[test]

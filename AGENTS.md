@@ -82,6 +82,12 @@ M3.1 session, D75). Read this before your first edit.
   changes can also crowd the look and interact panels (16 lines each at
   80×24): cable under a door adds a menu line, so the shipped wiring runs
   around doors and the gear locker.
+- **Long sleeps need a room that stays livable (D80).** A sleeper
+  wakes at any warning, and a small sealed test room grows cold and short
+  of oxygen within hours (you breathe out CO₂, the hull leaks heat). Sleep
+  tests use a hot room (100 °C, or `heat::MAX_CELSIUS` and a bigger room
+  for sixteen hours) so nothing but the rule under test wakes them. Set
+  `world.sleep_pressure` directly in unit tests rather than waiting.
 - **Edit JSON data as text.** Loading a data file and writing it back with
   Python's `json` module reformats the whole file (every short array
   spread over lines). Insert the new entry with an exact string
@@ -314,7 +320,7 @@ precise error and exits with code 1 before entering raw mode.
   player on
   `"floor"` if the legend doesn't say what `@` is. Test furniture: a
   `"crate"` in the way, a `"bench"` two tiles across that makes crafts
-  within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"`,
+  within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"` that is a bed (D80),
   a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
   1 L, charges cells in it at 100 W and refills canisters at 100 ml a
   second, a `"pod"` two tiles across
