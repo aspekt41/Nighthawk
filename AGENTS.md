@@ -318,8 +318,12 @@ precise error and exits with code 1 before entering raw mode.
   a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
   1 L, charges cells in it at 100 W and refills canisters at 100 ml a
   second, a `"pod"` two tiles across
-  that revives you, a `"battery"` storing 1 kJ at up to 50 W and a
-  `"crank"` giving 20 W while it's worked (D78). Test rooms are dark
+  that revives you, a `"battery"` storing 1 kJ at up to 50 W, a
+  `"crank"` giving 20 W while it's worked (D78), a `"heater"` drawing
+  50 W at priority 4 with a 25 °C thermostat and a `"scrubber"` drawing
+  30 W at priority 7 that scrubs 4 Pa of CO₂ a second (D79). Waste heat
+  and breathing change the air and heat, so `Map::heat_added` and
+  `Map::converted` keep the conservation tests balanced. Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
   `crates/nighthawk-sim/tests/common/mod.rs`, which loads the real `data/`;

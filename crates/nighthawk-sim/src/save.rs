@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 33;
+pub const SAVE_VERSION: u32 = 34;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -126,8 +126,8 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        // Version 33 (D78) gave batteries a charge and structures a
-        // priority, so older saves no longer fit.
+        // Version 34 (D79) counts heat added and gases turned into one
+        // another on the map, so older saves no longer fit.
         Some(SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
@@ -191,13 +191,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 33"#));
+        assert!(text.contains(r#""version": 34"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 33,
+  "version": 34,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -228,6 +228,9 @@ mod tests {
         29703423750
       ],
       "heat_lost": 0,
+      "heat_added": 0,
+      "breathed": 0,
+      "scrubbed": 0,
       "made_of": [
         0,
         0
@@ -461,20 +464,20 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 33,", "");
+        let text = save_with("\"version\": 34,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
     #[test]
     fn saves_from_other_versions_are_rejected_clearly() {
-        // A save from before batteries: exactly what an old save
+        // A save from before waste heat: exactly what an old save
         // file on disk looks like after this build is installed.
-        let text = save_with(r#""version": 33"#, r#""version": 32"#);
+        let text = save_with(r#""version": 34"#, r#""version": 33"#);
         let err = load_from_str(&text).unwrap_err();
-        assert!(matches!(err, SaveError::UnsupportedVersion { found: 32 }));
+        assert!(matches!(err, SaveError::UnsupportedVersion { found: 33 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 32, but this build reads only version 33"
+            "save file is version 33, but this build reads only version 34"
         );
     }
 

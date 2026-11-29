@@ -66,3 +66,60 @@ fn at_the_start_the_generators_network_wants_twenty_watts_and_has_none() {
     assert_eq!(budget.supply_w, 0, "blown at the start");
     assert_eq!(budget.demand_w, 20, "its light and the readout");
 }
+
+/// A small sealed room at 10 °C with a running emergency generator `G` and
+/// an emergency light `l` in its walls, and on its floor what `machines`
+/// draws (`H` a space heater, `S` an oxygen scrubber), all wired up.
+///
+/// ```text
+/// #G##l#
+/// #HS@.#
+/// ######
+/// ```
+fn heated_room(machines: &str) -> World {
+    let rows = ["#G##l#", format!("#{machines}@.#").leak(), "######"];
+    let json = format!(
+        r##"{{ "id": "h", "name": "H", "player_wears": [ {{ "item": "jumpsuit" }} ],
+             "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                          "G": "emergency_generator", "l": "circuit_light",
+                          "H": {{ "structure": "deck_plating", "furniture": "space_heater" }},
+                          "S": {{ "structure": "deck_plating", "furniture": "oxygen_scrubber" }} }},
+             "wiring_legend": {{ "=": "cable" }},
+             "decks": [ {{ "rows": {rows:?}, "temperature": 10,
+                          "wiring": [" =  =", " ===="] }} ] }}"##
+    );
+    World::new(common::parse(&json), 1)
+}
+
+#[test]
+fn a_space_heater_warms_a_room_and_cuts_out_at_twenty_degrees() {
+    let mut world = heated_room("H.");
+    let heater = Pos::new(1, 1, 0);
+    let start = world.map().temperature(heater).unwrap();
+    for _ in 0..12 {
+        world.apply(Command::Wait);
+    }
+    let warmer = world.map().temperature(heater).unwrap();
+    assert!(warmer > start + 5_000, "a minute: {start} to {warmer} mK");
+    assert!(world.map().heat_added() > 0);
+    // Left on, it holds the room near its thermostat.
+    for _ in 0..240 {
+        world.apply(Command::Wait);
+    }
+    let held = world.map().temperature(heater).unwrap();
+    let twenty = nighthawk_sim::celsius_to_mk(20);
+    assert!(held.abs_diff(twenty) < 2_000, "{held} mK");
+}
+
+#[test]
+fn the_generator_cannot_run_a_heater_and_a_scrubber_so_the_heater_browns_out() {
+    let world = heated_room("HS");
+    let grid = world.power_grid();
+    assert!(world.piece_powered(&grid, 1), "the scrubber matters more");
+    assert!(!world.piece_powered(&grid, 0), "the heater doesn't fit");
+    let budget = world.network_budget(&grid, Pos::new(1, 0, 0)).unwrap();
+    assert_eq!(
+        (budget.supply_w, budget.demand_w, budget.used_w),
+        (400, 465, 165)
+    );
+}

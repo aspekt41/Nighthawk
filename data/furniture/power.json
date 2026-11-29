@@ -19,6 +19,28 @@
       "material": "steel",
       "colour": "cyan",
       "crank_w": 75
+    },
+    {
+      "id": "space_heater",
+      "name": "space heater",
+      "description": "A coil of resistance wire behind a perforated plate, with a bimetal thermostat that cuts it out at 20 °C. Every watt it draws goes into the air around it. It draws 300 W while it heats, a big share of the emergency generator's 400.",
+      "glyph": "Ħ",
+      "material": "steel",
+      "colour": "light_red",
+      "draws_w": 300,
+      "priority": 4,
+      "thermostat_celsius": 20
+    },
+    {
+      "id": "oxygen_scrubber",
+      "name": "oxygen scrubber",
+      "description": "A humming canister of catalyst beds and fans that pulls CO₂ out of the air around it and gives back oxygen, enough to keep up with a few people breathing. It draws 150 W, all of it ending up as warmth.",
+      "glyph": "Θ",
+      "material": "steel",
+      "colour": "blue",
+      "draws_w": 150,
+      "priority": 7,
+      "scrubs_pa_per_s": 2
     }
   ]
 }

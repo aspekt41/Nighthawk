@@ -2030,6 +2030,9 @@ impl World {
             });
         }
         self.suit_sealed = fed;
+        if !fed {
+            self.breathe_out();
+        }
         let o2 = if fed { body::SAFE_O2_PA } else { o2 };
         let before = self.breath;
         self.breath = body::breath_after(before, o2);
@@ -2037,6 +2040,15 @@ impl World {
         events.extend(levels.into_iter().map(Event::Breath));
         if before > 0 && self.breath == 0 {
             events.push(Event::BlackedOut(Cause::Air));
+        }
+    }
+
+    /// Breathing the air around you uses some of its O₂ and leaves CO₂
+    /// (D79): 1 Pa in [`body::BREATHS_OUT_IN`] seconds of every
+    /// [`body::BREATH_CYCLE_S`].
+    fn breathe_out(&mut self) {
+        if self.seconds % body::BREATH_CYCLE_S < body::BREATHS_OUT_IN {
+            self.map.convert_air(self.player, 1, false);
         }
     }
 

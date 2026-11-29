@@ -14,12 +14,19 @@
 //!   batteries together can't meet it, machines switch off, the lowest
 //!   `priority` first (a brown-out), until what's left fits.
 //!
+//! Machines can be structures (a lamp) or furniture (a heater). Every
+//! watt a machine draws ends up as heat in the air beside it (D79): a
+//! heater is just a machine that's all heat. A scrubber also turns CO₂
+//! back into O₂ in the air of its tile, and a machine with a thermostat
+//! draws nothing while its tile is warm enough.
+//!
 //! Everything is in whole watts and joules, and a second of a watt is a
 //! joule, so a second's flows are exact.
 
 use std::cmp::Reverse;
 
-use crate::pos::Pos;
+use crate::heat::mk_to_tenths_celsius;
+use crate::pos::{Dir, Pos};
 use crate::wiring::{self, NO_NETWORK};
 
 use super::{Event, World};
@@ -51,9 +58,13 @@ pub struct PowerGrid {
     network: Vec<u32>,
     /// For each network, by number, its budget.
     budgets: Vec<Budget>,
-    /// For each tile, in map order, whether a machine there that draws
-    /// power has it.
+    /// For each machine slot, whether the machine there has power: first
+    /// one per tile, in map order (a structure that draws power), then one
+    /// per piece of furniture, by number. A machine idling on its
+    /// thermostat has power while its network has any.
     powered: Vec<bool>,
+    /// The machines drawing power this second: their slots and watts.
+    drawing: Vec<(usize, u32)>,
     /// Joules each battery (by piece number) gains, or gives if negative.
     flows: Vec<(usize, i64)>,
 }
@@ -71,10 +82,11 @@ pub enum CableState {
     Broken,
 }
 
-/// A machine that draws power: its tile, its watts and its priority.
+/// A machine that draws power: its slot (see [`PowerGrid`]'s `powered`),
+/// its watts and its priority.
 #[derive(Clone, Copy)]
 struct Load {
-    tile: usize,
+    slot: usize,
     watts: u32,
     priority: u8,
 }
@@ -95,6 +107,8 @@ struct Members {
     supply: u32,
     loads: Vec<Load>,
     cells: Vec<Cell>,
+    /// Machines on it idling on their thermostats, by slot.
+    idle: Vec<usize>,
 }
 
 impl World {
@@ -107,14 +121,16 @@ impl World {
             .collect();
         self.gather_structures(&network, &mut members);
         self.gather_furniture(&network, &mut members);
+        let slots = self.map.tile_count() + self.furniture.pieces().len();
         let mut grid = PowerGrid {
             network,
             budgets: Vec::new(),
-            powered: vec![false; self.map.tile_count()],
+            powered: vec![false; slots],
+            drawing: Vec::new(),
             flows: Vec::new(),
         };
         for one in members {
-            let budget = settle(one, &mut grid.powered, &mut grid.flows);
+            let budget = settle(one, &mut grid);
             grid.budgets.push(budget);
         }
         grid
@@ -133,7 +149,7 @@ impl World {
             one.supply += s.supplies_w;
             if s.draws_w > 0 {
                 one.loads.push(Load {
-                    tile,
+                    slot: tile,
                     watts: s.draws_w,
                     priority: s.priority,
                 });
@@ -168,25 +184,86 @@ impl World {
                     rate: u64::from(kind.battery_w),
                 });
             }
+            let slot = self.map.tile_count() + number;
+            match (
+                kind.draws_w,
+                self.warm_enough(piece.at, kind.thermostat_celsius),
+            ) {
+                (0, _) => {}
+                (_, true) => one.idle.push(slot),
+                (watts, false) => one.loads.push(Load {
+                    slot,
+                    watts,
+                    priority: kind.priority,
+                }),
+            }
         }
     }
 
+    /// Whether a thermostat set to `celsius` would leave its machine idle:
+    /// the air at `at` is that warm already. No thermostat, or no air to
+    /// measure, and it isn't.
+    fn warm_enough(&self, at: Pos, celsius: Option<i32>) -> bool {
+        let tenths = self.map.temperature(at).map(mk_to_tenths_celsius);
+        match (celsius, tenths) {
+            (Some(set), Some(now)) => i64::from(now) >= i64::from(set) * 10,
+            _ => false,
+        }
+    }
+
+    /// Whether anything on the ship could give power this second: a
+    /// structure supplying it, a battery bank holding charge, or a crank
+    /// being worked. If not, the grid has nothing to do.
+    fn grid_has_power(&self) -> bool {
+        let charged = self.furniture.pieces().iter().any(|p| p.stored_j > 0);
+        let supplies = || {
+            let positions = self.map.positions();
+            positions
+                .filter_map(|p| self.structure_at(p))
+                .any(|s| s.supplies_w > 0)
+        };
+        charged || self.cranking.is_some() || supplies()
+    }
+
     /// Runs the grid for one second: each battery gains or gives what its
-    /// network's budget says. Nothing else is stored, so a ship with no
-    /// battery banks has nothing to do.
+    /// network's budget says, every machine drawing power warms the air
+    /// beside it by what it draws, and each scrubber with power turns CO₂
+    /// back into O₂ (D79).
     pub(super) fn run_grid(&mut self) {
-        let has_batteries = self.furniture.pieces().iter().any(|piece| {
-            let kind = self.content.furniture().get(usize::from(piece.kind));
-            kind.is_some_and(|k| k.capacity_j() > 0)
-        });
-        if !has_batteries {
+        if !self.grid_has_power() {
             return;
         }
         let grid = self.power_grid();
-        for (number, joules) in grid.flows {
+        for &(number, joules) in &grid.flows {
             if let Some(piece) = self.furniture.number_mut(number) {
                 piece.stored_j = piece.stored_j.saturating_add_signed(joules);
             }
+        }
+        for &(slot, watts) in &grid.drawing {
+            self.work_machine(slot, watts);
+        }
+    }
+
+    /// One second of the machine in `slot` drawing `watts`: their heat goes
+    /// into the air beside it, and a scrubber scrubs.
+    fn work_machine(&mut self, slot: usize, watts: u32) {
+        let tiles = self.map.tile_count();
+        let (at, scrubs) = match slot.checked_sub(tiles) {
+            None => (self.map.pos_of(slot), 0),
+            Some(number) => {
+                let piece = &self.furniture.pieces()[number];
+                let kind = &self.content.furniture()[usize::from(piece.kind)];
+                (piece.at, kind.scrubs_pa_per_s)
+            }
+        };
+        // A machine set into a wall warms the air beside it instead: the
+        // first side, north, east, south then west, that has air.
+        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| at.step(d));
+        let into = std::iter::once(at).chain(sides);
+        let joules = u64::from(watts);
+        into.into_iter().any(|p| self.map.add_heat(p, joules));
+        if scrubs > 0 {
+            self.map.convert_air(at, scrubs, true);
         }
     }
 
@@ -208,6 +285,23 @@ impl World {
     pub fn network_budget<'a>(&self, grid: &'a PowerGrid, p: Pos) -> Option<&'a Budget> {
         let on = *grid.network.get(self.map.index_of(p)?)?;
         grid.budgets.get(on as usize)
+    }
+
+    /// Whether piece of furniture number `number` (a machine, like a
+    /// heater) has power, in `grid`: drawing it, or idling on its
+    /// thermostat while its network has some.
+    pub fn piece_powered(&self, grid: &PowerGrid, number: usize) -> bool {
+        let slot = self.map.tile_count() + number;
+        grid.powered.get(slot).copied().unwrap_or(false)
+    }
+
+    /// For a furniture machine (one that draws power) covering `p`:
+    /// whether it has power, in `grid`. `None` for anything else.
+    pub fn furniture_powered(&self, grid: &PowerGrid, p: Pos) -> Option<bool> {
+        // `?` stops at the first `None`: no furniture, or not a machine.
+        self.furniture_kind_at(p).filter(|k| k.draws_w > 0)?;
+        let number = self.furniture.number_at(&self.map, p)?;
+        Some(self.piece_powered(grid, number))
     }
 
     /// Whether the structure at `p` needs power and hasn't any: a dark
@@ -238,11 +332,14 @@ impl World {
         )
     }
 
-    /// Every structure that draws power and has it now, in map order.
+    /// Every machine that has power now: structures in map order, then
+    /// pieces of furniture, by where they stand.
     pub(super) fn powered_machines(&self) -> Vec<Pos> {
         let grid = self.power_grid();
-        let positions = self.map.positions().zip(grid.powered);
-        positions.filter(|&(_, on)| on).map(|(p, _)| p).collect()
+        let pieces = self.furniture.pieces().iter().map(|p| p.at);
+        let places = self.map.positions().chain(pieces);
+        let powered = places.zip(grid.powered);
+        powered.filter(|&(_, on)| on).map(|(p, _)| p).collect()
     }
 
     /// A `Powered` event if machines that had no power `before` have it
@@ -276,24 +373,28 @@ impl World {
 }
 
 /// Works out one network's budget for a second: which of its loads have
-/// power (marked in `powered`), and what goes into or out of its
-/// batteries (added to `flows`).
-fn settle(one: Members, powered: &mut [bool], flows: &mut Vec<(usize, i64)>) -> Budget {
+/// power (marked in the grid's `powered` and listed in `drawing`), and
+/// what goes into or out of its batteries (added to `flows`).
+fn settle(one: Members, grid: &mut PowerGrid) -> Budget {
     let can_give: u64 = one.cells.iter().map(|c| c.rate.min(c.stored)).sum();
     let available = u64::from(one.supply) + can_give;
     // The most important first; among equals, in map order. `Reverse`
     // turns the sort round, so the highest priority comes first.
     let mut loads = one.loads;
-    loads.sort_by_key(|l| (Reverse(l.priority), l.tile));
+    loads.sort_by_key(|l| (Reverse(l.priority), l.slot));
     let mut used: u64 = 0;
     for load in &loads {
         if used + u64::from(load.watts) <= available {
             used += u64::from(load.watts);
-            powered[load.tile] = true;
+            grid.powered[load.slot] = true;
+            grid.drawing.push((load.slot, load.watts));
         }
     }
+    for &slot in &one.idle {
+        grid.powered[slot] = available > 0;
+    }
     let surplus = i64::from(one.supply) - i64::try_from(used).unwrap_or(i64::MAX);
-    let battery_w = share(&one.cells, surplus, flows);
+    let battery_w = share(&one.cells, surplus, &mut grid.flows);
     Budget {
         supply_w: one.supply,
         demand_w: loads.iter().map(|l| l.watts).sum(),
@@ -435,14 +536,18 @@ mod tests {
 
     /// A lit room drawn by `rows` with cable laid as `wiring` draws (`=`):
     /// a generator `G` (100 W) and bulbs `o` (10 W) in the walls, a test
-    /// battery `B` (1 kJ, 50 W) and a test crank `K` (20 W) on the floor.
+    /// battery `B` (1 kJ, 50 W), a test crank `K` (20 W), a heater `H`
+    /// (50 W, priority 4, thermostat 25 °C) and a scrubber `S` (30 W,
+    /// priority 7, 4 Pa a second) on the floor.
     fn powered_room(rows: [&str; 3], wiring: [&str; 3]) -> World {
         let json = format!(
             r##"{{ "id": "t", "name": "T",
                   "legend": {{ "#": "wall", ".": "floor", "*": "lamp", "G": "generator",
                                "o": "bulb",
                                "B": {{ "structure": "floor", "furniture": "battery" }},
-                               "K": {{ "structure": "floor", "furniture": "crank" }} }},
+                               "K": {{ "structure": "floor", "furniture": "crank" }},
+                               "H": {{ "structure": "floor", "furniture": "heater" }},
+                               "S": {{ "structure": "floor", "furniture": "scrubber" }} }},
                   "wiring_legend": {{ "=": "cable" }},
                   "decks": [ {{ "rows": {rows:?}, "wiring": {wiring:?} }} ] }}"##
         );
@@ -593,5 +698,120 @@ mod tests {
             error,
             "the battery at Pos { x: 1, y: 1, z: 0 } holds more charge than it can"
         );
+    }
+
+    use crate::heat::HEAT_PER_JOULE;
+
+    #[test]
+    fn a_heater_with_power_warms_its_tile_by_every_watt_it_draws() {
+        let mut world = powered_room(["##G###", "#H@..#", "######"], ["  =", " ==", ""]);
+        let heater = Pos::new(1, 1, 0);
+        let (before, added) = (world.map.temperature(heater), world.map.heat_added());
+        assert_eq!(added, 0);
+        let grid = world.power_grid();
+        assert!(world.piece_powered(&grid, 0));
+        assert_eq!(grid.drawing, [(world.map.tile_count(), 50)]);
+        world.run_grid();
+        assert_eq!(world.map.heat_added(), 50 * HEAT_PER_JOULE);
+        assert!(world.map.temperature(heater) > before);
+    }
+
+    #[test]
+    fn a_heater_idles_once_its_tile_is_as_warm_as_its_thermostat() {
+        let mut world = powered_room(["##G###", "#H@..#", "######"], ["  =", " ==", ""]);
+        let heater = Pos::new(1, 1, 0);
+        world
+            .map
+            .set_temperature(heater, crate::heat::celsius_to_mk(25));
+        let grid = world.power_grid();
+        assert!(grid.drawing.is_empty(), "warm enough: it draws nothing");
+        assert!(world.piece_powered(&grid, 0), "but it's on");
+        world.run_grid();
+        assert_eq!(world.map.heat_added(), 0);
+        // With no power on its network, an idle heater has none either.
+        let dead = powered_room(["######", "#H@..#", "######"], ["", " ==", ""]);
+        let mut dead = dead;
+        dead.map
+            .set_temperature(heater, crate::heat::celsius_to_mk(25));
+        assert!(!dead.piece_powered(&dead.power_grid(), 0));
+        assert!(!dead.piece_powered(&dead.power_grid(), 9), "no such piece");
+    }
+
+    #[test]
+    fn a_scrubber_turns_the_co2_on_its_tile_back_into_o2() {
+        let mut world = powered_room(["##G###", "#S@..#", "######"], ["  =", " ==", ""]);
+        let scrubber = Pos::new(1, 1, 0);
+        let before = world.map.air(scrubber).unwrap();
+        world.run_grid();
+        let after = world.map.air(scrubber).unwrap();
+        assert_eq!(after.co2, before.co2 - 4);
+        assert_eq!(after.o2, before.o2 + 4);
+        assert_eq!(world.map.converted().1, 4);
+        // When the CO₂ runs out, it scrubs what's left and no more.
+        let air = crate::air::Mix { co2: 1, ..before };
+        world.map.set_air(scrubber, air);
+        world.run_grid();
+        assert_eq!(world.map.air(scrubber).unwrap().co2, 0);
+        assert_eq!(world.map.converted().1, 5);
+    }
+
+    #[test]
+    fn a_lamp_in_a_wall_warms_the_air_beside_it() {
+        let mut world = powered_room(["##G#o#", "#.@..#", "######"], ["  ===", "", ""]);
+        let below = Pos::new(4, 1, 0);
+        let before = world.map.temperature(below);
+        world.run_grid();
+        assert_eq!(world.map.heat_added(), 10 * HEAT_PER_JOULE);
+        assert!(
+            world.map.temperature(below) > before,
+            "the first side with air"
+        );
+    }
+
+    #[test]
+    fn when_power_is_short_the_heater_goes_before_the_scrubber() {
+        let mut world = powered_room(["##G###", "#HS@.#", "######"], ["  =", " ==", ""]);
+        for s in world.content.structures.list_mut() {
+            if s.id == "generator" {
+                s.supplies_w = 60;
+            }
+        }
+        // 60 W: the scrubber (30 W, priority 7) fits; the heater (50 W,
+        // priority 4) doesn't.
+        let grid = world.power_grid();
+        assert!(world.piece_powered(&grid, 1));
+        assert!(!world.piece_powered(&grid, 0));
+        let heater = Pos::new(1, 1, 0);
+        let before = [heater, Pos::new(2, 1, 0)];
+        assert_eq!(
+            world.power_changes(&before),
+            [Event::PoweredDown {
+                lights: 0,
+                short: true
+            }]
+        );
+    }
+
+    #[test]
+    fn with_no_power_anywhere_the_grid_does_nothing() {
+        let mut world = powered_room(["######", "#H@..#", "######"], ["", " ==", ""]);
+        assert!(!world.grid_has_power());
+        world.run_grid();
+        assert_eq!(world.map.heat_added(), 0);
+        world.furniture.pieces_mut()[0].stored_j = 1;
+        assert!(world.grid_has_power(), "a charged battery could give some");
+    }
+
+    #[test]
+    fn breathing_turns_o2_on_your_tile_into_co2() {
+        let mut world = powered_room(["######", "#.@..#", "######"], ["", "", ""]);
+        let here = world.player;
+        let before = world.map.air(here).unwrap();
+        world.apply(Command::Wait);
+        // 5 s: 2 of every 3 seconds breathe 1 Pa out.
+        let after = world.map.air(here).unwrap();
+        let breathed = world.map.converted().0;
+        assert!(breathed >= 3, "{breathed}");
+        assert!(after.co2 + after.o2 == before.co2 + before.o2);
     }
 }

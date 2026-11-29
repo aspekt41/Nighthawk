@@ -170,6 +170,15 @@ pub struct Map {
     /// Heat on the ship plus heat lost always equals the heat the ship
     /// started with.
     heat_lost: u64,
+    /// Heat machines have put into the air so far (D78): heat on the ship
+    /// plus heat lost always equals the heat the ship started with plus
+    /// this.
+    heat_added: u64,
+    /// O₂ turned into CO₂ so far, in pascal-tiles: breathed out by the
+    /// player (D78).
+    breathed: u64,
+    /// CO₂ turned back into O₂ so far, in pascal-tiles, by scrubbers (D78).
+    scrubbed: u64,
     /// What each tile is made of, in the same order as `tiles`: an index
     /// into the world's list of materials (decision D35).
     made_of: Vec<u16>,
@@ -203,6 +212,9 @@ impl Map {
             vented: [0; 3],
             heat: vec![0; len],
             heat_lost: 0,
+            heat_added: 0,
+            breathed: 0,
+            scrubbed: 0,
             made_of: vec![0; len],
             structure: vec![0; len],
             cables: vec![NO_CABLE; len],
@@ -305,6 +317,56 @@ impl Map {
     pub fn temperature(&self, p: Pos) -> Option<u32> {
         let i = self.index(p)?;
         heat::temperature(self.heat[i], self.air[i].total())
+    }
+
+    /// Puts `joules` of heat into the air at `p`, as a machine's waste heat
+    /// does (D78), and returns whether it went in: a tile with no air has
+    /// nothing to warm.
+    pub(crate) fn add_heat(&mut self, p: Pos, joules: u64) -> bool {
+        let Some(i) = self.index(p).filter(|&i| self.air[i].total() > 0) else {
+            return false;
+        };
+        let heat = joules * heat::HEAT_PER_JOULE;
+        self.heat[i] += heat;
+        self.heat_added += heat;
+        true
+    }
+
+    /// Heat machines have put into the air so far, as their waste heat
+    /// (D79).
+    pub fn heat_added(&self) -> u64 {
+        self.heat_added
+    }
+
+    /// Turns up to `pa` pascals of one gas in the air at `p` into the
+    /// other, mole for mole: O₂ into CO₂ when breathing out, CO₂ into O₂
+    /// when `scrub` (D78). The total stays the same, so the temperature
+    /// does too. Returns how much was turned.
+    pub(crate) fn convert_air(&mut self, p: Pos, pa: u32, scrub: bool) -> u32 {
+        let Some(i) = self.index(p) else {
+            return 0;
+        };
+        let mix = &mut self.air[i];
+        let (from, to) = match scrub {
+            true => (&mut mix.co2, &mut mix.o2),
+            false => (&mut mix.o2, &mut mix.co2),
+        };
+        let moved = pa.min(*from);
+        *from -= moved;
+        *to += moved;
+        let tally = match scrub {
+            true => &mut self.scrubbed,
+            false => &mut self.breathed,
+        };
+        *tally += u64::from(moved);
+        moved
+    }
+
+    /// O₂ breathed out as CO₂ so far, and CO₂ scrubbed back into O₂, in
+    /// pascal-tiles. With [`Map::vented`], they account for every change
+    /// in the ship's gases.
+    pub fn converted(&self) -> (u64, u64) {
+        (self.breathed, self.scrubbed)
     }
 
     /// Sets the temperature of the air at `p`, in millikelvin. Vacuum has
@@ -471,7 +533,7 @@ impl Map {
 
     /// The position of index `i` in the flat tile and air vectors: the
     /// reverse of `index`.
-    fn pos_of(&self, i: usize) -> Pos {
+    pub(crate) fn pos_of(&self, i: usize) -> Pos {
         let i = i32::try_from(i).expect("map index fits in i32");
         let per_deck = self.width * self.height;
         Pos::new(i % self.width, i % per_deck / self.width, i / per_deck)
@@ -700,7 +762,10 @@ impl Map {
         for lost in self.vented {
             h.u64(lost);
         }
-        h.u64(self.heat_lost);
+        h.u64(self.heat_lost)
+            .u64(self.heat_added)
+            .u64(self.breathed)
+            .u64(self.scrubbed);
         for &material in &self.made_of {
             h.u64(u64::from(material));
         }
@@ -1470,6 +1535,24 @@ mod material_tests {
             map.check_consistent(),
             Err("map has 2 tiles but materials for 1".to_string())
         );
+    }
+
+    #[test]
+    fn heat_goes_only_into_air_and_gases_turn_only_as_far_as_they_go() {
+        let mut map = Map::filled(2, 1, 1, Tile::FLOOR);
+        let (vacuum, air) = (Pos::new(0, 0, 0), Pos::new(1, 0, 0));
+        map.set_air(air, Mix::STANDARD);
+        assert!(!map.add_heat(vacuum, 10), "nothing to warm");
+        assert!(!map.add_heat(Pos::new(9, 0, 0), 10), "off the map");
+        assert!(map.add_heat(air, 10));
+        assert_eq!(map.heat_added(), 10 * heat::HEAT_PER_JOULE);
+        let co2 = Mix::STANDARD.co2;
+        assert_eq!(map.convert_air(air, co2 + 5, true), co2, "all there is");
+        assert_eq!(map.convert_air(air, 3, false), 3);
+        assert_eq!(map.converted(), (3, u64::from(co2)));
+        assert_eq!(map.convert_air(Pos::new(9, 0, 0), 3, false), 0);
+        let mix = map.air(air).unwrap();
+        assert_eq!(mix.total(), Mix::STANDARD.total(), "the total stays");
     }
 
     #[test]

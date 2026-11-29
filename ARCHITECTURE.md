@@ -120,11 +120,11 @@ the same idea for the map loader.
 | `pos.rs` | 3D positions (`Pos { x, y, z }`, D8) and the eight directions |
 | `map.rs` | The tile grid: each tile's structure number, material and physical properties (`Tile`), with air and heat per tile |
 | `air.rs`, `space.rs` | Gases per tile, evening out across each connected space each second, venting through breaches; `Survey` sums up each space |
-| `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull. Totals are conserved, and tested so |
+| `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull, and added by machines (`HEAT_PER_JOULE`). Heat on board plus heat lost equals the start plus heat added, and is tested so |
 | `airlock.rs` | Breach interlocks and airlock cycling |
 | `body.rs`, `suit.rs` | Breath and warmth meters; sealed suits fed from canisters |
 | `power.rs` | Cells in joules, tools and lamps drawing watts, chargers |
-| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority (D76–D78). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
+| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority, and each powered machine's waste heat and scrubbing (D76–D79). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
 | `interact.rs` | The interact menu's rules and `Blocked` |
 | `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses |

@@ -109,6 +109,35 @@
         { "item": "insulated_cable", "count": 1 }
       ],
       "needs": { "WRENCH": 1, "HAMMER": 1 }
+    },
+    {
+      "id": "space_heater",
+      "furniture": "space_heater",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "wire", "count": 8 },
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "circuit_board", "count": 1 }
+      ],
+      "needs": { "SCREW": 1, "SOLDER": 1 }
+    },
+    {
+      "id": "oxygen_scrubber",
+      "furniture": "oxygen_scrubber",
+      "on": ["deck_plating"],
+      "seconds": 2400,
+      "uses": [
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "metal_plate", "count": 2 },
+        { "item": "circuit_board", "count": 1 },
+        { "item": "sealant_tape", "count": 2 },
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "WRENCH": 1, "SOLDER": 1 }
     }
   ]
 }

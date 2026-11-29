@@ -18,6 +18,14 @@ pub const BREATH_FULL: u32 = 1000;
 /// has about 21,300 Pa; 14,000 Pa is like being 3 km up a mountain, where
 /// people get breathless but don't pass out.
 pub const SAFE_O2_PA: u32 = 14_000;
+
+/// Breathing out (D79): a person turns about 1 kg of O₂ into CO₂ a day,
+/// which in a 1 m³ tile is about two-thirds of a pascal a second. The sim
+/// works in whole pascals, so you turn 1 Pa of the O₂ on your tile into
+/// CO₂ in each of [`BREATHS_OUT_IN`] seconds out of [`BREATH_CYCLE_S`].
+pub const BREATHS_OUT_IN: u64 = 2;
+/// See [`BREATHS_OUT_IN`].
+pub const BREATH_CYCLE_S: u64 = 3;
 /// How fast breath runs down: each second it falls by the oxygen shortfall
 /// (Pa) divided by this. In vacuum that's 28 a second, so a full meter
 /// lasts about 36 seconds; in thin air it lasts minutes.

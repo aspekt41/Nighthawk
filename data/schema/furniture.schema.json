@@ -101,6 +101,13 @@
           "description": "A sentence or two for look mode.",
           "type": "string"
         },
+        "draws_w": {
+          "description": "The watts it draws from the network of the cable under it: it's a\nmachine, like a heater (D79). Every watt it draws becomes heat in\nthe air of its tile. Optional: 0, it needs no power.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
         "glyph": {
           "description": "The character the map draws on every tile it covers.",
           "type": "string",
@@ -126,6 +133,14 @@
           "description": "How it's shown to the player, like \"stasis chamber\".",
           "type": "string"
         },
+        "priority": {
+          "description": "How much it matters, for a machine: when its network can't power\neverything, the lowest priority switches off first (D78).\nOptional: 5.",
+          "type": "integer",
+          "format": "uint8",
+          "default": 5,
+          "maximum": 255,
+          "minimum": 0
+        },
         "refills_ml_per_s": {
           "description": "If it refills oxygen canisters (like the emergency air line in your\nstasis chamber), how fast, in millilitres a second (decision D69):\nthe first canister inside it that isn't full, on its own or in a\nsuit, and the canister of a sealed suit you wear while you stand\nbeside it. Optional: it refills nothing.",
           "type": "integer",
@@ -137,6 +152,13 @@
           "description": "Whether it revives you: after blacking out, you come to beside the\nfirst piece that does, like your own stasis chamber (decision D63).\nOptional: it doesn't.",
           "type": "boolean",
           "default": false
+        },
+        "scrubs_pa_per_s": {
+          "description": "While it has power, how many pascals of CO₂ in the air of its tile\nit turns back into O₂ each second, like an oxygen scrubber (D79).\nOnly with `draws_w`. Optional: 0.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
         },
         "size": {
           "description": "Its width and height in tiles, from 1 to 4, as it stands unturned:\n`[2, 1]` is two tiles across and one down. Optional: `[1, 1]`.",
@@ -160,6 +182,15 @@
           "format": "uint32",
           "default": 0,
           "minimum": 0
+        },
+        "thermostat_celsius": {
+          "description": "A thermostat: it draws power only while the air of its tile is\ncolder than this, in whole °C, like a heater (D79). Only with\n`draws_w`. Optional: it always draws.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32",
+          "default": null
         },
         "walkable": {
           "description": "You can walk through it, like a chair. Optional: it's in the way.",

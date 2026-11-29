@@ -45,6 +45,17 @@ pub const MIXING_PER_MILLE: u64 = 100;
 /// in for all of that.)
 pub const HULL_LOSS_PER_BILLION: u64 = 4_200;
 
+/// How much a tile's heat (pascals × millikelvin) rises for each joule of
+/// energy put into its air: what a machine's waste heat adds (D78). A
+/// tile's air is 1 m³; at the reference temperature, 20 °C, `p` pascals
+/// of it is `p / (R × 293.15)` moles, which take 20.8 J (air's heat
+/// capacity at constant volume) per mole per kelvin. So one joule warms it
+/// by `R × 293.15 / (20.8 × p)` kelvin, which is `1000 × 8.314 × 293.15 /
+/// 20.8 ≈ 117 176` heat units at any pressure. A 300 W heater warms the
+/// air of its tile at normal pressure by about a third of a degree a
+/// second, before it spreads.
+pub const HEAT_PER_JOULE: u64 = 117_176;
+
 /// The coldest temperature a map may ask for, in °C: just above absolute
 /// zero, and no colder than deep space.
 pub const MIN_CELSIUS: i32 = -270;

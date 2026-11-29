@@ -431,12 +431,10 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
         CableState::Dead => Color::Red,
         CableState::Broken => Color::Magenta,
     };
-    let machine = world
-        .structure_at(pos)
-        .filter(|s| s.supplies_w > 0 || s.draws_w > 0)
-        .map(|s| s.glyph);
+    let machine = machine_glyph(world, pos);
     // A machine browned out on a network that has power is drawn red.
-    let colour = match world.is_unpowered_in(grid, pos) {
+    let browned_out = world.furniture_powered(grid, pos) == Some(false);
+    let colour = match world.is_unpowered_in(grid, pos) || browned_out {
         true => Color::Red,
         false => colour,
     };
@@ -444,6 +442,22 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
     let cable = world.content().cables().get(usize::from(kind))?.glyph;
     let glyph = machine.unwrap_or(cable).to_string();
     Some((glyph, Style::new().fg(colour).add_modifier(Modifier::BOLD)))
+}
+
+/// The glyph of a power machine at `pos`, if there's one: furniture that
+/// draws, stores or supplies power (a heater, a battery bank, a crank), or
+/// else a structure that supplies or draws it (a generator, a lamp).
+fn machine_glyph(world: &World, pos: Pos) -> Option<char> {
+    let kind_here = world.furniture_kind_at(pos);
+    let furniture = kind_here
+        .filter(|k| k.draws_w > 0 || k.stores_kj > 0 || k.crank_w > 0)
+        .map(|k| k.glyph);
+    let structure = || {
+        let here = world.structure_at(pos);
+        let machine = here.filter(|s| s.supplies_w > 0 || s.draws_w > 0);
+        machine.map(|s| s.glyph)
+    };
+    furniture.or_else(structure)
 }
 
 /// How a tile in sight looks: the top item lying on it, an overlay's
@@ -1586,7 +1600,18 @@ fn seen_description(world: &World, at: Pos) -> String {
         )
     });
     let charge = charge_here(world, at);
-    format!("{items}{standing} {inside}{charge}{wiring}{material}")
+    let machine = machine_here(world, at);
+    format!("{items}{machine}{standing} {inside}{charge}{wiring}{material}")
+}
+
+/// For a furniture machine at `at`, like a heater: whether it has power,
+/// first, since the About panel is short (D79). Nothing for anything else.
+fn machine_here(world: &World, at: Pos) -> String {
+    match world.furniture_powered(&world.power_grid(), at) {
+        Some(true) => "It has power. ".into(),
+        Some(false) => "It has no power. ".into(),
+        None => String::new(),
+    }
 }
 
 /// For a battery bank at `at`: "It holds 18 of 240 kJ. " Nothing for
@@ -3691,6 +3716,37 @@ mod tests {
         });
         assert!(screen.contains("[power: green on, yellow battery, red off]"));
         assert_eq!(cable_here(&world, Pos::new(2, 1, 0)), None);
+    }
+
+    #[test]
+    fn a_browned_out_heater_is_drawn_red_and_look_mode_says_it_has_no_power() {
+        let rows = ["#GE#l#", "#HS@.#", "######"];
+        let json = format!(
+            r##"{{ "id": "h", "name": "H",
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                              "G": "emergency_generator", "l": "circuit_light",
+                              "E": "emergency_light",
+                              "H": {{ "structure": "deck_plating", "furniture": "space_heater" }},
+                              "S": {{ "structure": "deck_plating", "furniture": "oxygen_scrubber" }} }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "temperature": 10,
+                              "wiring": [" =  =", " ===="] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let (heater, scrubber) = (Pos::new(1, 1, 0), Pos::new(2, 1, 0));
+        let power = Some(Overlay::Power);
+        let drawn = glyph_at(&world, heater, power);
+        assert_eq!((drawn.0.as_str(), drawn.1.fg), ("Ħ", Some(Color::Red)));
+        let drawn = glyph_at(&world, scrubber, power);
+        assert_eq!(
+            (drawn.0.as_str(), drawn.1.fg),
+            ("Θ", Some(Color::LightGreen))
+        );
+        assert!(seen_description(&world, heater).starts_with("It has no power. "));
+        assert!(seen_description(&world, scrubber).starts_with("It has power. "));
+        assert_eq!(machine_here(&world, Pos::new(4, 1, 0)), "");
     }
 
     #[test]

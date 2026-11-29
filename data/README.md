@@ -213,6 +213,10 @@ tile, and it's still one thing: a stasis chamber is two tiles long.
 | `crafting_speed_percent` | Optional. It's a workbench: while it's within reach (beside you), crafts go at this percentage of their normal speed, 101 to 1000, like the ship's workbench (200, so every craft takes half its time, rounded up). The best one in reach counts; they don't add up. The shorter time is also how long a powered tool works, and so the charge it draws. Left out, it doesn't help. |
 | `stores_kj`, `battery_w` | Optional, both or neither. It's a battery bank (D78): it stores up to `stores_kj` kJ, charging from a surplus on the network of the cable under it and covering a shortfall, at up to `battery_w` watts either way. Look mode says how much it holds. |
 | `crank_w` | Optional. It's a hand crank: the `crank` action works it, putting this many watts into its network while it lasts (the shipped one gives 75 W, about what a person can keep up). |
+| `draws_w` | Optional. It's a machine (D79): it draws this many watts from the network of the cable under it, and every watt it draws ends up as heat in the air of its tile, so a heater is a machine that's all heat. Look mode says whether it has power. |
+| `priority` | Optional, for a machine: when its network can't power everything, the lowest priority switches off first. Default 5; the shipped heater is 4 and the scrubber 7. |
+| `scrubs_pa_per_s` | Optional, with `draws_w`. While it has power, it turns this many pascals of CO₂ in the air of its tile back into O₂ each second, like the oxygen scrubber (2). You breathe out about two-thirds of a pascal of CO₂ a second into the air of your tile. |
+| `thermostat_celsius` | Optional, with `draws_w`. It draws power only while the air of its tile is colder than this (whole °C), like the heater (20). Idling, it still counts as having power. |
 | `refills_ml_per_s` | Optional. It refills oxygen canisters at this many millilitres a second, like your stasis chamber's emergency oxygen line (20): each second, the first canister inside it that isn't full (on its own or in a suit), and the canister of a sealed suit you wear while you stand beside it. Left out, it refills nothing. |
 
 A game may have no furniture at all; the folder must still exist.
@@ -358,7 +362,9 @@ structures (and a hand crank's `crank_w` while it's worked) against the
 shortfall comes out of them, each at up to its `battery_w`. If that's
 still not enough, machines switch off, the lowest `priority` first, until
 what's left fits (a brown-out, logged as "Not enough power"). A furniture
-machine is on the network of the first of its tiles with cable. Mending,
+machine is on the network of the first of its tiles with cable. Every
+watt a machine draws warms the air of its tile, or for one set into a
+wall, the air beside it (D79). Mending,
 switching and taking up cable are recipes with `cable` (see
 `recipes/wiring.json`); laying it and building a switch are constructions
 with `cable`.
