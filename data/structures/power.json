@@ -37,7 +37,8 @@
       "glyph": "≡",
       "material": "steel",
       "colour": "cyan",
-      "draws_w": 5
+      "draws_w": 5,
+      "priority": 9
     }
   ]
 }

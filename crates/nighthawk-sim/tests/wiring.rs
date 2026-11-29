@@ -103,7 +103,10 @@ fn a_switch_cuts_the_light_off_and_back_on() {
         at: switch,
         action: flip,
     });
-    assert!(events.contains(&Event::PoweredDown { lights: 1 }));
+    assert!(events.contains(&Event::PoweredDown {
+        lights: 1,
+        short: false
+    }));
     assert!(world.is_unpowered(LIGHT));
     let events = world.apply(Command::Interact {
         at: switch,
@@ -138,7 +141,10 @@ fn cable_laid_through_a_wall_joins_the_light_and_taking_it_up_gives_it_back() {
         at: gap,
         action: dismantle,
     });
-    assert!(events.contains(&Event::PoweredDown { lights: 1 }));
+    assert!(events.contains(&Event::PoweredDown {
+        lights: 1,
+        short: false
+    }));
     assert_eq!(world.map().cable_at(gap), None);
     assert!(events.iter().any(|e| matches!(e, Event::Fell(_))));
 }

@@ -82,6 +82,33 @@
         { "item": "fasteners", "count": 2 }
       ],
       "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "battery_bank",
+      "furniture": "battery_bank",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "makeshift_cell", "count": 4 },
+        { "item": "metal_plate", "count": 1 },
+        { "item": "insulated_cable", "count": 2 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "SCREW": 1, "WRENCH": 1 }
+    },
+    {
+      "id": "hand_crank",
+      "furniture": "hand_crank",
+      "on": ["deck_plating"],
+      "seconds": 1200,
+      "uses": [
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "wire", "count": 6 },
+        { "item": "metal_plate", "count": 1 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "insulated_cable", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1, "HAMMER": 1 }
     }
   ]
 }

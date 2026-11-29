@@ -85,6 +85,20 @@ pub struct FurnitureType {
     /// Optional: it doesn't help.
     #[serde(default)]
     pub crafting_speed_percent: u32,
+    /// If it's a battery bank (D78), how much it stores, in kJ: it charges
+    /// from a surplus on the network of the cable under it and covers a
+    /// shortfall. Only with `battery_w`. Optional: it stores nothing.
+    #[serde(default)]
+    pub stores_kj: u32,
+    /// How fast a battery bank charges or discharges, in watts at most.
+    /// Only with `stores_kj`. Optional: 0.
+    #[serde(default)]
+    pub battery_w: u32,
+    /// If it's a hand crank (D78), the watts it puts into the network of
+    /// the cable under it while someone cranks it (the `crank` effect).
+    /// Optional: it isn't one.
+    #[serde(default)]
+    pub crank_w: u32,
 }
 
 /// The most a workbench may speed crafts up, as a percentage: ten times.
@@ -116,7 +130,15 @@ impl FurnitureType {
             .u64(u64::from(self.charges_w))
             .u8(u8::from(self.revives))
             .u64(u64::from(self.refills_ml_per_s))
-            .u64(u64::from(self.crafting_speed_percent));
+            .u64(u64::from(self.crafting_speed_percent))
+            .u64(u64::from(self.stores_kj))
+            .u64(u64::from(self.battery_w))
+            .u64(u64::from(self.crank_w));
+    }
+
+    /// How much it stores, in joules: 0 unless it's a battery bank.
+    pub fn capacity_j(&self) -> u64 {
+        u64::from(self.stores_kj) * 1000
     }
 }
 
@@ -178,6 +200,10 @@ pub enum FurnitureError {
     BadCraftingSpeed {
         furniture: String,
     },
+    /// A battery with a capacity and no rate, or a rate and no capacity.
+    HalfABattery {
+        furniture: String,
+    },
 }
 
 impl fmt::Display for FurnitureError {
@@ -209,6 +235,10 @@ impl fmt::Display for FurnitureError {
                 f,
                 "furniture {furniture:?} needs a crafting_speed_percent from 101 to \
                  {MAX_CRAFTING_SPEED_PERCENT}, or none"
+            ),
+            FurnitureError::HalfABattery { furniture } => write!(
+                f,
+                "furniture {furniture:?} is a battery, so it needs both stores_kj and battery_w"
             ),
         }
     }
@@ -271,7 +301,18 @@ fn check_one(kind: &FurnitureType, materials: &Materials) -> Result<(), Furnitur
             furniture: kind.id.clone(),
         });
     }
-    check_crafting_speed(kind)
+    // `and_then` runs the second check only if the first passed.
+    check_battery(kind).and_then(|()| check_crafting_speed(kind))
+}
+
+/// A battery needs both a capacity and a rate, or neither.
+fn check_battery(kind: &FurnitureType) -> Result<(), FurnitureError> {
+    match (kind.stores_kj > 0) == (kind.battery_w > 0) {
+        true => Ok(()),
+        false => Err(FurnitureError::HalfABattery {
+            furniture: kind.id.clone(),
+        }),
+    }
 }
 
 /// A workbench must speed crafts up (0 means it isn't one), and by no
@@ -300,6 +341,8 @@ pub struct Piece {
     pub turned: bool,
     /// What's inside it, if it's a container.
     pub contents: Vec<Item>,
+    /// The energy it holds, in joules, if it's a battery bank (D78).
+    pub stored_j: u64,
 }
 
 impl Piece {
@@ -320,6 +363,7 @@ impl Piece {
             .i32(self.at.y)
             .i32(self.at.z)
             .u8(u8::from(self.turned))
+            .u64(self.stored_j)
             .u64(self.contents.len() as u64);
         for item in &self.contents {
             item.hash_into(h);
@@ -474,6 +518,12 @@ impl Furnishings {
                     kind.name, piece.at
                 ));
             }
+            if piece.stored_j > kind.capacity_j() {
+                return Err(format!(
+                    "the {} at {:?} holds more charge than it can",
+                    kind.name, piece.at
+                ));
+            }
             claim(map, piece, kind, &mut covered)?;
         }
         Ok(())
@@ -516,7 +566,11 @@ pub(crate) mod tests {
               "glyph": "0", "material": "steel", "holds_ml": 1000, "charges_w": 100,
               "refills_ml_per_s": 100 },
             { "id": "pod", "name": "pod", "description": "A pod.",
-              "glyph": "0", "material": "steel", "size": [2, 1], "revives": true }
+              "glyph": "0", "material": "steel", "size": [2, 1], "revives": true },
+            { "id": "battery", "name": "battery", "description": "A battery.",
+              "glyph": "B", "material": "steel", "stores_kj": 1, "battery_w": 50 },
+            { "id": "crank", "name": "crank", "description": "A crank.",
+              "glyph": "K", "material": "steel", "crank_w": 20 }
         ] }"#
             .into()
     }
@@ -536,7 +590,10 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads_with_defaults_filled_in() {
         let all = test_furniture();
-        assert_eq!(all.list().len(), 6);
+        assert_eq!(all.list().len(), 8);
+        let battery = &all.list()[6];
+        assert_eq!((battery.capacity_j(), battery.battery_w), (1000, 50));
+        assert_eq!(all.list()[7].crank_w, 20);
         assert_eq!(all.index_of("bench"), Some(1));
         assert_eq!(all.index_of("sofa"), None);
         let crate_ = &all.list()[0];
@@ -571,6 +628,7 @@ pub(crate) mod tests {
             at: Pos::new(3, 4, 1),
             turned: false,
             contents: Vec::new(),
+            stored_j: 0,
         };
         let tiles: Vec<Pos> = along.tiles(bench).collect();
         assert_eq!(tiles, [Pos::new(3, 4, 1), Pos::new(4, 4, 1)]);
@@ -610,6 +668,17 @@ pub(crate) mod tests {
             error_of(&charges_nothing),
             "furniture \"dock\" charges cells, so it needs a holds_ml to put them in"
         );
+    }
+
+    #[test]
+    fn a_battery_needs_both_a_capacity_and_a_rate() {
+        for half in [r#""stores_kj": 1"#, r#""battery_w": 50"#] {
+            let odd = test_furniture_json().replace(r#""stores_kj": 1, "battery_w": 50"#, half);
+            assert_eq!(
+                error_of(&odd),
+                "furniture \"battery\" is a battery, so it needs both stores_kj and battery_w"
+            );
+        }
     }
 
     #[test]
@@ -679,6 +748,7 @@ pub(crate) mod tests {
             material: 0,
             at: Pos::new(x, 1, 0),
             turned,
+            stored_j: 0,
             contents: Vec::new(),
         };
         let pieces = vec![bench(1, false), bench(4, true)];

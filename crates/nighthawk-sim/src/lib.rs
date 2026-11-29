@@ -89,8 +89,8 @@ pub use structure::{Structure, StructureError};
 pub use suit::{CanisterType, MAX_CANISTER_ML, SuitAir, SuitAirLevel};
 pub use wiring::{CableError, CableType, NO_NETWORK};
 pub use world::{
-    CLIMB_SECONDS, CableState, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS, Dress, Event, Gear,
-    ItemAt, POCKET_SECONDS, PUT_ON_SECONDS, Place, PowerAct, PowerGrid, REACH, RELOAD_SECONDS,
-    STEP_SECONDS, STORE_SECONDS, SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS, UNLOAD_SECONDS,
-    WAIT_SECONDS, WAKE_SECONDS, World,
+    Budget, CLIMB_SECONDS, CableState, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS, Dress, Event,
+    Gear, ItemAt, POCKET_SECONDS, PUT_ON_SECONDS, Place, PowerAct, PowerGrid, REACH,
+    RELOAD_SECONDS, STEP_SECONDS, STORE_SECONDS, SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS,
+    UNLOAD_SECONDS, WAIT_SECONDS, WAKE_SECONDS, World,
 };

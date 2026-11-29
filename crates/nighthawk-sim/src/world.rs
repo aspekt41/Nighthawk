@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 mod build;
 mod grid;
 
-pub use grid::{CableState, PowerGrid};
+pub use grid::{Budget, CableState, PowerGrid};
 
 use crate::action::Effect;
 use crate::airlock;
@@ -307,9 +307,17 @@ pub enum Event {
         lights: u16,
     },
     /// Machines that had power have lost it, `lights` of them lights that
-    /// have gone dark: a switch was turned off, or a cable taken up.
+    /// have gone dark: a switch was turned off, a cable taken up, or the
+    /// batteries ran flat. `short` if it's a brown-out: their network
+    /// still has supply or charge, just not enough for them (D78).
     PoweredDown {
         lights: u16,
+        short: bool,
+    },
+    /// The player worked the hand crank at `at` for `seconds` (D78).
+    Cranked {
+        at: Pos,
+        seconds: u32,
     },
     /// The open airlock door at `at` shut by itself before its partner
     /// opened: the airlock cycled (D69).
@@ -501,6 +509,12 @@ pub struct World {
     /// Whether a sealed suit the player wears fed them in the last second
     /// (D67), so the log can say when it seals and when it opens.
     suit_sealed: bool,
+    /// The piece of furniture (a hand crank) the player is working, while
+    /// a crank action's time passes (D78). It's only ever set inside one
+    /// command, so it's never saved (`skip`) and always `None` between
+    /// commands.
+    #[serde(skip)]
+    cranking: Option<usize>,
 }
 
 impl World {
@@ -528,6 +542,7 @@ impl World {
             view,
             carried_kinds: Vec::new(),
             suit_sealed: false,
+            cranking: None,
         };
         world.remember_carried();
         world.refresh_view();
@@ -1121,6 +1136,7 @@ impl World {
             Effect::Recipe => self.follow_recipe(at, action),
             Effect::PickUp => self.pick_up(at, seconds),
             Effect::TakeOut => self.take_out(at, seconds),
+            Effect::Crank => self.crank(at, seconds),
         }
     }
 
@@ -1976,6 +1992,7 @@ impl World {
             self.breathe(events);
             self.keep_warm(events);
             self.run_power(events);
+            self.run_grid();
             if !self.is_conscious() {
                 return;
             }
@@ -2654,6 +2671,7 @@ mod tests {
             material: 0,
             turned: false,
             contents: Vec::new(),
+            stored_j: 0,
         };
         world.furniture = Furnishings::new(vec![piece], &world.map, world.content.furniture());
         assert_eq!(

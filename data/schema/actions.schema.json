@@ -126,6 +126,11 @@
           "description": "Take out what's inside the furniture there, like a locker's\ncontents.",
           "type": "string",
           "const": "take_out"
+        },
+        {
+          "description": "Work the hand crank there for the action's `seconds`, putting its\nwatts into the network of the cable under it (D78).",
+          "type": "string",
+          "const": "crank"
         }
       ]
     }

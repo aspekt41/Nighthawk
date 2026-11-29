@@ -137,6 +137,7 @@ impl World {
             at,
             turned: false,
             contents: Vec::new(),
+            stored_j: 0,
         };
         Some((kind, piece))
     }

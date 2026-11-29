@@ -83,11 +83,21 @@ pub struct Structure {
     /// Optional: 0, it needs no power.
     #[serde(default)]
     pub draws_w: u32,
+    /// How much it matters, for a machine that draws power: when its
+    /// network can't power everything, machines with the lowest priority
+    /// switch off first (a brown-out, D78). Optional: 5.
+    #[serde(default = "middling")]
+    pub priority: u8,
     /// What look mode says about it while it has no power, in place of
     /// `description` (a dark lamp, a readout showing a fault). Only with
     /// `draws_w`. Optional: the description always.
     #[serde(default)]
     pub unpowered_description: Option<String>,
+}
+
+/// The default `priority`. Serde's `default = "..."` names a function.
+fn middling() -> u8 {
+    5
 }
 
 impl Structure {
@@ -117,6 +127,7 @@ impl Structure {
         // An empty string stands for "none": no real description is empty.
         h.u64(u64::from(self.supplies_w))
             .u64(u64::from(self.draws_w))
+            .u8(self.priority)
             .str(self.unpowered_description.as_deref().unwrap_or(""));
     }
 }
@@ -545,8 +556,9 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_structures().list()[4].clone();
-        let changes: [fn(&mut Structure); 13] = [
+        let changes: [fn(&mut Structure); 14] = [
             |s| s.supplies_w += 1,
+            |s| s.priority += 1,
             |s| s.draws_w += 1,
             |s| s.unpowered_description = Some("Dark.".into()),
             |s| s.interlock_tiles = Some(0),

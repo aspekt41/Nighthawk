@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 32;
+pub const SAVE_VERSION: u32 = 33;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -126,8 +126,8 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        // Version 32 (D77) renamed structures' power fields and added
-        // cable, so older saves no longer fit.
+        // Version 33 (D78) gave batteries a charge and structures a
+        // priority, so older saves no longer fit.
         Some(SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
@@ -191,13 +191,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 32"#));
+        assert!(text.contains(r#""version": 33"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 32,
+  "version": 33,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -318,6 +318,7 @@ mod tests {
           "interlock_tiles": null,
           "supplies_w": 0,
           "draws_w": 0,
+          "priority": 5,
           "unpowered_description": null
         }
       ],
@@ -460,20 +461,20 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 32,", "");
+        let text = save_with("\"version\": 33,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
     #[test]
     fn saves_from_other_versions_are_rejected_clearly() {
-        // A save from before the ship's wiring: exactly what an old save
+        // A save from before batteries: exactly what an old save
         // file on disk looks like after this build is installed.
-        let text = save_with(r#""version": 32"#, r#""version": 31"#);
+        let text = save_with(r#""version": 33"#, r#""version": 32"#);
         let err = load_from_str(&text).unwrap_err();
-        assert!(matches!(err, SaveError::UnsupportedVersion { found: 31 }));
+        assert!(matches!(err, SaveError::UnsupportedVersion { found: 32 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 31, but this build reads only version 32"
+            "save file is version 32, but this build reads only version 33"
         );
     }
 

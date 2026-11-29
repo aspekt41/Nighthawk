@@ -100,7 +100,7 @@ usually following a recipe (below). The menu lists actions in file order.
 | `on_own_tile` | Optional. It can be done to the tile you stand on (picking up). Otherwise you're told to step out first. |
 | `clear_of_items` | Optional. Items lying on the tile block it (they'd end up inside a repair). |
 | `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` or `SAW 2` to cut). A material that lists none can't have it done at all. |
-| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) |
+| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) Or `crank`: work the hand crank there (furniture with `crank_w`) for the action's `seconds`, its watts going into its network every second. |
 | `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe. |
 | `done` | Only for recipe actions, and required: the log line when it's done. `{was}` is the structure's name before, `{now}` after: "You cut through the {was}." |
 | `on_bump` | Optional. Walking into a solid tile does this action, if it can be done there (walking into a shut door opens it). |
@@ -176,8 +176,9 @@ other change.
 | `see_through` | Optional. You can see through it though it's solid, like a window. Left out, solid structures block sight. Walkable structures never block it, so it's for solid ones only. |
 | `light` | Optional. It gives light, reaching this many tiles (1 to 20) in a circle, with walls casting shadows; the emergency lights reach 10. Without light the ship is dark: you see only the tiles right around you. A light set into a wall shines out of every side of it. |
 | `interlock_tiles` | Optional, solid structures only. A pressure door's breach interlock: it won't open while the space on one side is venting to space and the space on another side holds more than this many tiles of air, so only a small sealed airlock can open onto a breach. An airlock cycles: if the door is held only because another open door in the spaces on either side of it could shut (some recipe turns it into a door with `interlock_tiles`, and nothing is in its way), opening this one shuts that one first, by its own closing recipe. Look mode shows such a door's gauges, the air on each side. The airlock doors use 4. |
-| `supplies_w` | Optional. The watts it puts into the network of the cable run through its tile, while it stands: it's a running power source, like a working generator (the emergency generator gives 400). Until M3.3 sets watts against draw, any supply at all makes its network live. See [Cables](#cables-cablesjson). |
-| `draws_w` | Optional. The watts it draws from the network of the cable through its tile: it needs power. Its `light` shines only while that network is live, and it's drawn dark grey while it isn't. A structure can't both supply and draw. |
+| `supplies_w` | Optional. The watts it puts into the network of the cable run through its tile, while it stands: it's a running power source, like a working generator (the emergency generator gives 400). See [Cables](#cables-cablesjson). |
+| `draws_w` | Optional. The watts it draws from the network of the cable through its tile: it needs power. Its `light` shines only while it has power, and it's drawn dark grey while it hasn't. A structure can't both supply and draw. |
+| `priority` | Optional, for a structure that draws power: when its network can't power everything, the lowest priority switches off first (a brown-out). Default 5; the power readout is 9. |
 | `unpowered_description` | Optional, only with `draws_w`. What look mode says about it while it has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
 | `material` | The material it's made of, unless a map legend says otherwise. |
 | `colour` | Optional. Draw it in this colour (same names as materials). Otherwise ladders are cyan, leaks red (bold from 100 cm²), floor dark grey, and solid structures their material's colour. Doors are `light_red`; a damaged door is `red`. |
@@ -210,6 +211,8 @@ tile, and it's still one thing: a stasis chamber is two tiles long.
 | `charges_w` | Optional. It charges power cells put in it at this many watts, like the charging port in your own stasis chamber (100 W): each second, the first cell inside that isn't full, on its own or in something that runs on one, gains that many joules. Needs `holds_ml`. Left out, it charges nothing. |
 | `revives` | Optional. It's a lifepod, like your own stasis chamber: after blacking out you come to on the first free tile around the first piece that does, and while you stand beside one its emergency air and heat keep your breath and warmth from falling (decisions D15, D63). Left out, it doesn't. |
 | `crafting_speed_percent` | Optional. It's a workbench: while it's within reach (beside you), crafts go at this percentage of their normal speed, 101 to 1000, like the ship's workbench (200, so every craft takes half its time, rounded up). The best one in reach counts; they don't add up. The shorter time is also how long a powered tool works, and so the charge it draws. Left out, it doesn't help. |
+| `stores_kj`, `battery_w` | Optional, both or neither. It's a battery bank (D78): it stores up to `stores_kj` kJ, charging from a surplus on the network of the cable under it and covering a shortfall, at up to `battery_w` watts either way. Look mode says how much it holds. |
+| `crank_w` | Optional. It's a hand crank: the `crank` action works it, putting this many watts into its network while it lasts (the shipped one gives 75 W, about what a person can keep up). |
 | `refills_ml_per_s` | Optional. It refills oxygen canisters at this many millilitres a second, like your stasis chamber's emergency oxygen line (20): each second, the first canister inside it that isn't full (on its own or in a suit), and the canister of a sealed suit you wear while you stand beside it. Left out, it refills nothing. |
 
 A game may have no furniture at all; the folder must still exist.
@@ -327,8 +330,9 @@ already have dismantling recipes.
 Kinds of cable for the ship's hidden wiring (D76): what each tile's cable
 is, laid by maps (`decks[].wiring`), constructions and recipes. Cable runs
 under floors and inside walls, one per tile, and isn't drawn on the map;
-the power overlay (`P`) shows it, green where it's live, red where it's
-dead and magenta where it carries nothing.
+the power overlay (`P`) shows it, green where it's live, yellow where
+batteries are keeping it going, red where it's dead and magenta where it
+carries nothing.
 
 ```json
 { "cables": [
@@ -347,9 +351,14 @@ dead and magenta where it carries nothing.
 | `conducts` | Optional, default `true`. Whether power passes along it. A burnt-out cable or a switch that's off doesn't, and so splits the network. |
 
 A **network** is a connected run of conducting cable: each cable joins the
-cables on the four tiles beside it, on the same deck. A structure with
-`supplies_w` on a network makes it live; a structure with `draws_w` has
-power while the cable through its tile is on a live network. Mending,
+cables on the four tiles beside it, on the same deck. Every second, each
+network sets watts against watts (D78): the `supplies_w` of its
+structures (and a hand crank's `crank_w` while it's worked) against the
+`draws_w` of its machines. A surplus charges its battery banks; a
+shortfall comes out of them, each at up to its `battery_w`. If that's
+still not enough, machines switch off, the lowest `priority` first, until
+what's left fits (a brown-out, logged as "Not enough power"). A furniture
+machine is on the network of the first of its tiles with cable. Mending,
 switching and taking up cable are recipes with `cable` (see
 `recipes/wiring.json`); laying it and building a switch are constructions
 with `cable`.

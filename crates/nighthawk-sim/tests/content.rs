@@ -380,11 +380,14 @@ fn bones_and_torn_padding_lie_about_the_stasis_bay() {
 }
 
 #[test]
-fn every_kind_of_furniture_is_somewhere_in_the_ship() {
+fn every_kind_of_furniture_is_somewhere_in_the_ship_or_can_be_built() {
     let world = common::start_world(1);
+    let built = world.content().constructions().iter();
+    let buildable: Vec<&str> = built.filter_map(|c| c.furniture.as_deref()).collect();
     for (kind, furniture) in (0..).zip(world.content().furniture()) {
         let placed = world.furniture().iter().any(|p| p.kind == kind);
-        assert!(placed, "no {} anywhere", furniture.id);
+        let can_build = buildable.contains(&furniture.id.as_str());
+        assert!(placed || can_build, "no {} anywhere", furniture.id);
     }
     let crew = world.furniture().iter().filter(|p| p.at.z == 1).count();
     assert!(crew >= 20, "the crew deck is furnished: {crew} pieces");
@@ -541,9 +544,10 @@ fn every_kind_of_furniture_can_be_smashed_or_dismantled_with_a_tool() {
                 .unwrap_or_else(|| panic!("no {action} recipe for {}", furniture.id))
         };
         assert!(recipe("smash").needs.is_empty(), "smashing needs no tool");
-        // Bunks, lockers and the workbench are bolted to the deck; the
-        // rest are screwed together.
-        let bolted = ["bunk", "locker", "workbench"].contains(&furniture.id.as_str());
+        // Bunks, lockers, the workbench and the hand crank are bolted to
+        // the deck; the rest are screwed together.
+        let bolted = ["bunk", "locker", "workbench", "hand_crank"];
+        let bolted = bolted.contains(&furniture.id.as_str());
         let tool = if bolted { "WRENCH" } else { "SCREW" };
         let needs: Vec<(&str, u8)> = recipe("dismantle")
             .needs

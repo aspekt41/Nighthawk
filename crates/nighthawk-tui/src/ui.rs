@@ -56,7 +56,7 @@ impl Overlay {
         match self {
             Overlay::Air => " [air overlay, red: venting]",
             Overlay::Heat => " [heat overlay]",
-            Overlay::Power => " [power: green live, red dead, magenta cut]",
+            Overlay::Power => " [power: green on, yellow battery, red off]",
         }
     }
 }
@@ -427,6 +427,7 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
     let state = world.cable_state(grid, pos)?;
     let colour = match state {
         CableState::Live => Color::LightGreen,
+        CableState::OnBatteries => Color::Yellow,
         CableState::Dead => Color::Red,
         CableState::Broken => Color::Magenta,
     };
@@ -434,6 +435,11 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
         .structure_at(pos)
         .filter(|s| s.supplies_w > 0 || s.draws_w > 0)
         .map(|s| s.glyph);
+    // A machine browned out on a network that has power is drawn red.
+    let colour = match world.is_unpowered_in(grid, pos) {
+        true => Color::Red,
+        false => colour,
+    };
     let kind = world.map().cable_at(pos)?;
     let cable = world.content().cables().get(usize::from(kind))?.glyph;
     let glyph = machine.unwrap_or(cable).to_string();
@@ -1570,10 +1576,53 @@ fn seen_description(world: &World, at: Pos) -> String {
         .map_or(String::new(), |m| format!("{}: {}", m.name, m.description));
     let items = items_here(world, at);
     let inside = inside_here(world, at);
+    // What matters most comes first: the About panel has only a few
+    // lines, so the network's budget goes before the cable's description.
+    let budget = budget_here(world, at);
     let wiring = cable_here(world, at).map_or(String::new(), |(kind, state)| {
-        format!("Wiring: {} ({state}). {} ", kind.name, kind.description)
+        format!(
+            "Wiring: {} ({state}). {budget}{} ",
+            kind.name, kind.description
+        )
     });
-    format!("{items}{standing} {inside}{wiring}{material}")
+    let charge = charge_here(world, at);
+    format!("{items}{standing} {inside}{charge}{wiring}{material}")
+}
+
+/// For a battery bank at `at`: "It holds 18 of 240 kJ. " Nothing for
+/// anything else (D78).
+fn charge_here(world: &World, at: Pos) -> String {
+    let capacity = world.furniture_kind_at(at).map_or(0, |k| k.capacity_j());
+    match (capacity, world.furniture_at(at)) {
+        (1.., Some(piece)) => format!(
+            "It holds {} of {} kJ. ",
+            piece.stored_j / 1000,
+            capacity / 1000
+        ),
+        _ => String::new(),
+    }
+}
+
+/// For a tile whose cable is on a network: what the network supplies,
+/// draws and stores. "Its network: 20 of 400 W used, 400 W supplied,
+/// batteries 18 of 240 kJ. " (D78).
+fn budget_here(world: &World, at: Pos) -> String {
+    let grid = world.power_grid();
+    let Some(budget) = world.network_budget(&grid, at) else {
+        return String::new();
+    };
+    let batteries = match budget.capacity_j {
+        0 => String::new(),
+        capacity => format!(
+            ", batteries {} of {} kJ",
+            budget.stored_j / 1000,
+            capacity / 1000
+        ),
+    };
+    format!(
+        "Its network: {} of {} W wanted has power, {} W supplied{batteries}. ",
+        budget.used_w, budget.demand_w, budget.supply_w
+    )
 }
 
 /// The kind of cable run through the tile at `at`, if any, and what it's
@@ -1584,6 +1633,7 @@ fn cable_here(world: &World, at: Pos) -> Option<(&CableType, &'static str)> {
     let cable = world.content().cables().get(usize::from(kind))?;
     let state = match world.cable_state(&world.power_grid(), at)? {
         CableState::Live => "live",
+        CableState::OnBatteries => "on batteries",
         CableState::Dead => "dead",
         CableState::Broken => "cut",
     };
@@ -3639,8 +3689,44 @@ mod tests {
             };
             render_game(&world, &[], view, f)
         });
-        assert!(screen.contains("[power: green live, red dead, magenta cut]"));
+        assert!(screen.contains("[power: green on, yellow battery, red off]"));
         assert_eq!(cable_here(&world, Pos::new(2, 1, 0)), None);
+    }
+
+    #[test]
+    fn a_light_kept_going_by_a_battery_bank_is_drawn_yellow_and_look_mode_says_so() {
+        let rows = ["#E##l#", "#BK@.#", "######"];
+        let json = format!(
+            r##"{{ "id": "w", "name": "W",
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                              "E": "emergency_light", "l": "circuit_light",
+                              "B": {{ "structure": "deck_plating", "furniture": "battery_bank" }},
+                              "K": {{ "structure": "deck_plating", "furniture": "hand_crank" }} }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "wiring": ["    =", " ====", ""] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let crank = number(&world, "crank");
+        world.apply(Command::Interact {
+            at: Pos::new(2, 1, 0),
+            action: crank,
+        });
+        let light = Pos::new(4, 0, 0);
+        let drawn = glyph_at(&world, light, Some(Overlay::Power));
+        assert_eq!((drawn.0.as_str(), drawn.1.fg), ("¤", Some(Color::Yellow)));
+        let bank = seen_description(&world, Pos::new(1, 1, 0));
+        assert!(bank.contains("It holds 18 of 240 kJ."), "{bank}");
+        let lamp = seen_description(&world, light);
+        assert!(lamp.contains("(on batteries)"), "{lamp}");
+        assert!(
+            lamp.contains(
+                "Its network: 15 of 15 W wanted has power, 0 W supplied, batteries 18 of 240 kJ."
+            ),
+            "{lamp}"
+        );
+        assert_eq!(charge_here(&world, light), "", "only batteries hold charge");
     }
 
     #[test]

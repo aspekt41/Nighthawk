@@ -651,7 +651,7 @@ mod tests {
         let keys: Vec<char> = actions.iter().map(|a| a.key).collect();
         assert_eq!(
             keys,
-            vec!['o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w', 'f']
+            vec!['o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w', 'f', 'm']
         );
         assert_eq!(check_action_keys(&actions), Ok(()));
     }

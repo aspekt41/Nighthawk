@@ -1,0 +1,24 @@
+{
+  "$schema": "../schema/furniture.schema.json",
+  "furniture": [
+    {
+      "id": "battery_bank",
+      "name": "battery bank",
+      "description": "A rack of makeshift cells wired in parallel and bolted to a plate, with a charge meter and a fat cable to the deck. It stores power from a surplus on its network and gives it back when the network runs short.",
+      "glyph": "▤",
+      "material": "steel",
+      "colour": "yellow",
+      "stores_kj": 240,
+      "battery_w": 300
+    },
+    {
+      "id": "hand_crank",
+      "name": "hand crank",
+      "description": "A geared crank turning a coil of wound wire: a dynamo you work by hand. Cranking it puts about as much into its network as a person can keep up, enough to charge a battery bank slowly.",
+      "glyph": "φ",
+      "material": "steel",
+      "colour": "cyan",
+      "crank_w": 75
+    }
+  ]
+}

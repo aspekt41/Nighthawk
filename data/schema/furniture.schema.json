@@ -52,6 +52,13 @@
       "description": "One kind of furniture.",
       "type": "object",
       "properties": {
+        "battery_w": {
+          "description": "How fast a battery bank charges or discharges, in watts at most.\nOnly with `stores_kj`. Optional: 0.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
         "blocks_sight": {
           "description": "It's tall enough to hide what's behind it, like a locker.\nOptional: you can see over it.",
           "type": "boolean",
@@ -78,6 +85,13 @@
         },
         "crafting_speed_percent": {
           "description": "If it's a workbench, how fast crafts go while it's within reach,\nas a percentage of their normal speed (decision D71): 200 makes\nthem twice as fast, so they take half the time. From 101 to 1000.\nOptional: it doesn't help.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "crank_w": {
+          "description": "If it's a hand crank (D78), the watts it puts into the network of\nthe cable under it while someone cranks it (the `crank` effect).\nOptional: it isn't one.",
           "type": "integer",
           "format": "uint32",
           "default": 0,
@@ -139,6 +153,13 @@
           },
           "maxItems": 2,
           "minItems": 2
+        },
+        "stores_kj": {
+          "description": "If it's a battery bank (D78), how much it stores, in kJ: it charges\nfrom a surplus on the network of the cable under it and covers a\nshortfall. Only with `battery_w`. Optional: it stores nothing.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
         },
         "walkable": {
           "description": "You can walk through it, like a chair. Optional: it's in the way.",

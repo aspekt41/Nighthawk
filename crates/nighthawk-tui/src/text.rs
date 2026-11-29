@@ -238,17 +238,31 @@ fn grid_text(world: Option<&World>, event: Event) -> Option<String> {
             1 => "Power comes on: 1 light comes on.".into(),
             n => format!("Power comes on: {n} lights come on."),
         },
-        Event::PoweredDown { lights } => match lights {
-            0 => "The power goes off.".into(),
-            1 => "The power goes off: 1 light goes dark.".into(),
-            n => format!("The power goes off: {n} lights go dark."),
-        },
+        Event::PoweredDown { lights, short } => powered_down_text(lights, short),
+        Event::Cranked { seconds, .. } => {
+            format!("You work the crank for {}.", minutes_seconds(seconds))
+        }
         Event::Rewired { at, action, was } => match world {
             Some(world) => rewired_text(world, at, action, was),
             None => "Done.".into(),
         },
         _ => return None,
     })
+}
+
+/// "The power goes off: 1 light goes dark.", or for a brown-out (D78),
+/// when the network still has power but not enough for everything on it,
+/// "Not enough power: 1 light goes dark."
+fn powered_down_text(lights: u16, short: bool) -> String {
+    let why = match short {
+        true => "Not enough power",
+        false => "The power goes off",
+    };
+    match lights {
+        0 => format!("{why}: machines switch off."),
+        1 => format!("{why}: 1 light goes dark."),
+        n => format!("{why}: {n} lights go dark."),
+    }
 }
 
 /// The action's `done` log line for cable changed or taken out, naming
@@ -1541,14 +1555,28 @@ mod tests {
     fn power_coming_and_going_counts_the_lights() {
         let world = real_world();
         let on = |lights| Event::Powered { lights };
-        let off = |lights| Event::PoweredDown { lights };
+        let off = |lights| Event::PoweredDown {
+            lights,
+            short: false,
+        };
+        let short = |lights| Event::PoweredDown {
+            lights,
+            short: true,
+        };
+        let cranked = Event::Cranked {
+            at: Pos::new(0, 0, 0),
+            seconds: 300,
+        };
         let cases = [
             (on(1), "Power comes on: 1 light comes on."),
             (on(2), "Power comes on: 2 lights come on."),
             (on(0), "Power comes on."),
             (off(1), "The power goes off: 1 light goes dark."),
             (off(3), "The power goes off: 3 lights go dark."),
-            (off(0), "The power goes off."),
+            (off(0), "The power goes off: machines switch off."),
+            (short(1), "Not enough power: 1 light goes dark."),
+            (short(0), "Not enough power: machines switch off."),
+            (cranked, "You work the crank for 5:00."),
         ];
         for (event, line) in cases {
             assert_eq!(describe_in(&world, event).as_deref(), Some(line));

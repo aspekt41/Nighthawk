@@ -137,6 +137,7 @@ fn applies(world: &World, at: Pos, action: &Action) -> bool {
         Effect::TakeOut => world
             .furniture_at(at)
             .is_some_and(|piece| !piece.contents.is_empty()),
+        Effect::Crank => world.furniture_kind_at(at).is_some_and(|k| k.crank_w > 0),
     }
 }
 

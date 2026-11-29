@@ -323,6 +323,83 @@
           "count": [2, 4]
         }
       ]
+    },
+    {
+      "id": "smash_battery_bank",
+      "action": "smash",
+      "furniture": "battery_bank",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "battery_paste",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "smash_hand_crank",
+      "action": "smash",
+      "furniture": "hand_crank",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "copper",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_battery_bank",
+      "action": "dismantle",
+      "furniture": "battery_bank",
+      "seconds": 600,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "makeshift_cell",
+          "count": 4
+        },
+        {
+          "item": "metal_plate",
+          "count": 1
+        },
+        {
+          "item": "insulated_cable",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "dismantle_hand_crank",
+      "action": "dismantle",
+      "furniture": "hand_crank",
+      "seconds": 600,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        {
+          "item": "metal_pipe",
+          "count": 2
+        },
+        {
+          "item": "wire",
+          "count": 4
+        },
+        {
+          "item": "fasteners",
+          "count": 2
+        }
+      ]
     }
   ]
 }

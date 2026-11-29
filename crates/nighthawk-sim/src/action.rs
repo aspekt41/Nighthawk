@@ -31,6 +31,9 @@ pub enum Effect {
     /// Take out what's inside the furniture there, like a locker's
     /// contents.
     TakeOut,
+    /// Work the hand crank there for the action's `seconds`, putting its
+    /// watts into the network of the cable under it (D78).
+    Crank,
 }
 
 impl Effect {
@@ -42,6 +45,7 @@ impl Effect {
             Effect::Recipe => 0,
             Effect::PickUp => 1,
             Effect::TakeOut => 4,
+            Effect::Crank => 5,
         }
     }
 }
@@ -284,7 +288,8 @@ pub(crate) mod tests {
     /// The test actions, in menu order: open, close, cut (reach 2, clear
     /// line, tool from the material), repair (clear of items), pick up
     /// (your own tile too, 2 s per item), weld (a second tool action),
-    /// take out (from furniture, 2 s per item), smash and dismantle.
+    /// take out (from furniture, 2 s per item), smash, dismantle, and
+    /// crank (a hand crank, 60 s).
     pub(crate) const TEST_ACTIONS: &str = r#"{ "actions": [
         { "id": "open", "name": "Open", "key": "o", "reach": 1, "on_bump": true,
           "done": "You open the {was}." },
@@ -303,7 +308,9 @@ pub(crate) mod tests {
         { "id": "smash", "name": "Smash", "key": "s", "reach": 1,
           "done": "You smash the {was}." },
         { "id": "dismantle", "name": "Dismantle", "key": "d", "reach": 1,
-          "done": "You take the {was} apart." }
+          "done": "You take the {was} apart." },
+        { "id": "crank", "name": "Crank", "key": "m", "reach": 1, "effect": "crank",
+          "seconds": 60 }
     ] }"#;
 
     /// The test actions' numbers, for tests that name one.
@@ -316,12 +323,19 @@ pub(crate) mod tests {
     pub(crate) const TAKE_OUT: u16 = 6;
     pub(crate) const SMASH: u16 = 7;
     pub(crate) const DISMANTLE: u16 = 8;
+    pub(crate) const CRANK: u16 = 9;
 
     #[test]
     fn the_named_numbers_match_the_test_actions() {
         let actions = test_actions();
         let named = [("open", OPEN), ("close", CLOSE), ("cut", CUT)];
         let more = [("repair", REPAIR), ("pick_up", PICK_UP), ("weld", WELD)];
+        let rest = [
+            ("take_out", TAKE_OUT),
+            ("smash", SMASH),
+            ("dismantle", DISMANTLE),
+        ];
+        let more = more.into_iter().chain(rest).chain([("crank", CRANK)]);
         for (id, number) in named.into_iter().chain(more) {
             assert_eq!(actions.index_of(id), Some(number), "{id}");
         }
@@ -353,7 +367,8 @@ pub(crate) mod tests {
                 "weld",
                 "take_out",
                 "smash",
-                "dismantle"
+                "dismantle",
+                "crank"
             ]
         );
         assert_eq!(actions.index_of("cut"), Some(2));

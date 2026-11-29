@@ -86,6 +86,14 @@
       "key": "f",
       "reach": 1,
       "done": "You flip the switch."
+    },
+    {
+      "id": "crank",
+      "name": "Crank",
+      "key": "m",
+      "reach": 1,
+      "effect": "crank",
+      "seconds": 300
     }
   ]
 }

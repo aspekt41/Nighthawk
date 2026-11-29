@@ -271,8 +271,8 @@ precise error and exits with code 1 before entering raw mode.
   `crate::map_file::parse_map_for_tests as parse_map`: it parses with a
   small test set (`Content::for_tests()`) of qualities (`LASER`, `WELD`,
   `SCREW`), actions (open, close, cut, repair, pick up, weld, take out,
-  smash, dismantle; their numbers are `OPEN`, `CLOSE`, `CUT`…
-  `DISMANTLE` in `crate::action::tests`), materials (steel and a hard
+  smash, dismantle, and crank, 60 s, D78; their numbers are `OPEN`,
+  `CLOSE`, `CUT`… `DISMANTLE`, `CRANK` in `crate::action::tests`), materials (steel and a hard
   alloy, both tagged `metal`),
   structures (one for each kind of tile, named for it
   it: `"wall"`, `"floor"`, `"door"`, `"open_door"`…, plus `"frame"`, a
@@ -317,8 +317,9 @@ precise error and exits with code 1 before entering raw mode.
   within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"`,
   a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
   1 L, charges cells in it at 100 W and refills canisters at 100 ml a
-  second, and a `"pod"` two tiles across
-  that revives you. Test rooms are dark
+  second, a `"pod"` two tiles across
+  that revives you, a `"battery"` storing 1 kJ at up to 50 W and a
+  `"crank"` giving 20 W while it's worked (D78). Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
   `crates/nighthawk-sim/tests/common/mod.rs`, which loads the real `data/`;

@@ -89,7 +89,8 @@ changes and the only place time passes (D7):
    why (`Unable`, `CannotCraft`, `CannotBuild`…) and **costs no time**.
 3. Work that succeeds calls `pass_time(seconds)`, which simulates the
    world **one second at a time** (D29): air spreads and vents, heat moves,
-   you breathe and keep warm, cells charge and drain, ambient sounds roll.
+   you breathe and keep warm, cells charge and drain, battery banks charge
+   and drain with their networks, ambient sounds roll.
    If you black out mid-way, the work is abandoned: nothing is used up or
    made.
 4. Then the work's effect happens (a tile changes, an item is made), with
@@ -123,7 +124,7 @@ the same idea for the map loader.
 | `airlock.rs` | Breach interlocks and airlock cycling |
 | `body.rs`, `suit.rs` | Breath and warmth meters; sealed suits fed from canisters |
 | `power.rs` | Cells in joules, tools and lamps drawing watts, chargers |
-| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and which networks are live: the power grid (D76, D77). Worked out when needed, never saved |
+| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority (D76–D78). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
 | `interact.rs` | The interact menu's rules and `Blocked` |
 | `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses |
