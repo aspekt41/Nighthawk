@@ -9,10 +9,11 @@
 //! out again every second.
 //!
 //! Every change to a tile goes through [`Map::place`] (or loading a save,
-//! [`Map::rebuild_tiles`]), which throws the layout away. The next second
-//! that needs it works it out again from the tiles, so it can never be
-//! out of date. It isn't saved: a loaded game works it out on its first
-//! second.
+//! [`Map::rebuild_tiles`]), which throws the layout away. Whatever needs
+//! it next works it out again from the tiles, so it can never be out of
+//! date: the world does so at the end of every command, and when a game
+//! is made or loaded (`World::refresh_kept`), so it's always there
+//! between commands. It isn't saved.
 
 use crate::pos::{Dir, Pos, Vertical};
 use crate::space::{Space, Survey};
@@ -179,40 +180,6 @@ fn by_space<T: Copy>(
     (sorted, starts)
 }
 
-/// Something a map keeps that's worked out from its tiles (its layout,
-/// or its wiring), or nothing if they've changed since. Two maps are
-/// equal whatever they keep: it only repeats what the tiles already say.
-///
-/// `<T>` makes it *generic*: one definition that works for any type
-/// `T`, so `Kept<Layout>` and `Kept<Wiring>` are both this.
-#[derive(Clone)]
-pub(crate) struct Kept<T>(pub(crate) Option<T>);
-
-// Written out rather than derived: deriving `Default` would ask for `T`
-// to have a default too, which an empty `Option` doesn't need.
-impl<T> Default for Kept<T> {
-    fn default() -> Self {
-        Kept(None)
-    }
-}
-
-impl<T> PartialEq for Kept<T> {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl<T> Eq for Kept<T> {}
-
-/// Says only whether there's something kept: printing all of it would
-/// bury the rest of the map.
-impl<T> std::fmt::Debug for Kept<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let state = if self.0.is_some() { "kept" } else { "stale" };
-        write!(f, "Kept({state})")
-    }
-}
-
 impl Map {
     /// The layout, worked out again first if a tile has changed. It's
     /// taken out of the map, so the caller can change the map's air and
@@ -301,6 +268,14 @@ impl Map {
             true => Ok(()),
             false => Err("a settled or still space changed when worked again".into()),
         }
+    }
+
+    /// Throws away everything kept, for tests that change the world's
+    /// content after it's made (a bulb's watts, a generator's supply):
+    /// in a game, content never changes, so nothing else needs this.
+    #[cfg(test)]
+    pub(crate) fn forget_kept(&mut self) {
+        self.tiles_changed();
     }
 
     /// Whether the map has a layout kept, for tests.
@@ -487,7 +462,9 @@ mod tests {
         assert_eq!(map.survey().at(Pos::new(4, 1, 0)).map(|s| s.tiles), Some(4));
         map.spread_air();
         assert!(map.has_layout());
-        assert_eq!(map.take_layout(), map.work_out_layout());
+        // The same spaces, links and hull (the flags are history, so a
+        // fresh layout's differ).
+        assert!(map.take_layout().same_shape(&map.work_out_layout()));
     }
 
     #[test]

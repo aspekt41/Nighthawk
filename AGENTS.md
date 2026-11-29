@@ -113,7 +113,10 @@ M3.1 session, D75). Read this before your first edit.
   writes those fields must give the matching notice (`tiles_changed`,
   `air_changed`, `heat_changed`, `wiring_changed`): the table under
   "What a map keeps" on `Map` says which. `tests/equivalence.rs` checks
-  after every command that what's kept matches a fresh working-out.
+  after every command that what's kept matches a fresh working-out. A
+  unit test that changes a world's *content* after making it (a bulb's
+  watts, say) must call `world.map.forget_kept()`: content never changes
+  in a game, so nothing else notices.
   After touching per-second code,
   run `scripts/bench.sh` before and after: the time should not grow,
   and the two state hashes it prints must not change. If

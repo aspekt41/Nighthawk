@@ -156,12 +156,15 @@ without changing a single bit of the game:
   of air, the hull damage round each space, and the tiles facing the
   hull. `Map` keeps them in a `Layout` (`map/layout.rs`), worked out
   when first needed. **`Map::place` throws it away** (so does loading),
-  and the next second works it out again. So anything that changes what
-  a tile is must go through `Map::place`.
+  and the world works it out again at the end of the command, and when
+  a game is made or loaded (`World::refresh_kept`), so between commands
+  it's always there. So anything that changes what a tile is must go
+  through `Map::place`.
 - **So is the wiring.** The networks the cable makes, and the working
   machines on them, are kept on `Map` as a `Wiring` (`wiring.rs`),
   worked out by the world (`World::refresh_wiring` in `world/grid.rs`)
-  each second before the grid runs and before and after each command.
+  each second before the grid runs, before and after each command, and
+  when a game is made or loaded.
   `Map::place`, `Map::set_cable` and loading throw it away, and so does
   `Map::set_condition` when something breaks or is mended (wearing a
   little every second doesn't). Furniture (charge, thermostats, the

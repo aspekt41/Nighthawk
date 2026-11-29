@@ -17,7 +17,9 @@ use crate::wiring::Wiring;
 #[cfg(test)]
 mod reference;
 
-// The layout air and heat move along, kept between seconds (D90).
+// What a map keeps between seconds (D90): the layout air and heat move
+// along, and the wrapper that holds it and the wiring.
+mod kept;
 mod layout;
 
 /// What a tile is like, for the simulation: the properties of its
@@ -244,13 +246,13 @@ pub struct Map {
     /// a tile changes (D90). Not saved: it's worked out again after
     /// loading.
     #[serde(skip)]
-    layout: layout::Kept<layout::Layout>,
+    layout: kept::Kept<layout::Layout>,
     /// The networks the cable makes and the machines on them (D90),
     /// worked out by the world (which knows what each structure and
     /// cable does) and kept until cable, a structure, or whether one is
     /// broken changes. Not saved.
     #[serde(skip)]
-    wiring: layout::Kept<Arc<Wiring>>,
+    wiring: kept::Kept<Arc<Wiring>>,
 }
 
 /// Marks a tile with no cable in [`Map`]'s list of cables.
@@ -281,8 +283,8 @@ impl Map {
             cables: vec![NO_CABLE; len],
             condition: vec![CONDITION_FULL; len],
             cable_condition: vec![CONDITION_FULL; len],
-            layout: layout::Kept::default(),
-            wiring: layout::Kept::default(),
+            layout: kept::Kept::default(),
+            wiring: kept::Kept::default(),
         }
     }
 
@@ -470,12 +472,13 @@ impl Map {
     /// Turns up to `pa` pascals of one gas in the air at `p` into the
     /// other, mole for mole: O₂ into CO₂ when breathing out, CO₂ into O₂
     /// when `scrub` (D78). The total stays the same, so the temperature
-    /// does too. Returns how much was turned.
+    /// does too. Returns how much was turned. If nothing was (a scrubber
+    /// in air with no CO₂ left), the air is as it was, so its space stays
+    /// settled.
     pub(crate) fn convert_air(&mut self, p: Pos, pa: u32, scrub: bool) -> u32 {
         let Some(i) = self.index(p) else {
             return 0;
         };
-        self.air_changed(i);
         let mix = &mut self.air[i];
         let (from, to) = match scrub {
             true => (&mut mix.co2, &mut mix.o2),
@@ -489,6 +492,9 @@ impl Map {
             false => &mut self.breathed,
         };
         *tally += u64::from(moved);
+        if moved > 0 {
+            self.air_changed(i);
+        }
         moved
     }
 

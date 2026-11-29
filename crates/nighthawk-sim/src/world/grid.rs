@@ -677,7 +677,8 @@ mod tests {
     }
 
     /// Sets how many watts every bulb draws, and the lamp, with its
-    /// priority (the lamp draws nothing in the test content).
+    /// priority (the lamp draws nothing in the test content). The kept
+    /// wiring was worked out with the old watts, so it's thrown away.
     fn draws(world: &mut World, bulb_w: u32, lamp: (u32, u8)) {
         let structures = world.content.structures.list_mut();
         for s in structures.iter_mut() {
@@ -687,6 +688,7 @@ mod tests {
                 _ => {}
             }
         }
+        world.map.forget_kept();
     }
 
     #[test]
@@ -898,6 +900,7 @@ mod tests {
                 s.supplies_w = 60;
             }
         }
+        world.map.forget_kept(); // worked out with the old supply
         // 60 W: the scrubber (30 W, priority 7) fits; the heater (50 W,
         // priority 4) doesn't.
         let grid = world.power_grid();

@@ -645,8 +645,20 @@ impl World {
             asleep: None,
         };
         world.remember_carried();
+        world.refresh_kept();
         world.refresh_view();
         world
+    }
+
+    /// Works out what the map keeps (the layout and the wiring, D90) if
+    /// either is missing, so that between commands both are always there:
+    /// the screen's surveys and power checks then read them rather than
+    /// each working them out again. Done when a world is made or loaded,
+    /// and at the end of every command (one that changes a tile throws
+    /// them away). It's the work the next second would do anyway.
+    fn refresh_kept(&mut self) {
+        self.refresh_wiring();
+        self.map.refresh_layout();
     }
 
     /// Works out what the player can see from where they stand now, and
@@ -918,15 +930,10 @@ impl World {
         } else {
             return Vec::new();
         };
-        self.refresh_wiring();
+        self.refresh_kept();
         events.extend(self.power_changes(&powered_before));
         events.extend(self.remember_carried());
         self.refresh_view();
-        // If the command changed a tile (a door opened, a wall went up),
-        // work the layout out now, once: until the next second would, the
-        // screen and the interact menu would work it out again for every
-        // survey of the air they ask for.
-        self.map.refresh_layout();
         events
     }
 
@@ -2414,6 +2421,7 @@ impl World {
             self.item_types().len(),
         ];
         self.view.check(self.map.tile_count(), counts)?;
+        self.refresh_kept();
         self.refresh_view();
         Ok(())
     }

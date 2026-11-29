@@ -190,6 +190,13 @@ fn give_inflow(heat: &mut [u64], space: &[usize], before: &[u64], after: &[u64],
 /// for every link it's on (a division each time: the slowest arithmetic
 /// there is). The flows can then be applied as they're found, since none
 /// of them looks at the heat again.
+///
+/// One accepted difference from the code before M4.3 (D90): that code
+/// stopped the game with a panic if a linked tile's temperature didn't
+/// fit in a `u32` (over about 4.3 million K, which only far too much
+/// heat in nearly empty air could reach). These temperatures are `u64`,
+/// so heat goes on moving instead. Everywhere a game can really reach,
+/// the two give exactly the same answers.
 pub(crate) fn exchange(
     heat: &mut [u64],
     pressure: &[u64],
