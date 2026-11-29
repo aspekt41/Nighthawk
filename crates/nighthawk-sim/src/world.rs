@@ -138,6 +138,13 @@ pub enum Command {
         construction: u16,
         at: Pos,
     },
+    /// The same, choosing what it's built from (D84), as
+    /// [`Command::CraftWith`] does for a craft.
+    BuildWith {
+        construction: u16,
+        at: Pos,
+        picks: Picks,
+    },
 }
 
 /// How many rows of a craft's ingredients can be chosen (D84): as many as
@@ -887,7 +894,7 @@ impl World {
             Command::Climb(way) => self.climb(way),
             Command::Interact { at, action } => self.interact(at, action),
             Command::Craft(craft) => self.craft(craft, &[]),
-            Command::Build { construction, at } => self.build(construction, at),
+            Command::Build { construction, at } => self.build(construction, at, &[]),
             Command::Wait => {
                 let mut events = vec![Event::Waited];
                 self.pass_seconds(WAIT_SECONDS, &mut events);
@@ -912,6 +919,11 @@ impl World {
             Command::Dress(dress) => self.dress(dress),
             Command::Take(at) => self.take(at),
             Command::CraftWith { craft, picks } => self.craft(craft, &picks),
+            Command::BuildWith {
+                construction,
+                at,
+                picks,
+            } => self.build(construction, at, &picks),
             // `act` sends only the commands above here.
             _ => Vec::new(),
         }
@@ -1071,11 +1083,17 @@ impl World {
     /// enough of to fill that row by itself, with how many there are. A
     /// row with two or more is a choice to offer. Empty for no such craft.
     pub fn craft_choices(&self, craft: u16) -> Vec<Vec<(ItemRef, u32)>> {
-        let Some(craft) = self.content.crafts().get(usize::from(craft)) else {
-            return Vec::new();
-        };
+        let crafts = self.content.crafts();
+        crafts
+            .get(usize::from(craft))
+            .map_or_else(Vec::new, |c| self.choices_for(&c.uses))
+    }
+
+    /// For each row of `uses`, every different kind and material of item
+    /// at hand there's enough of to fill it alone, with how many.
+    pub(super) fn choices_for(&self, uses: &[Use]) -> Vec<Vec<(ItemRef, u32)>> {
         let stock = self.stock();
-        let rows = craft.uses.iter();
+        let rows = uses.iter();
         rows.map(|used| ingredients::varieties(&self.content, used, &stock))
             .collect()
     }
@@ -1380,7 +1398,7 @@ impl World {
 
     /// The same, using for each row of `uses` only items just like its
     /// pick, where it has one (D84).
-    fn ingredients_picked(
+    pub(super) fn ingredients_picked(
         &self,
         uses: &[Use],
         picks: &[Option<ItemRef>],

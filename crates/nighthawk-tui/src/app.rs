@@ -6,12 +6,12 @@
 //! of it can be tested directly.
 
 use nighthawk_sim::{
-    ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Place, Pos, World,
-    options_at,
+    ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Picks, Place, Pos,
+    World, options_at,
 };
 use ratatui::crossterm::event::KeyEvent;
 
-use crate::choose::{self, Choosing, Next};
+use crate::choose::{self, Choosing, Making, Next};
 use crate::haul::{self, HaulView, Side};
 use crate::help::{self, HelpContext, HelpView};
 use crate::keys::{
@@ -46,8 +46,8 @@ enum Asking {
     /// one is within reach.
     PutAway(ItemPath),
     /// Where to build construction number `.0`, chosen on the build
-    /// screen (decision D75).
-    Build(u16),
+    /// screen (decision D75), from `.1` (D84).
+    Build(u16, Picks),
 }
 
 pub struct App {
@@ -523,7 +523,7 @@ impl App {
             ListAction::Down => self.crafting = Some((selected + 1).min(last)),
             ListAction::Choose => match known.get(selected) {
                 Some(&craft) => {
-                    let next = choose::start(world, craft);
+                    let next = choose::start(world, Making::Craft(craft));
                     self.on_next(next);
                 }
                 None => self.push_log("You don't know how to make anything yet.".into()),
@@ -555,15 +555,20 @@ impl App {
         }
     }
 
-    /// Asks the next question about what to make something from, or makes
-    /// it, back on the crafting list.
+    /// Asks the next question about what to make or build something
+    /// from, or goes ahead: makes the craft, back on the crafting list, or
+    /// asks which way to build the construction.
     fn on_next(&mut self, next: Next) {
-        match next {
-            Next::Ask(choosing) => self.choosing = Some(choosing),
-            Next::Make(command) => {
-                self.choosing = None;
-                self.apply(command);
+        let Next::Done(making, picks) = next else {
+            if let Next::Ask(choosing) = next {
+                self.choosing = Some(choosing);
             }
+            return;
+        };
+        self.choosing = None;
+        match making {
+            Making::Craft(craft) => self.apply(Command::CraftWith { craft, picks }),
+            Making::Build(number) => self.ask_build_direction(number, picks),
         }
     }
 
@@ -572,6 +577,10 @@ impl App {
     /// says why; otherwise the screen closes, so the map shows, and the
     /// game asks which way to build it.
     fn on_building(&mut self, action: ListAction) {
+        if let Some(choosing) = self.choosing {
+            self.on_choosing(choosing, action);
+            return;
+        }
         let (Screen::Playing(world), Some(selected)) = (&self.screen, self.building) else {
             return;
         };
@@ -604,9 +613,19 @@ impl App {
             self.push_log(line);
             return;
         }
+        // What to build it from first, if there's a choice (D84).
+        let next = choose::start(world, Making::Build(number));
+        self.on_next(next);
+    }
+
+    /// Asks which way to build construction number `number`, from `picks`.
+    fn ask_build_direction(&mut self, number: u16, picks: Picks) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
         let name = text::construction_name(world, number);
         self.building = None;
-        self.asking_direction = Some(Asking::Build(number));
+        self.asking_direction = Some(Asking::Build(number, picks));
         self.push_log(format!(
             "Build the {name} which way? (a direction key; anything else cancels)"
         ));
@@ -862,7 +881,11 @@ impl App {
         match asking {
             Asking::Action(action) => self.apply(Command::Interact { at, action }),
             Asking::PutAway(item) => self.put_away(item, at),
-            Asking::Build(construction) => self.apply(Command::Build { construction, at }),
+            Asking::Build(construction, picks) => self.apply(Command::BuildWith {
+                construction,
+                at,
+                picks,
+            }),
         }
     }
 
@@ -2504,7 +2527,7 @@ mod tests {
         app.crafting = Some(line);
         let before = world_seconds(&app);
         press_codes(&mut app, &[Enter]);
-        assert_eq!(app.choosing.map(|c| c.craft), Some(shiv));
+        assert_eq!(app.choosing.map(|c| c.making), Some(Making::Craft(shiv)));
         assert_eq!(world_seconds(&app), before, "asking takes no time");
         // Past the last answer, then back to the list.
         press_codes(&mut app, &[Char('j'), Char('j'), Char('j'), Char('k')]);
@@ -2521,7 +2544,7 @@ mod tests {
         );
         let (mut app, _dir) = airless(false);
         app.choosing = Some(crate::choose::Choosing {
-            craft: 0,
+            making: Making::Craft(0),
             row: 0,
             picks: [None; nighthawk_sim::PICK_ROWS],
             selected: 0,
@@ -2532,5 +2555,32 @@ mod tests {
 
     fn world_seconds(app: &App) -> u64 {
         world(app).seconds()
+    }
+
+    #[test]
+    fn building_from_two_kinds_of_plate_asks_which_then_which_way() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter, Esc};
+        let (mut app, _dir) = new_app(Some(1));
+        let (playing, wall) = crate::choose::tests::plate_world();
+        let line = playing
+            .known_constructions()
+            .iter()
+            .position(|&c| c == wall);
+        app.screen = Screen::Playing(Box::new(playing));
+        app.building = line;
+        press_codes(&mut app, &[Enter]);
+        assert_eq!(app.choosing.map(|c| c.making), Some(Making::Build(wall)));
+        // Esc goes back to the build list.
+        press_codes(&mut app, &[Esc]);
+        assert_eq!((app.choosing, app.building), (None, line));
+        // Choose the aluminium, then build it to the south.
+        press_codes(&mut app, &[Enter, Char('j'), Enter]);
+        assert_eq!(app.building, None, "the map shows, to choose which way");
+        assert!(last_log(&app).starts_with("Build the partition wall which way?"));
+        press_codes(&mut app, &[Char('j')]);
+        assert!(last_said(&app).contains("partition wall"), "{:?}", app.log);
+        let south = world(&app).player().step(Dir::South);
+        let built = world(&app).material_at(south).unwrap().id.clone();
+        assert_eq!(built, "aluminium_alloy");
     }
 }

@@ -155,7 +155,7 @@ plays exactly the same game.
 | `ui.rs` | Drawing: the map with overlays, the sidebar, the log, and each screen that takes the map's place. A `View` struct carries what's open |
 | `text.rs` | Every word the player reads: log lines for events, and the reasons for `Blocked` |
 | `help.rs` | The `?` screen, built from the key tables and the content |
-| `choose.rs` | Asking what a craft is made from when there's a choice (D84), in the crafting screen's place |
+| `choose.rs` | Asking what a craft or construction is made from when there's a choice (D84, D85), in the crafting or build screen's place |
 | `character.rs` | The character screen (`@`, D83): each need beside what's around you, worded from `World::body_status` |
 | `haul.rs` | The move-items screen (`/`, D81): what's around you beside your pockets, drawn and moved a stack at a time |
 | `title.rs`, `args.rs` | The title menu; `--seed` and other options |

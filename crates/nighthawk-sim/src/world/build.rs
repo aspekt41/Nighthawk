@@ -15,7 +15,7 @@ use crate::construction::{Builds, Construction};
 use crate::craft::CraftMaterial;
 use crate::furniture::Piece;
 use crate::interact::{self, Blocked};
-use crate::item::Item;
+use crate::item::{Item, ItemRef};
 use crate::pos::Pos;
 
 use super::{Event, REACH, World};
@@ -36,13 +36,34 @@ impl World {
     /// know it, a tool falls short, or they don't have enough of something
     /// it uses at hand, in that order. The build screen shows it.
     pub fn build_blocked(&self, construction: u16) -> Option<Blocked> {
+        self.build_blocked_picked(construction, &[])
+    }
+
+    /// The same, building it from `picks` (see
+    /// [`Command::BuildWith`](super::Command::BuildWith), D84).
+    pub fn build_blocked_picked(
+        &self,
+        construction: u16,
+        picks: &[Option<ItemRef>],
+    ) -> Option<Blocked> {
         let Some(c) = self.content.constructions().get(usize::from(construction)) else {
             return Some(Blocked::NotPossible);
         };
         if !self.knows_uses(&c.uses) {
             return Some(Blocked::NotKnown);
         }
-        interact::short_of(self, &c.needs, c.seconds).or_else(|| self.ingredients(&c.uses).err())
+        interact::short_of(self, &c.needs, c.seconds)
+            .or_else(|| self.ingredients_picked(&c.uses, picks).err())
+    }
+
+    /// What could fill each row of what construction number
+    /// `construction` uses (D84), as [`World::craft_choices`] does for a
+    /// craft. Empty for no such construction.
+    pub fn build_choices(&self, construction: u16) -> Vec<Vec<(ItemRef, u32)>> {
+        let constructions = self.content.constructions();
+        constructions
+            .get(usize::from(construction))
+            .map_or_else(Vec::new, |c| self.choices_for(&c.uses))
     }
 
     /// Why construction number `construction` can't be built on the tile
@@ -50,6 +71,16 @@ impl World {
     /// place checked after knowing it and before the tools, since that's
     /// the first thing to fix.
     pub fn build_blocked_at(&self, construction: u16, at: Pos) -> Option<Blocked> {
+        self.build_blocked_at_picked(construction, at, &[])
+    }
+
+    /// The same, building it from `picks`.
+    fn build_blocked_at_picked(
+        &self,
+        construction: u16,
+        at: Pos,
+        picks: &[Option<ItemRef>],
+    ) -> Option<Blocked> {
         let Some(c) = self.content.constructions().get(usize::from(construction)) else {
             return Some(Blocked::NotPossible);
         };
@@ -57,7 +88,7 @@ impl World {
             return Some(Blocked::NotKnown);
         }
         self.place_blocked(c, at)
-            .or_else(|| self.build_blocked(construction))
+            .or_else(|| self.build_blocked_picked(construction, picks))
     }
 
     /// What's wrong with building `c` with its first tile at `at`: you
@@ -146,15 +177,17 @@ impl World {
     /// its time passes, its tools draw power, its items are used up, and
     /// what it builds is there. If the player blacks out while working,
     /// nothing is built and nothing used up, as with recipes.
-    pub(super) fn build(&mut self, number: u16, at: Pos) -> Vec<Event> {
-        if let Some(blocked) = self.build_blocked_at(number, at) {
+    pub(super) fn build(&mut self, number: u16, at: Pos, picks: &[Option<ItemRef>]) -> Vec<Event> {
+        if let Some(blocked) = self.build_blocked_at_picked(number, at, picks) {
             return vec![Event::CannotBuild {
                 construction: number,
                 blocked,
             }];
         }
         let c = self.content.constructions()[usize::from(number)].clone();
-        let ingredients = self.ingredients(&c.uses).expect("construction was checked");
+        let ingredients = self
+            .ingredients_picked(&c.uses, picks)
+            .expect("construction was checked");
         let mut events = Vec::new();
         self.pass_time(u64::from(c.seconds), &mut events);
         if !self.is_conscious() {
@@ -341,6 +374,45 @@ mod tests {
             "the first used"
         );
         assert_eq!(world.carried_count(CUTTER), 1, "tools aren't used up");
+    }
+
+    #[test]
+    fn a_wall_from_two_kinds_of_scrap_can_be_built_of_the_one_you_pick() {
+        let mut world = room();
+        world.content.item_types.list_mut()[usize::from(CUTTER)]
+            .qualities
+            .insert("SCREW".into(), 1);
+        carry(&mut world, CUTTER, STEEL, 1);
+        carry(&mut world, SCRAP, STEEL, 2);
+        carry(&mut world, SCRAP, ALLOY, 2);
+        let scrap = |material| ItemRef {
+            kind: SCRAP,
+            material,
+        };
+        assert_eq!(
+            world.build_choices(WALL),
+            [vec![(scrap(STEEL), 2), (scrap(ALLOY), 2)]]
+        );
+        assert!(world.build_choices(99).is_empty());
+        let mut picks = [None; crate::world::PICK_ROWS];
+        picks[0] = Some(scrap(STEEL));
+        let events = world.apply(Command::BuildWith {
+            construction: WALL,
+            at: EAST,
+            picks,
+        });
+        assert!(events.contains(&Event::Built {
+            construction: WALL,
+            at: EAST
+        }));
+        let steel = &world.materials()[usize::from(STEEL)].id;
+        assert_eq!(&world.material_at(EAST).unwrap().id, steel, "the pick");
+        assert_eq!(world.carried_count(SCRAP), 2, "the alloy is left");
+        // Steel is gone now: picking it again is refused.
+        assert!(matches!(
+            world.build_blocked_picked(WALL, &picks),
+            Some(Blocked::Missing { have: 0, .. })
+        ));
     }
 
     #[test]
