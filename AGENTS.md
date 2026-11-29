@@ -105,11 +105,16 @@ M3.1 session, D75). Read this before your first edit.
   tile, and pass `--data` that folder.
 - **The sim keeps what rarely changes (D90).** `Map` keeps the layout
   (spaces, links, hull) and the wiring (networks, machines), and skips
-  air and heat that are still. Anything that changes what a tile is must
-  go through `Map::place`, cable through `Map::set_cable`, conditions
-  through `Map::set_condition`, and air and heat through the `Map`
-  methods that change them, or what's kept goes stale (ARCHITECTURE.md,
-  "What's kept, and what's skipped"). After touching per-second code,
+  air and heat that are still. Outside `map.rs` and `map/` you can't get
+  this wrong: the fields are private, so you change tiles with
+  `Map::place`, cable with `Map::set_cable`, wear with
+  `Map::set_condition` and air and heat with their `Map` methods, and
+  each keeps what's kept right. *Inside* the map module, new code that
+  writes those fields must give the matching notice (`tiles_changed`,
+  `air_changed`, `heat_changed`, `wiring_changed`): the table under
+  "What a map keeps" on `Map` says which. `tests/equivalence.rs` checks
+  after every command that what's kept matches a fresh working-out.
+  After touching per-second code,
   run `scripts/bench.sh` before and after: the time should not grow,
   and the two state hashes it prints must not change. If
   `tests/equivalence.rs` fails, the game changed: find out why.

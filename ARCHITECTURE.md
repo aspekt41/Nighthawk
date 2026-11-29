@@ -160,7 +160,7 @@ without changing a single bit of the game:
   a tile is must go through `Map::place`.
 - **So is the wiring.** The networks the cable makes, and the working
   machines on them, are kept on `Map` as a `Wiring` (`wiring.rs`),
-  worked out by the world (`World::keep_wiring` in `world/grid.rs`)
+  worked out by the world (`World::refresh_wiring` in `world/grid.rs`)
   each second before the grid runs and before and after each command.
   `Map::place`, `Map::set_cable` and loading throw it away, and so does
   `Map::set_condition` when something breaks or is mended (wearing a
@@ -176,7 +176,9 @@ without changing a single bit of the game:
   only code that can, since the fields are private to `Map`.
 
 None of this is saved (`#[serde(skip)]`), and two maps are equal
-whatever they keep. `scripts/bench.sh` measures the speed;
+whatever they keep. The doc comment on `Map` ("What a map keeps") has
+the full table of which method throws away or marks what, and the rule
+for new code inside the map module. `scripts/bench.sh` measures the speed;
 `tests/equivalence.rs` and `src/map/reference.rs` prove the game is the
 same.
 

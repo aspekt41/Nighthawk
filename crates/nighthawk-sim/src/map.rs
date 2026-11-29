@@ -154,6 +154,37 @@ impl std::error::Error for StairsError {}
 ///
 /// It's saved as-is in save files. Because a save file could be edited or
 /// damaged, `check_consistent` verifies a loaded map before use.
+///
+/// # What a map keeps (D90)
+///
+/// Besides what's saved, a map keeps two things worked out from it, so
+/// the per-second loop needn't work them out again: the *layout* (which
+/// tiles join into spaces, the links air and heat move along, hull faces
+/// and damage; `map/layout.rs`) with, for each space, whether its air is
+/// settled and its heat still; and the *wiring* (cable networks and the
+/// machines on them; `crate::wiring::Wiring`, worked out by the world,
+/// which knows what each structure and cable does, and stored here).
+///
+/// Outside this module nothing can make them wrong: every field is
+/// private, and the world hands out only `&Map`. So callers just use the
+/// methods; each keeps what's kept right:
+///
+/// | Method | Changes | So it |
+/// |---|---|---|
+/// | `Map::place`, `Map::rebuild_tiles` | what a tile is | throws away the layout and the wiring |
+/// | `Map::set_cable` | cable | throws away the wiring |
+/// | `Map::set_condition` | wear | throws away the wiring, only when something breaks or is mended |
+/// | `Map::set_air`, `Map::convert_air` | air | marks its space unsettled and moving |
+/// | `Map::add_heat`, `Map::set_temperature` | heat | marks its space moving |
+/// | `Map::set_material` | material | nothing: the layout and wiring don't depend on it |
+///
+/// Code *inside* `map.rs` and `map/` can write the fields directly, so
+/// any new code there that writes `tiles`, `structure`, `air`, `heat`,
+/// `cables` or the conditions must give the matching notice
+/// (`tiles_changed`, `air_changed`, `heat_changed`, or throw away the
+/// wiring). `spread_air` and `spread_heat` are the only exceptions: they
+/// keep the flags themselves. `tests/equivalence.rs` checks after every
+/// command that what's kept matches what would be worked out afresh.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Map {
@@ -261,9 +292,17 @@ impl Map {
         self.wiring.0.as_ref()
     }
 
-    /// Keeps `wiring`, worked out from the map as it is now.
+    /// Keeps `wiring`, which the world has just worked out from the map
+    /// as it is now (see `World::refresh_wiring`), until something it
+    /// depends on changes.
     pub(crate) fn keep_wiring(&mut self, wiring: Arc<Wiring>) {
         self.wiring.0 = Some(wiring);
+    }
+
+    /// Notice: cable, or whether something is working, changed. Throws
+    /// the wiring away, to be worked out again.
+    fn wiring_changed(&mut self) {
+        self.wiring.0 = None;
     }
 
     /// The condition of the structure at `p` (D89): full unless it wears
@@ -293,7 +332,7 @@ impl Map {
             let was_working = list[i] > 0;
             list[i] = condition.min(CONDITION_FULL);
             if was_working != (list[i] > 0) {
-                self.wiring.0 = None;
+                self.wiring_changed();
             }
         }
     }
@@ -306,12 +345,14 @@ impl Map {
     }
 
     /// Runs cable of kind number `kind` through the tile at `p`, or takes
-    /// it out with `None`. Positions off the map are ignored.
+    /// it out with `None`, as good as new. Positions off the map are
+    /// ignored. The networks may have changed, so the wiring is worked
+    /// out again.
     pub(crate) fn set_cable(&mut self, p: Pos, kind: Option<u16>) {
         if let Some(i) = self.index(p) {
             self.cables[i] = kind.unwrap_or(NO_CABLE);
             self.cable_condition[i] = CONDITION_FULL;
-            self.wiring.0 = None;
+            self.wiring_changed();
         }
     }
 
@@ -351,14 +392,15 @@ impl Map {
     /// `tile`. Setting both together keeps them matching. Positions off
     /// the map are ignored.
     ///
-    /// This is the only way a tile changes in a game, so it's also where
-    /// the kept layout is thrown away, to be worked out again (D90).
+    /// This is the only way a tile changes in a game (loading a save
+    /// uses [`Map::rebuild_tiles`]), so it's where the kept layout and
+    /// wiring are thrown away, to be worked out again (D90).
     pub(crate) fn place(&mut self, p: Pos, structure: u16, tile: Tile) {
         if let Some(i) = self.index(p) {
             self.structure[i] = structure;
             self.tiles[i] = tile;
             self.condition[i] = CONDITION_FULL;
-            self.forget_layout();
+            self.tiles_changed();
         }
     }
 
@@ -377,7 +419,7 @@ impl Map {
             tiles.push(tile);
         }
         self.tiles = tiles;
-        self.forget_layout();
+        self.tiles_changed();
         Ok(())
     }
 
@@ -394,7 +436,7 @@ impl Map {
         if let Some(i) = self.index(p) {
             self.air[i] = mix;
             self.heat[i] = mix.total() * u64::from(mk);
-            self.stir(i);
+            self.air_changed(i);
         }
     }
 
@@ -415,7 +457,7 @@ impl Map {
         let heat = joules * heat::HEAT_PER_JOULE;
         self.heat[i] += heat;
         self.heat_added += heat;
-        self.warm(i);
+        self.heat_changed(i);
         true
     }
 
@@ -433,7 +475,7 @@ impl Map {
         let Some(i) = self.index(p) else {
             return 0;
         };
-        self.stir(i);
+        self.air_changed(i);
         let mix = &mut self.air[i];
         let (from, to) = match scrub {
             true => (&mut mix.co2, &mut mix.o2),
@@ -462,7 +504,7 @@ impl Map {
     pub fn set_temperature(&mut self, p: Pos, mk: u32) {
         if let Some(i) = self.index(p) {
             self.heat[i] = self.air[i].total() * u64::from(mk);
-            self.warm(i);
+            self.heat_changed(i);
         }
     }
 
@@ -697,7 +739,7 @@ impl Map {
     pub(crate) fn set(&mut self, p: Pos, tile: Tile) {
         if let Some(i) = self.index(p) {
             self.tiles[i] = tile;
-            self.forget_layout();
+            self.tiles_changed();
         }
     }
 

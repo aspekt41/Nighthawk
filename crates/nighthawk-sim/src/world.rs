@@ -908,7 +908,7 @@ impl World {
         // The grid is worked out several times a command (which machines
         // had power before and after, the lights): keep the wiring for
         // all of them, and again after the command changes anything.
-        self.keep_wiring();
+        self.refresh_wiring();
         let powered_before = self.powered_machines();
         // A blacked-out player can only wake up.
         let mut events = if self.is_conscious() {
@@ -918,7 +918,7 @@ impl World {
         } else {
             return Vec::new();
         };
-        self.keep_wiring();
+        self.refresh_wiring();
         events.extend(self.power_changes(&powered_before));
         events.extend(self.remember_carried());
         self.refresh_view();

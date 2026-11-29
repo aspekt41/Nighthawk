@@ -75,6 +75,15 @@ pub(super) type HeatParts<'a> = (
 );
 
 impl Layout {
+    /// Whether `other` lays the tiles out the same way: the same spaces,
+    /// links and hull, whatever the flags and the room to work in say.
+    fn same_shape(&self, other: &Layout) -> bool {
+        (&self.space_tiles, &self.spaces, &self.space_of)
+            == (&other.space_tiles, &other.spaces, &other.space_of)
+            && (&self.links, &self.link_starts) == (&other.links, &other.link_starts)
+            && (&self.hull, &self.hull_starts) == (&other.hull, &other.hull_starts)
+    }
+
     /// How many spaces there are.
     pub(super) fn space_count(&self) -> usize {
         self.spaces.len()
@@ -220,16 +229,23 @@ impl Map {
         self.layout.0 = Some(layout);
     }
 
-    /// Throws the layout and the wiring away, after a tile changes.
-    pub(super) fn forget_layout(&mut self) {
+    // The three notices below are how `Map`'s own code says what it just
+    // changed; see "What a map keeps" on `Map`. Each must be called by
+    // any code here that writes the fields it names.
+
+    /// Notice: what a tile *is* changed (`tiles`, `structure`). Throws
+    /// the layout away, and the wiring too, since what a structure
+    /// supplies or draws, and whether it's working, depend on it.
+    pub(super) fn tiles_changed(&mut self) {
         self.layout.0 = None;
         self.wiring.0 = None;
     }
 
-    /// Marks the space tile `i` is in as unsettled: its air has changed.
-    /// (If there's no layout kept, every space will start unsettled when
-    /// it's worked out.)
-    pub(super) fn stir(&mut self, i: usize) {
+    /// Notice: the air in tile `i` changed (`air`, and so its pressure
+    /// and temperature). Its space is no longer settled or still. (With
+    /// no layout kept there's nothing to mark: a new layout starts every
+    /// space unsettled and moving.)
+    pub(super) fn air_changed(&mut self, i: usize) {
         // A let-chain: each `let` must match for the body to run.
         if let Some(layout) = &mut self.layout.0
             && let Some(n) = layout.space_of[i]
@@ -239,13 +255,44 @@ impl Map {
         }
     }
 
-    /// Marks the space tile `i` is in as no longer still: its heat has
-    /// changed.
-    pub(super) fn warm(&mut self, i: usize) {
+    /// Notice: the heat in tile `i` changed (`heat`, warmer or colder),
+    /// with its air as it was. Its space is no longer still.
+    pub(super) fn heat_changed(&mut self, i: usize) {
         if let Some(layout) = &mut self.layout.0
             && let Some(n) = layout.space_of[i]
         {
             layout.still[n] = false;
+        }
+    }
+
+    /// Checks that what the map keeps is right (`World::check_kept` uses
+    /// it, for the tests): a kept layout is the one the tiles give now, a
+    /// space marked settled would split into exactly the same air again,
+    /// and one marked still would move no heat. The flags are tried on a
+    /// copy of the map, so nothing changes here.
+    pub(crate) fn check_kept(&self) -> Result<(), String> {
+        let Some(kept) = &self.layout.0 else {
+            return Ok(());
+        };
+        if !kept.same_shape(&self.work_out_layout()) {
+            return Err("the kept layout isn't what the tiles give now".into());
+        }
+        let mut copy = self.clone();
+        let mut layout = kept.clone();
+        for n in 0..kept.space_count() {
+            let (space, hole) = kept.space(n);
+            if kept.settled[n] {
+                copy.settle(space, hole);
+            }
+            if kept.still[n] && copy.spread_heat_in(&mut layout, n) {
+                return Err(format!("heat moved in still space {n}"));
+            }
+        }
+        // Settling a settled space, or moving a still one's heat, must
+        // have changed nothing at all.
+        match copy.air == self.air && copy.heat == self.heat {
+            true => Ok(()),
+            false => Err("a settled or still space changed when worked again".into()),
         }
     }
 
@@ -519,6 +566,36 @@ mod tests {
         let mut hulled = two_rooms();
         hulled.spread_heat();
         assert_eq!(still(&mut hulled), [false, false]);
+    }
+
+    #[test]
+    fn a_change_made_without_its_notice_is_caught_as_stale() {
+        // Code in this module can write a field without giving the
+        // notice; `check_kept` is what catches that. A sealed room away
+        // from the hull, so its air settles and its heat goes still.
+        let mut map = Map::filled(7, 5, 1, Tile::WALL);
+        for x in 2..5 {
+            map.place(Pos::new(x, 2, 0), 0, Tile::FLOOR);
+        }
+        map.fill_deck_air(0, Mix::STANDARD);
+        assert_eq!(map.check_kept(), Ok(()), "nothing kept yet");
+        map.spread_air();
+        map.spread_heat();
+        assert_eq!(map.check_kept(), Ok(()));
+        let i = map.index_of(Pos::new(3, 2, 0)).unwrap();
+        let mut heat = map.clone();
+        heat.heat[i] += 1_000_000;
+        let err = heat.check_kept().unwrap_err();
+        assert!(err.contains("heat moved in still space 0"), "{err}");
+        let mut air = map.clone();
+        air.air[i] = Mix::VACUUM;
+        air.heat[i] = 0;
+        let err = air.check_kept().unwrap_err();
+        assert!(err.contains("a settled or still space changed"), "{err}");
+        let mut tiles = map.clone();
+        tiles.tiles[i] = Tile::WALL;
+        let err = tiles.check_kept().unwrap_err();
+        assert!(err.contains("the kept layout"), "{err}");
     }
 
     #[test]

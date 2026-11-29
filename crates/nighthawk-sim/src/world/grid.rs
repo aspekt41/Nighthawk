@@ -136,10 +136,28 @@ impl World {
 
     /// Makes sure the map keeps the wiring as it is now, so the grid
     /// needn't work it out again this second (D90).
-    pub(super) fn keep_wiring(&mut self) {
+    pub(super) fn refresh_wiring(&mut self) {
         if self.map.wiring().is_none() {
             let wiring = self.work_out_wiring();
             self.map.keep_wiring(Arc::new(wiring));
+        }
+    }
+
+    /// Checks that what the map keeps is what would be worked out afresh
+    /// now: its layout, settled air and still heat (see `Map`'s "What a
+    /// map keeps"), and the wiring (D90). For tests: the equivalence test
+    /// calls it after every command, so a change that forgets to tell the
+    /// map what it changed fails there, naming what went stale. It's
+    /// `pub` only so integration tests can call it, and hidden from the
+    /// docs, since a game never needs it.
+    #[doc(hidden)]
+    pub fn check_kept(&self) -> Result<(), String> {
+        self.map.check_kept()?;
+        match self.map.wiring() {
+            Some(kept) if **kept != self.work_out_wiring() => {
+                Err("the kept wiring isn't what the map gives now".into())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -285,7 +303,7 @@ impl World {
     /// Returns the grid it ran, if anything could give power, for wear
     /// (D89) to use.
     pub(super) fn run_grid(&mut self) -> Option<PowerGrid> {
-        self.keep_wiring();
+        self.refresh_wiring();
         if !self.grid_has_power() {
             return None;
         }
@@ -540,17 +558,28 @@ mod tests {
         world.map.set_condition(BULB, false, 0);
         assert!(world.map.wiring().is_none(), "the bulb broke");
         assert!(world.is_unpowered(BULB), "worked out again without it");
-        world.keep_wiring();
+        world.refresh_wiring();
         world.map.set_condition(BULB, false, 10);
         assert!(world.map.wiring().is_none(), "mended");
-        world.keep_wiring();
+        world.refresh_wiring();
         world.map.set_cable(Pos::new(4, 0, 0), None);
         assert!(world.map.wiring().is_none(), "cable taken up");
-        world.keep_wiring();
+        world.refresh_wiring();
         let lamp = world.map.get(Pos::new(1, 0, 0)).unwrap();
         world.map.place(GENERATOR, 0, lamp);
         assert!(world.map.wiring().is_none(), "a structure changed");
         assert!(!world.grid_has_power(), "the generator is gone");
+    }
+
+    #[test]
+    fn kept_wiring_that_does_not_match_the_map_is_caught() {
+        let mut world = wired(["   ===", "", ""]);
+        world.apply(Command::Wait);
+        assert_eq!(world.check_kept(), Ok(()));
+        // As if cable had changed without the map being told.
+        world.map.keep_wiring(Arc::new(Wiring::default()));
+        let err = world.check_kept().unwrap_err();
+        assert!(err.contains("the kept wiring"), "{err}");
     }
 
     #[test]

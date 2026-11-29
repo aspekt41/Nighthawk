@@ -40,6 +40,8 @@ fn fingerprint(world: &mut World, steps: &[Step]) -> u64 {
     let mut print = Fnv::default();
     for &step in steps {
         let events = play(world, step);
+        // What the map keeps must be what a fresh working-out gives.
+        world.check_kept().expect("nothing kept has gone stale");
         print.add(format!("{events:?}").as_bytes());
         print.add(&world.state_hash().to_le_bytes());
     }
