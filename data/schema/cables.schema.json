@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CablesFile",
+  "description": "The JSON shape of one file in `data/cables/`.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional: the JSON Schema this file follows, so editors can check\nit as you type (`\"$schema\": \"../schema/cables.schema.json\"`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "cables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CableType"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "cables"
+  ],
+  "$defs": {
+    "CableType": {
+      "description": "One kind of cable.",
+      "type": "object",
+      "properties": {
+        "conducts": {
+          "description": "Power passes along it. Optional: `true`. A burnt-out cable, or a\nswitch that's off, conducts nothing, and so splits the network.",
+          "type": "boolean",
+          "default": true
+        },
+        "description": {
+          "description": "A sentence or two for look mode.",
+          "type": "string"
+        },
+        "glyph": {
+          "description": "The character the power overlay draws it with.",
+          "type": "string",
+          "maxLength": 1,
+          "minLength": 1
+        },
+        "id": {
+          "description": "How maps, recipes and constructions refer to it, like `\"cable\"`.",
+          "type": "string"
+        },
+        "material": {
+          "description": "The id of the material it's made of.",
+          "type": "string"
+        },
+        "name": {
+          "description": "How it's shown to the player, like \"power cable\".",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "glyph",
+        "material"
+      ]
+    }
+  }
+}

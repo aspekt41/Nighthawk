@@ -22,8 +22,90 @@ JSON in `data/`. Design history and every decision are in `docs/`.
    (the M0–M6 table). Starting M3? Read
    [`docs/scoping/04-m3-handoff.md`](docs/scoping/04-m3-handoff.md) first:
    where M2 left the game, a proposed plan and the questions to ask the
-   owner before the first step.
+   owner before the first step. Starting M4.3? Its tasks, target and
+   baseline are in [`docs/scoping/05-m4.3-plan.md`](docs/scoping/05-m4.3-plan.md).
 3. Run `git status` and `scripts/check.sh` so you start from a known-good state.
+4. Read [ARCHITECTURE.md](ARCHITECTURE.md): where the code lives, how a
+   command flows through `World::apply`, and what to touch to add a new
+   kind of content.
+
+## Starting in a fresh session
+
+What an agent with no memory of this project had to work out again (the
+M3.1 session, D75). Read this before your first edit.
+
+- **Install the gate tools first.** A fresh container may lack them, and
+  `scripts/check.sh` then *skips* coverage and complexity and still says
+  "All checks passed". Install them, then run with `CI=1` so a missing
+  tool fails instead:
+  `pip install lizard`, `rustup component add llvm-tools-preview`,
+  `cargo install cargo-llvm-cov --locked`, then `CI=1 scripts/check.sh`.
+- **Where you are.** The roadmap's milestone row lists the steps with ✅;
+  the newest `D<n>` rows of the decision log say what the last step
+  did and what's planned. The handoff file for the milestone (like
+  `04-m3-handoff.md`) has the next decision number and save version.
+- **Follow an existing feature end to end** before building a similar
+  one. Construction was modelled on crafting: `craft.rs` (content) →
+  `World::craft_blocked` and `World::craft` (rules and effect) →
+  `Command::Craft` and `Event::Crafted`/`CannotCraft` → `keys.rs`
+  (`GAME_KEYS`, `crafting_action`) → `app.rs` (`crafting: Option<usize>`,
+  `on_crafting`) → `ui.rs` (`crafting_panel`) → `text.rs` (log lines) →
+  `help.rs` (`HelpContext`). Grep for one name and follow it through.
+- **A new field on the TUI's `View` or `App`** must be added in every test
+  that builds one field by field (`View { … crafting: None, … }`): the
+  compiler lists them. Prefer `..View::default()` in new tests.
+- **The sidebar is full.** Each key-hint line is at most 22 characters
+  (`SIDEBAR_WIDTH` 24 minus the border), and the line count is what fits
+  80×24; tests fail if either grows. Repack the hints rather than adding
+  a line.
+- **Complexity limits bite on dispatch `match`es.** `World::act`,
+  `text::describe` and `text::describe_in` sit near CCN 10; a new command
+  or event goes in a helper (`handle_gear`, `build_text`, …) rather than
+  another arm.
+- **Clippy's 60-line limit applies to tests too.** Long tables of error
+  cases go in a helper that checks a list (see
+  `construction::tests::check_errors`).
+- **Content changes move the golden hash.** Read the failure message: the
+  same seconds (1866) and ambient count (74) mean the scripted game played
+  the same, so only content changed; take the new hash. A change in either
+  number means the game changed: find out why first.
+- **A new field in `Content` or `World` changes the save.** Bump
+  `SAVE_VERSION`, decide whether older versions still load (give the new
+  field `#[serde(default)]` and accept them in `check_header`), update the
+  version tests, then `agent-tools/bless.py` the `EXPECTED_SAVE` snapshot.
+- **New content can change existing tests' events.** Test content that
+  uses `scrap` teaches constructions, so tests that pick up scrap and
+  compare every event see an extra `InspiredToBuild`. That's expected;
+  update the test and say why.
+- **Power needs cable (D77).** A machine (`supplies_w` or `draws_w`) is
+  connected only through the cable run through its tile: a test map with
+  a generator and a bulb and no `wiring` rows leaves the bulb dark. Map
+  changes can also crowd the look and interact panels (16 lines each at
+  80×24): cable under a door adds a menu line, so the shipped wiring runs
+  around doors and the gear locker.
+- **Long sleeps need a room that stays livable (D80).** A sleeper
+  wakes at any warning, and a small sealed test room grows cold and short
+  of oxygen within hours (you breathe out CO₂, the hull leaks heat). Sleep
+  tests use a hot room (100 °C, or `heat::MAX_CELSIUS` and a bigger room
+  for sixteen hours) so nothing but the rule under test wakes them. Set
+  `world.sleep_pressure` directly in unit tests rather than waiting.
+  Dark tiles in view wake a sleeper too, by unease (D88): a sleep test
+  room must be lit end to end, and wall lamps leave a shadow along their
+  own wall, so light it from both sides. Set `world.unease` directly.
+- **Edit JSON data as text.** Loading a data file and writing it back with
+  Python's `json` module reformats the whole file (every short array
+  spread over lines). Insert the new entry with an exact string
+  replacement instead.
+- **`agent-tools/play.py` names keys in braces** (`{Enter}`, `{Esc}`), and
+  long actions need time: the debug build simulates about 300 to 600 game
+  seconds per real second, so add `{wait:5000}` after a 20-minute job or
+  the screen hasn't caught up. To test something deep in the game, copy
+  `data/` to your scratch folder, place what you need on the map's `@`
+  tile, and pass `--data` that folder.
+- **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
+  scoping file. To add a decision, read the Decisions tab's table, then
+  insert a row after the last one; to change the roadmap, replace the
+  exact text in its cell.
 
 ## Commands
 
@@ -60,6 +142,8 @@ rather than accepting a skipped step.
    Never give Rust code knowledge of a particular piece of content (an id
    like `"door"` or `"weld"`): `tests/new_content.rs` fails if non-test
    code mentions riveting, and the same rule holds for everything else.
+   `World`'s code may be split into child modules in `src/world/` (like
+   `world/build.rs`, D75), which can use its private fields.
 2. **The sim is deterministic (D22).** Randomness only via `GameRng`
    (`crates/nighthawk-sim/src/rng.rs`): add a new `Stream` variant with a
    new number for each new system; never renumber or reuse one; never use
@@ -197,15 +281,18 @@ precise error and exits with code 1 before entering raw mode.
   `crate::map_file::parse_map_for_tests as parse_map`: it parses with a
   small test set (`Content::for_tests()`) of qualities (`LASER`, `WELD`,
   `SCREW`), actions (open, close, cut, repair, pick up, weld, take out,
-  smash, dismantle; their numbers are `OPEN`, `CLOSE`, `CUT`…
-  `DISMANTLE` in `crate::action::tests`), materials (steel and a hard
+  smash, dismantle, crank, 60 s, D78, and maintain, D89; their numbers are `OPEN`,
+  `CLOSE`, `CUT`… `DISMANTLE`, `CRANK`, `MAINTAIN` in `crate::action::tests`), materials (steel and a hard
   alloy, both tagged `metal`),
   structures (one for each kind of tile, named for it
   it: `"wall"`, `"floor"`, `"door"`, `"open_door"`…, plus `"frame"`, a
   floor, `"lamp"`, a wall with light 20, `"airlock"`, a door with a
-  breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which feeds the `"mains"`
-  circuit, `"dead_generator"`, and `"bulb"`, a light 20 on `"mains"`,
-  dark while nothing feeds it) and items
+  breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which
+  supplies 100 W to the cable under it, `"dead_generator"`, and `"bulb"`,
+  a light 20 drawing 10 W, dark without power), cables (D76: `"cable"`
+  `=`, `"burnt"` `%`, which conducts nothing, `"switch_on"` `/` and
+  `"switch_off"` `|`; lay them in a test map with a `wiring_legend` and
+  each deck's `wiring` rows) and items
   (`"suit"`, worn on the `"body"`, with two 1 L pockets, `"cutter"` with LASER 1, `"scrap"`,
   `"lamp"` with light 2 and no cell; then `"cell"`, a 10 kJ power cell,
   `"torch"`, a light 3 lamp drawing 10 W, and `"saw"`, LASER 2 drawing
@@ -223,17 +310,36 @@ precise error and exits with code 1 before entering raw mode.
   opening an `"airlock"` makes an `"airlock_open"` and closing turns it
   back, 2 s each, and welding
   one with WELD 2 makes a `"wall"`, 40 s; repairing a `"dead_generator"`
-  with 1 scrap makes a `"generator"`, 10 s)
+  with 1 scrap makes a `"generator"`, 10 s; on cable, repairing `"burnt"`
+  with 1 scrap makes `"cable"`, 30 s, dismantling `"cable"` (SCREW 1)
+  takes it out for 1 scrap, 10 s, and opening `"switch_on"` makes
+  `"switch_off"` and closing turns it back, 1 s)
   and crafts (craft 0 makes a `"cutter"` from 2 metal scrap, of the scrap's
   material, 60 s; craft 1 makes 2 `"lamp"`s from a scrap and a cutter
-  with LASER 1, 30 s), and puts the player on
+  with LASER 1, 30 s) and constructions (construction 0 builds a
+  `"wall"` on `"floor"` from 2 metal scrap, of the scrap's material, with
+  SCREW 1, 60 s; 1 builds a `"cabinet"` from 1 scrap, 30 s; 2 builds a
+  `"bench"` from nothing, so it's always known, 10 s; 3 lays `"cable"`
+  through a `"floor"` or a `"wall"` from 1 scrap, 5 s), and puts the
+  player on
   `"floor"` if the legend doesn't say what `@` is. Test furniture: a
   `"crate"` in the way, a `"bench"` two tiles across that makes crafts
-  within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"`,
+  within reach twice as fast (`crafting_speed_percent` 200), a walkable `"stool"` that is a bed (D80),
   a `"cabinet"` that blocks sight and holds 1 L, a `"dock"` that holds
   1 L, charges cells in it at 100 W and refills canisters at 100 ml a
-  second, and a `"pod"` two tiles across
-  that revives you. Test rooms are dark
+  second, a `"pod"` two tiles across
+  that revives you, a `"battery"` storing 1 kJ at up to 50 W, a
+  `"crank"` giving 20 W while it's worked (D78), a `"heater"` drawing
+  50 W at priority 4 with a 25 °C thermostat and a `"scrubber"` drawing
+  30 W at priority 7 that scrubs 4 Pa of CO₂ a second (D79). Waste heat
+  and breathing change the air and heat, so `Map::heat_added` and
+  `Map::converted` keep the conservation tests balanced. Your body adds
+  100 W to the air of your tile every second (D83, `body::BODY_HEAT_W`),
+  so a small test room warms while you wait in it. Test wear (D89):
+  the `"bulb"` (SCREW 1, repaired with 1 scrap), the `"heater"` (no
+  tools) and `"cable"` (SCREW 1, 1 scrap) wear while running; the
+  generator never does. To set a condition from outside the sim (TUI or
+  integration tests), edit a save's text (see `tests/wear.rs`). Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
   `crates/nighthawk-sim/tests/common/mod.rs`, which loads the real `data/`;

@@ -16,8 +16,8 @@ the files in its folder. Mistakes name the folder and the file, for example
 `data/structures: invalid structures file doors.json: missing field "name"`.
 
 The folders load in this order, and each may refer to the ones before it:
-`qualities`, `actions`, `materials`, `structures`, `furniture`, `items`,
-`recipes`, `crafts`.
+`qualities`, `actions`, `materials`, `structures`, `furniture`, `cables`,
+`items`, `recipes`, `crafts`, `constructions`.
 
 Every tile on a map is a **structure** (what it is: a bulkhead, a door)
 made of a **material** (what it's made of: steel, Nanocarbon Alloy). A tile
@@ -25,7 +25,8 @@ can also have a piece of **furniture** standing on it (a bunk, a stasis
 chamber), which may cover several tiles.
 
 **Everything about a thing is here, not in Rust** (decision D43): which
-structures, furniture, materials, items, tool qualities, actions and recipes exist,
+structures, furniture, materials, items, tool qualities, actions, recipes,
+crafts and constructions exist,
 what they're called, what keys do what, how long things take and what the
 log says. The game's code only knows what each *field* means. See [How to
 add things](#how-to-add-things) for worked examples.
@@ -99,8 +100,8 @@ usually following a recipe (below). The menu lists actions in file order.
 | `on_own_tile` | Optional. It can be done to the tile you stand on (picking up). Otherwise you're told to step out first. |
 | `clear_of_items` | Optional. Items lying on the tile block it (they'd end up inside a repair). |
 | `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` or `SAW 2` to cut). A material that lists none can't have it done at all. |
-| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) |
-| `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe. |
+| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) Or `crank`: work the hand crank there (furniture with `crank_w`) for the action's `seconds`, its watts going into its network every second. Or `maintain`: put the most worn thing on the tile back to new, with the tools its entry in `wear/` needs, and its parts too if it's broken; it takes its time from that entry, so give no `seconds`. |
+| `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe, and a `maintain` action from what it maintains. |
 | `done` | Only for recipe actions, and required: the log line when it's done. `{was}` is the structure's name before, `{now}` after: "You cut through the {was}." |
 | `on_bump` | Optional. Walking into a solid tile does this action, if it can be done there (walking into a shut door opens it). |
 | `shortcut` | Optional. Its key also works while playing, followed by a direction (`c` then `l` closes the door to the east). It may not be a key the game already uses while playing (`a t V e i S q Q`). |
@@ -175,9 +176,10 @@ other change.
 | `see_through` | Optional. You can see through it though it's solid, like a window. Left out, solid structures block sight. Walkable structures never block it, so it's for solid ones only. |
 | `light` | Optional. It gives light, reaching this many tiles (1 to 20) in a circle, with walls casting shadows; the emergency lights reach 10. Without light the ship is dark: you see only the tiles right around you. A light set into a wall shines out of every side of it. |
 | `interlock_tiles` | Optional, solid structures only. A pressure door's breach interlock: it won't open while the space on one side is venting to space and the space on another side holds more than this many tiles of air, so only a small sealed airlock can open onto a breach. An airlock cycles: if the door is held only because another open door in the spaces on either side of it could shut (some recipe turns it into a door with `interlock_tiles`, and nothing is in its way), opening this one shuts that one first, by its own closing recipe. Look mode shows such a door's gauges, the air on each side. The airlock doors use 4. |
-| `supplies` | Optional. The circuit it feeds while it stands, like `"emergency"`: it's a running power source, like a working generator. Until the power network (M3) a circuit is only a name: anything supplying it powers everything on it, anywhere on the ship. |
-| `circuit` | Optional. The circuit it's on: its `light` shines only while something feeds that circuit, and it's drawn dark grey while nothing does. Some structure must supply the circuit (a typo is a load error); a structure can't both feed a circuit and be on one. |
-| `unpowered_description` | Optional, only with `circuit`. What look mode says about it while its circuit has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
+| `supplies_w` | Optional. The watts it puts into the network of the cable run through its tile, while it stands: it's a running power source, like a working generator (the emergency generator gives 400). See [Cables](#cables-cablesjson). |
+| `draws_w` | Optional. The watts it draws from the network of the cable through its tile: it needs power. Its `light` shines only while it has power, and it's drawn dark grey while it hasn't. A structure can't both supply and draw. |
+| `priority` | Optional, for a structure that draws power: when its network can't power everything, the lowest priority switches off first (a brown-out). Default 5; the power readout is 9. |
+| `unpowered_description` | Optional, only with `draws_w`. What look mode says about it while it has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
 | `material` | The material it's made of, unless a map legend says otherwise. |
 | `colour` | Optional. Draw it in this colour (same names as materials). Otherwise ladders are cyan, leaks red (bold from 100 cm²), floor dark grey, and solid structures their material's colour. Doors are `light_red`; a damaged door is `red`. |
 
@@ -209,6 +211,13 @@ tile, and it's still one thing: a stasis chamber is two tiles long.
 | `charges_w` | Optional. It charges power cells put in it at this many watts, like the charging port in your own stasis chamber (100 W): each second, the first cell inside that isn't full, on its own or in something that runs on one, gains that many joules. Needs `holds_ml`. Left out, it charges nothing. |
 | `revives` | Optional. It's a lifepod, like your own stasis chamber: after blacking out you come to on the first free tile around the first piece that does, and while you stand beside one its emergency air and heat keep your breath and warmth from falling (decisions D15, D63). Left out, it doesn't. |
 | `crafting_speed_percent` | Optional. It's a workbench: while it's within reach (beside you), crafts go at this percentage of their normal speed, 101 to 1000, like the ship's workbench (200, so every craft takes half its time, rounded up). The best one in reach counts; they don't add up. The shorter time is also how long a powered tool works, and so the charge it draws. Left out, it doesn't help. |
+| `stores_kj`, `battery_w` | Optional, both or neither. It's a battery bank (D78): it stores up to `stores_kj` kJ, charging from a surplus on the network of the cable under it and covering a shortfall, at up to `battery_w` watts either way. Look mode says how much it holds. |
+| `crank_w` | Optional. It's a hand crank: the `crank` action works it, putting this many watts into its network while it lasts (the shipped one gives 75 W, about what a person can keep up). |
+| `draws_w` | Optional. It's a machine (D79): it draws this many watts from the network of the cable under it, and every watt it draws ends up as heat in the air of its tile, so a heater is a machine that's all heat. Look mode says whether it has power. |
+| `priority` | Optional, for a machine: when its network can't power everything, the lowest priority switches off first. Default 5; the shipped heater is 4 and the scrubber 7. |
+| `scrubs_pa_per_s` | Optional, with `draws_w`. While it has power, it turns this many pascals of CO₂ in the air of its tile back into O₂ each second, like the oxygen scrubber (2). You breathe out about two-thirds of a pascal of CO₂ a second into the air of your tile. |
+| `thermostat_celsius` | Optional, with `draws_w`. It draws power only while the air of its tile is colder than this (whole °C), like the heater (20). Idling, it still counts as having power. |
+| `bed` | Optional. It's a bed, like the crew bunks: you sleep faster beside one (D80), losing 4 points of sleep pressure a second instead of 3 on the floor. Left out, it isn't. |
 | `refills_ml_per_s` | Optional. It refills oxygen canisters at this many millilitres a second, like your stasis chamber's emergency oxygen line (20): each second, the first canister inside it that isn't full (on its own or in a suit), and the canister of a sealed suit you wear while you stand beside it. Left out, it refills nothing. |
 
 A game may have no furniture at all; the folder must still exist.
@@ -243,6 +252,8 @@ standing there first, then for the structure.
 | `from` | The structure it acts on, with `to`. Only one recipe per action per structure. |
 | `to` | The structure it becomes. |
 | `furniture` | Instead of `from` and `to`: the kind of furniture it acts on, which it takes away (every tile of it); anything inside spills on the floor. Only one recipe per action per kind of furniture. |
+| `cable` | Instead of `from` and `to` or `furniture`: the kind of cable it acts on, run through the tile (D76). It's offered only where no recipe for the same action fits the furniture or the structure there. |
+| `cable_to` | Optional, only with `cable`: the kind of cable it becomes (a burnt-out cable mended into cable, a switch flipped). Left out, the cable is taken out of the tile. |
 | `seconds` | How long it takes (at least 1). If the player blacks out partway, nothing changes and nothing is used. |
 | `uses` | Optional. Items it uses up from your pockets, then from containers within reach, as `{ "item": id, "count": n }` (n at least 1), and optionally `"tag"`: only items of a material with that tag count and get used. The menu shows them ("Repair: 1 metal scrap") and says if you're short. |
 | `gives` | Optional. Items it leaves on the floor where the work was done (at your feet if the result is solid), as `{ "item": id, "material": id, "count": n }`: the material is optional (the item's own), and the count is a number or `[least, most]`, a range rolled each time (from the game's seed, so a replay rolls the same). Smashing gives ranges; dismantling gives everything. |
@@ -253,8 +264,10 @@ standing there first, then for the structure.
 
 How to make items from items in your pockets or in containers within
 reach (a locker beside you), on the crafting screen
-(`C`). You know a craft once you've carried every kind of item it uses at
-some time: pick up your first scrap and the shiv comes to mind.
+(`C`). You know a craft once you've carried any kind of item it uses at
+some time (D82): pick up your first scrap and the shiv comes to mind,
+with everything else made with scrap, and the crafting screen says what
+each still needs, so it's something to look for.
 
 ```json
 { "crafts": [
@@ -278,6 +291,111 @@ What you make goes into your pockets, or falls at your feet if there's no
 room. The screen lists every craft you know, with what it uses and how
 long it takes, greyed with the reason if you can't make it yet ("needs
 CUT 1", "needs 1 rigid scrap").
+
+## Constructions (`constructions/*.json`)
+
+What you can build on the build screen (`B`, decision D75): a structure
+that takes a tile's place (a partition wall, a door) or a piece of
+furniture that stands on it (a locker, a workbench). Choose one, then a
+direction: it's built on the tile beside you that way. As with crafts, you
+know a construction once you've carried any kind of item it uses (D82), and
+its items and tools can come from your pockets or a locker beside you.
+
+```json
+{ "constructions": [
+  { "id": "partition_wall", "structure": "partition_wall", "on": ["deck_plating"],
+    "material": "from_used", "seconds": 1200,
+    "uses": [ { "item": "metal_plate", "count": 2 }, { "item": "metal_pipe", "count": 2 },
+              { "item": "fasteners", "count": 4 } ],
+    "needs": { "WRENCH": 1 } },
+  { "id": "locker", "furniture": "locker", "on": ["deck_plating"], "seconds": 900,
+    "uses": [ { "item": "metal_plate", "count": 3 }, { "item": "fasteners", "count": 4 } ],
+    "needs": { "WRENCH": 1 } } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique across all construction files. |
+| `structure` | The structure it turns the tile into, from `structures/`. Give exactly one of this, `furniture` and `cable`. |
+| `furniture` | The kind of furniture it puts on the tile, from `furniture/`. A piece more than one tile across has the chosen tile as its top-left one, and every tile it covers must suit it. |
+| `cable` | The kind of cable it runs through the tile, from `cables/`: under the floor or inside the wall, whatever stands or lies there, so long as the tile has no cable yet. You can lay it under your own feet. |
+| `on` | The structures it can be built on (at least one), or for cable, run through. Furniture needs ones you can walk on. |
+| `material` | Optional. `own` (the default): the structure's or furniture's own material. `from_used`: the material of the first item used; needs `uses`. |
+| `uses` | Optional. Items it uses up, written as in crafts. Carrying every kind listed, once, teaches it; one that uses nothing is always known. |
+| `needs` | Optional. Tool levels it needs, all of them, like `{ "WRENCH": 1 }`. |
+| `seconds` | How long it takes (at least 1). Blacking out partway builds nothing and uses nothing. |
+
+A tile can't be built on if you can't see it, it isn't beside you, you
+stand on it, it isn't one of `on`, furniture stands there, or something
+lies on it; the log says which. Taking a built thing down is an ordinary
+recipe: `dismantle_partition_wall` in `recipes/salvage.json` turns a
+partition wall back into deck plating, and lockers and workbenches
+already have dismantling recipes.
+
+## Wear (`wear/*.json`)
+
+What wears out while it runs, and how it's kept going (decision D89).
+Loaded last, since each entry names a thing of an earlier kind. Anything
+without an entry never wears, like your stasis chamber.
+
+```json
+{ "wear": [
+  { "structure": "circuit_light", "days_per_percent": 1,
+    "needs": { "SOLDER": 1 }, "seconds": 600,
+    "repair": [ { "item": "glass_lens", "count": 1 } ] } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `structure`, `furniture` or `cable` | Exactly one: the id of what wears. |
+| `days_per_percent` | How many days of running it takes to lose its first 1% when new. It wears twice as fast for every tenth it has lost, so from a fifth left it's gone within hours. *Running* means: cable on a network power is flowing through, a machine drawing power, a generator supplying a network that uses it, a battery bank charging or draining, a crank being worked. |
+| `needs` | Optional. Tool levels the `maintain` action (`M` in the interact menu) takes, all of them. |
+| `seconds` | How long maintaining it takes when it's worn right out; in proportion to how worn it is, but never under a tenth of this. |
+| `repair` | Optional. Parts it takes as well once it's broken (worn to nothing), like `uses` in a recipe. Broken cable conducts nothing; a broken machine neither draws nor supplies power. |
+
+Look mode says how worn anything is, once it isn't new, and what a broken
+one needs. The log warns as it falls past half and a fifth, and when it
+breaks.
+
+## Cables (`cables/*.json`)
+
+Kinds of cable for the ship's hidden wiring (D76): what each tile's cable
+is, laid by maps (`decks[].wiring`), constructions and recipes. Cable runs
+under floors and inside walls, one per tile, and isn't drawn on the map;
+the power overlay (`P`) shows it, green where it's live, yellow where
+batteries are keeping it going, red where it's dead and magenta where it
+carries nothing.
+
+```json
+{ "cables": [
+  { "id": "cable", "name": "power cable", "description": "Insulated copper cable.",
+    "glyph": "=", "material": "copper" },
+  { "id": "burnt_cable", "name": "burnt-out cable", "description": "It carries nothing.",
+    "glyph": "%", "material": "copper", "conducts": false } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique across all cable files. |
+| `name`, `description` | What look mode says about the wiring in a tile. |
+| `glyph` | How the power overlay draws it. |
+| `material` | What it's made of. |
+| `conducts` | Optional, default `true`. Whether power passes along it. A burnt-out cable or a switch that's off doesn't, and so splits the network. |
+
+A **network** is a connected run of conducting cable: each cable joins the
+cables on the four tiles beside it, on the same deck. Every second, each
+network sets watts against watts (D78): the `supplies_w` of its
+structures (and a hand crank's `crank_w` while it's worked) against the
+`draws_w` of its machines. A surplus charges its battery banks; a
+shortfall comes out of them, each at up to its `battery_w`. If that's
+still not enough, machines switch off, the lowest `priority` first, until
+what's left fits (a brown-out, logged as "Not enough power"). A furniture
+machine is on the network of the first of its tiles with cable. Every
+watt a machine draws warms the air of its tile, or for one set into a
+wall, the air beside it (D79). Mending,
+switching and taking up cable are recipes with `cable` (see
+`recipes/wiring.json`); laying it and building a switch are constructions
+with `cable`.
 
 ## Items (`items/*.json`)
 
@@ -361,6 +479,8 @@ once, and the legend says what it stands on (something walkable).
 | `decks[].pressure` | Optional. The deck's starting air pressure as a percentage of normal ship air (101.3 kPa: 21% O2, 79% N2, a trace of CO2), from 0 (vacuum) to 200. Default 100. Each second, air evens out across every connected open space (joined by open floor, open doors and ladders), so a deck at 60% next to a full one shares their air as soon as time passes. |
 | `decks[].temperature` | Optional. The deck's starting air temperature in whole °C, from −270 (about as cold as deep space) to 200. Default 20. Vacuum has no temperature, so it doesn't matter on a deck at pressure 0. Warm and cold air mix where they meet, and heat slowly leaks out through the hull (the solid tiles around the map's border). |
 | `decks[].rows` | The deck drawn as text, one string per row. |
+| `wiring_legend` | Optional. One character → a kind of cable from `cables/`, for the decks' `wiring` rows: `{ "=": "cable", "%": "burnt_cable" }`. A space always means no cable, so it can't be a key. |
+| `decks[].wiring` | Optional. The ship's cable on that deck, drawn over `rows` in the characters of `wiring_legend`: cable runs under floors and through walls, one per tile. A space, or anything past the end of a short row or after the last row, is no cable. |
 
 ### Stairs
 
@@ -455,4 +575,4 @@ is built the same way.
 A floor grate is a walkable structure; a weak, leaky panel is a solid one
 with a `leak_cm2`; a ceiling lamp over a walkway is a walkable one with a
 `light`. Properties are all there is to a tile's simulation:
-`walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies` and `circuit` (see [Structures](#structures-structuresjson)).
+`walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies_w` and `draws_w` (see [Structures](#structures-structuresjson)).

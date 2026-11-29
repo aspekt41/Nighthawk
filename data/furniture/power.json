@@ -1,0 +1,46 @@
+{
+  "$schema": "../schema/furniture.schema.json",
+  "furniture": [
+    {
+      "id": "battery_bank",
+      "name": "battery bank",
+      "description": "A rack of makeshift cells wired in parallel and bolted to a plate, with a charge meter and a fat cable to the deck. It stores power from a surplus on its network and gives it back when the network runs short.",
+      "glyph": "▤",
+      "material": "steel",
+      "colour": "yellow",
+      "stores_kj": 240,
+      "battery_w": 300
+    },
+    {
+      "id": "hand_crank",
+      "name": "hand crank",
+      "description": "A geared crank turning a coil of wound wire: a dynamo you work by hand. Cranking it puts about as much into its network as a person can keep up, enough to charge a battery bank slowly.",
+      "glyph": "φ",
+      "material": "steel",
+      "colour": "cyan",
+      "crank_w": 75
+    },
+    {
+      "id": "space_heater",
+      "name": "space heater",
+      "description": "A coil of resistance wire behind a perforated plate, with a bimetal thermostat that cuts it out at 20 °C. Every watt it draws goes into the air around it. It draws 300 W while it heats, a big share of the emergency generator's 400.",
+      "glyph": "Ħ",
+      "material": "steel",
+      "colour": "light_red",
+      "draws_w": 300,
+      "priority": 4,
+      "thermostat_celsius": 20
+    },
+    {
+      "id": "oxygen_scrubber",
+      "name": "oxygen scrubber",
+      "description": "A humming canister of catalyst beds and fans that pulls CO₂ out of the air around it and gives back oxygen, enough to keep up with a few people breathing. It draws 150 W, all of it ending up as warmth.",
+      "glyph": "Θ",
+      "material": "steel",
+      "colour": "blue",
+      "draws_w": 150,
+      "priority": 7,
+      "scrubs_pa_per_s": 2
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "$schema": "../schema/recipes.schema.json",
+  "recipes": [
+    {
+      "id": "mend_burnt_cable",
+      "action": "repair",
+      "cable": "burnt_cable",
+      "cable_to": "cable",
+      "seconds": 300,
+      "uses": [{ "item": "insulated_cable", "count": 1 }],
+      "needs": { "SOLDER": 1 }
+    },
+    {
+      "id": "take_up_cable",
+      "action": "dismantle",
+      "cable": "cable",
+      "seconds": 120,
+      "needs": { "SCREW": 1 },
+      "gives": [{ "item": "insulated_cable", "count": 1 }]
+    },
+    {
+      "id": "take_up_burnt_cable",
+      "action": "dismantle",
+      "cable": "burnt_cable",
+      "seconds": 120,
+      "needs": { "SCREW": 1 },
+      "gives": [{ "item": "scrap", "material": "copper", "count": 1 }]
+    },
+    {
+      "id": "switch_off",
+      "action": "flip",
+      "cable": "switch_on",
+      "cable_to": "switch_off",
+      "seconds": 2
+    },
+    {
+      "id": "switch_on",
+      "action": "flip",
+      "cable": "switch_off",
+      "cable_to": "switch_on",
+      "seconds": 2
+    },
+    {
+      "id": "take_out_switch_on",
+      "action": "dismantle",
+      "cable": "switch_on",
+      "seconds": 180,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "take_out_switch_off",
+      "action": "dismantle",
+      "cable": "switch_off",
+      "seconds": 180,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    }
+  ]
+}

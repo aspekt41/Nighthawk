@@ -1,8 +1,8 @@
 //! The words the game shows the player: log lines for sim events.
 
 use nighthawk_sim::{
-    Action, Blocked, BreathLevel, Cause, DateTime, Event, ItemRef, Pos, Sound, SuitAirLevel,
-    Vertical, WarmthLevel, World,
+    Action, Blocked, BreathLevel, Builds, Cause, DateTime, Event, ItemRef, PartKind, Pos, Sound,
+    SuitAirLevel, Tiredness, Unease, Vertical, WarmthLevel, World,
 };
 
 /// What you'd bump into at `at`: the furniture there, or else the
@@ -27,6 +27,9 @@ pub fn describe_in(world: &World, event: Event) -> Option<String> {
         // Events about items get their own function, so this `match`
         // stays under the complexity limit.
         _ => item_event_text(world, event)
+            .or_else(|| build_text(Some(world), event))
+            .or_else(|| grid_text(Some(world), event))
+            .or_else(|| wear_text(Some(world), event))
             .or_else(|| power_text(Some(world), event))
             .or_else(|| dress_text(Some(world), event))
             .or_else(|| describe(event)),
@@ -47,6 +50,61 @@ fn dress_text(world: Option<&World>, event: Event) -> Option<String> {
         Event::Inspired { item, crafts } => Some(inspired_text(world, item, crafts)),
         _ => None,
     }
+}
+
+/// Log lines for building (decision D75): new ideas for things to build,
+/// something built, or why it couldn't be. `world`, if given, names what
+/// was built. `None` for any other event.
+fn build_text(world: Option<&World>, event: Event) -> Option<String> {
+    match event {
+        Event::InspiredToBuild { item, builds } => {
+            let name = item_type_name(world, item);
+            Some(match builds {
+                1 => format!("The {name} gives you an idea for something to build. Press B."),
+                _ => format!("The {name} gives you ideas for {builds} things to build. Press B."),
+            })
+        }
+        Event::Built { construction, .. } => Some(match world {
+            Some(w) => format!(
+                "You finish building the {}.",
+                construction_name(w, construction)
+            ),
+            None => "You finish building it.".into(),
+        }),
+        Event::CannotBuild { blocked, .. } => Some(match blocked {
+            Blocked::NotPossible => "You can't build that there.".into(),
+            Blocked::NotKnown => "You don't know how to build that yet.".into(),
+            _ => blocked_text(blocked, u16::MAX, world),
+        }),
+        _ => None,
+    }
+}
+
+/// What construction number `construction` builds, like "partition
+/// wall" or "locker": the structure's or the furniture's name.
+pub fn construction_name(world: &World, construction: u16) -> String {
+    let content = world.content();
+    let Some(c) = content.constructions().get(usize::from(construction)) else {
+        return "thing".into();
+    };
+    let name = match c.builds() {
+        Builds::Structure(id) => content
+            .structures()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| &s.name),
+        Builds::Furniture(id) => content
+            .furniture()
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| &f.name),
+        Builds::Cable(id) => content
+            .cables()
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| &k.name),
+    };
+    name.cloned().unwrap_or_else(|| c.id.clone())
 }
 
 /// "The scrap gives you ideas for 5 new crafts. Press C to see them.":
@@ -114,7 +172,6 @@ fn power_text(world: Option<&World>, event: Event) -> Option<String> {
             )
         }
         Event::CannotPower(blocked) => cannot_power_text(blocked).into(),
-        Event::Powered { circuit, lights } => powered_text(world, circuit, lights),
         _ => return None,
     };
     Some(line)
@@ -172,19 +229,137 @@ fn suit_text(event: Event) -> Option<String> {
     Some(line)
 }
 
-/// "Power returns to the emergency circuit: 1 light comes on." (D66)
-fn powered_text(world: Option<&World>, circuit: u16, lights: u16) -> String {
-    let circuits = world.map(|w| w.content().circuits()).unwrap_or_default();
-    let name = circuits
-        .get(usize::from(circuit))
-        .copied()
-        .unwrap_or("ship's");
-    let back = format!("Power returns to the {name} circuit");
-    match lights {
-        0 => format!("{back}."),
-        1 => format!("{back}: 1 light comes on."),
-        n => format!("{back}: {n} lights come on."),
+/// Log lines for the power grid (D76): power coming or going, and cable
+/// mended, switched or taken up. `world`, if given, names the cable.
+/// `None` for any other event.
+fn grid_text(world: Option<&World>, event: Event) -> Option<String> {
+    Some(match event {
+        Event::Powered { lights } => match lights {
+            0 => "Power comes on.".into(),
+            1 => "Power comes on: 1 light comes on.".into(),
+            n => format!("Power comes on: {n} lights come on."),
+        },
+        Event::PoweredDown { lights, short } => powered_down_text(lights, short),
+        Event::Cranked { seconds, .. } => {
+            format!("You work the crank for {}.", minutes_seconds(seconds))
+        }
+        Event::Rewired { at, action, was } => match world {
+            Some(world) => rewired_text(world, at, action, was),
+            None => "Done.".into(),
+        },
+        _ => return None,
+    })
+}
+
+/// Log lines for wear (D89): something wearing out, breaking down, or
+/// maintained. `world`, if given, names it. `None` for any other event.
+fn wear_text(world: Option<&World>, event: Event) -> Option<String> {
+    let name = |kind| world.map_or_else(|| "machine".to_string(), |w| part_name(w, kind));
+    Some(match event {
+        Event::Worn { kind, percent, .. } => format!(
+            "The {} is wearing out: {percent}% left. Maintain it (M) before it breaks.",
+            name(kind)
+        ),
+        Event::BrokeDown { kind, .. } => format!(
+            "The {} has broken down. Repairing it (M) takes parts now.",
+            name(kind)
+        ),
+        Event::Maintained { kind, repaired, .. } => match repaired {
+            true => format!("You repair the {}. It's as good as new.", name(kind)),
+            false => format!("You maintain the {}. It's as good as new.", name(kind)),
+        },
+        _ => return None,
+    })
+}
+
+/// The name of a kind of structure, cable or furniture, like "power
+/// cable" or "emergency light".
+pub fn part_name(world: &World, kind: PartKind) -> String {
+    let content = world.content();
+    let name = match kind {
+        PartKind::Structure(n) => content.structures().get(usize::from(n)).map(|s| &s.name),
+        PartKind::Cable(n) => content.cables().get(usize::from(n)).map(|c| &c.name),
+        PartKind::Furniture(n) => content.furniture().get(usize::from(n)).map(|f| &f.name),
+    };
+    name.cloned().unwrap_or_else(|| "machine".into())
+}
+
+/// Log lines for tiredness and sleep (D80): growing more tired, sleeping,
+/// and not being tired enough to. `None` for any other event.
+fn sleep_text(event: Event) -> Option<String> {
+    Some(match event {
+        Event::Tired(level) => tired_text(level).into(),
+        Event::Slept { seconds, woken } => {
+            let hours = format!("{}:{:02}", seconds / 3600, seconds / 60 % 60);
+            match woken {
+                false => format!("You sleep for {hours} and wake rested."),
+                true => format!("You wake after {hours}, still tired."),
+            }
+        }
+        Event::CannotSleep => "You're not tired enough to sleep.".into(),
+        Event::TooFrightenedToSleep => {
+            "You're too frightened to sleep here. Find somewhere lit, and shut the door.".into()
+        }
+        Event::Unease { level, rising } => unease_text(level, rising).into(),
+        _ => return None,
+    })
+}
+
+/// What growing more uneasy feels like, or calming down (D88).
+fn unease_text(level: Unease, rising: bool) -> &'static str {
+    match (level, rising) {
+        (Unease::Calm, _) => "You feel calmer. The light helps.",
+        (_, false) => "Your nerves settle a little.",
+        (Unease::Uneasy, true) => "The dark around you makes you uneasy: you're a little slower.",
+        (Unease::Nervous, true) => "You keep glancing into the dark. Your hands aren't steady.",
+        (Unease::Frightened, true) => {
+            "You're frightened of the dark: too jumpy to sleep, and slow."
+        }
+        (Unease::Panicked, true) => {
+            "Panic grips you: everything takes twice as long. Get to the light!"
+        }
     }
+}
+
+/// What growing more tired feels like, and how much slower it makes you.
+fn tired_text(level: Tiredness) -> &'static str {
+    match level {
+        Tiredness::Rested => "You feel rested.",
+        Tiredness::Tired => "You're getting tired: everything takes a little longer. Z to sleep.",
+        Tiredness::VeryTired => "You're very tired, and slow at everything. Sleep soon (Z).",
+        Tiredness::Exhausted => "You're exhausted: everything takes half as long again.",
+        Tiredness::Spent => "You can barely stand: everything takes twice as long.",
+    }
+}
+
+/// "The power goes off: 1 light goes dark.", or for a brown-out (D78),
+/// when the network still has power but not enough for everything on it,
+/// "Not enough power: 1 light goes dark."
+fn powered_down_text(lights: u16, short: bool) -> String {
+    let why = match short {
+        true => "Not enough power",
+        false => "The power goes off",
+    };
+    match lights {
+        0 => format!("{why}: machines switch off."),
+        1 => format!("{why}: 1 light goes dark."),
+        n => format!("{why}: {n} lights go dark."),
+    }
+}
+
+/// The action's `done` log line for cable changed or taken out, naming
+/// what was there and what is now: "You repair the burnt-out cable."
+fn rewired_text(world: &World, at: Pos, action: u16, was: u16) -> String {
+    let cables = world.content().cables();
+    let name = |kind: Option<u16>| {
+        kind.and_then(|k| cables.get(usize::from(k)))
+            .map_or("cable", |c| c.name.as_str())
+    };
+    let now = world.map().cable_at(at);
+    action_of(Some(world), action).map_or_else(
+        || "Done.".into(),
+        |a| a.done_text(name(Some(was)), name(now)),
+    )
 }
 
 /// Why you couldn't load, unload or switch something.
@@ -206,6 +381,11 @@ fn item_event_text(world: &World, event: Event) -> Option<String> {
             Some(item_text(event, &item_name(world, id)))
         }
         Event::TookOut { item, from } => Some(took_out_text(world, item, from)),
+        Event::DroppedBeside { item, at } => Some(format!(
+            "You put the {} down to the {}.",
+            item_name(world, item),
+            crate::haul::way_to(world, at)
+        )),
         Event::Crafted { item, .. } => {
             Some(format!("You make {}.", a_or_an(&item_name(world, item))))
         }
@@ -341,9 +521,14 @@ fn storing_text(event: Event) -> String {
     match event {
         Event::Stored { .. } => "You put it away.".into(),
         Event::Pocketed { .. } => "You move it to another pocket.".into(),
+        Event::DroppedBeside { .. } => "You put it down beside you.".into(),
         Event::CannotStore(blocked) => cannot_store_text(blocked),
         _ => power_text(None, event)
             .or_else(|| dress_text(None, event))
+            .or_else(|| build_text(None, event))
+            .or_else(|| grid_text(None, event))
+            .or_else(|| wear_text(None, event))
+            .or_else(|| sleep_text(event))
             .or_else(|| suit_text(event))
             .unwrap_or_else(|| movement_text(event).into()),
     }
@@ -494,6 +679,7 @@ fn blocked_short_fixed(blocked: Blocked) -> String {
         Blocked::NotKnown => "not known yet".into(),
         Blocked::Full => "full".into(),
         Blocked::Interlocked => "breach interlock".into(),
+        Blocked::Occupied => "something's there".into(),
         _ => "not possible".into(),
     }
 }
@@ -553,6 +739,7 @@ fn blocked_text_fixed(blocked: Blocked) -> String {
         Blocked::NotKnown => "You don't know how to make that yet.".into(),
         Blocked::Full => "There's no room left in there.".into(),
         Blocked::Interlocked => INTERLOCKED.into(),
+        Blocked::Occupied => "Something already stands there.".into(),
         _ => "You can't do that there.".into(),
     }
 }
@@ -1129,6 +1316,60 @@ mod tests {
     }
 
     #[test]
+    fn building_lines_name_what_was_built_and_why_not() {
+        let world = real_world();
+        let plate = world.item_type_index("metal_plate").unwrap();
+        let ideas = |builds| Event::InspiredToBuild {
+            item: plate,
+            builds,
+        };
+        assert_eq!(
+            describe_in(&world, ideas(2)).as_deref(),
+            Some("The metal plate gives you ideas for 2 things to build. Press B.")
+        );
+        assert_eq!(
+            describe(ideas(1)).as_deref(),
+            Some("The item gives you an idea for something to build. Press B.")
+        );
+        let locker = world.content().constructions().iter();
+        let locker = locker.zip(0..).find(|(c, _)| c.id == "locker").unwrap().1;
+        let built = |construction| Event::Built {
+            construction,
+            at: Pos::new(0, 0, 0),
+        };
+        assert_eq!(
+            describe_in(&world, built(locker)).as_deref(),
+            Some("You finish building the locker.")
+        );
+        assert_eq!(construction_name(&world, 0), "partition wall");
+        assert_eq!(construction_name(&world, 999), "thing");
+        assert_eq!(
+            describe(built(0)).as_deref(),
+            Some("You finish building it.")
+        );
+        let cannot = |blocked| Event::CannotBuild {
+            construction: 0,
+            blocked,
+        };
+        let lines = [
+            (Blocked::NotPossible, "You can't build that there."),
+            (Blocked::NotKnown, "You don't know how to build that yet."),
+            (Blocked::Occupied, "Something already stands there."),
+            (
+                Blocked::StandingInIt,
+                "You're standing in it. Step out first.",
+            ),
+        ];
+        for (blocked, line) in lines {
+            assert_eq!(describe(cannot(blocked)).as_deref(), Some(line));
+        }
+        assert_eq!(
+            blocked_short(Blocked::Occupied, 0, None),
+            "something's there"
+        );
+    }
+
+    #[test]
     fn moving_to_another_pocket_names_the_pocket() {
         let world = real_world();
         let shoes = ItemRef {
@@ -1401,21 +1642,151 @@ mod tests {
     }
 
     #[test]
-    fn power_returning_names_the_circuit_and_counts_the_lights() {
+    fn power_coming_and_going_counts_the_lights() {
         let world = real_world();
-        let powered = |lights| Event::Powered { circuit: 0, lights };
+        let on = |lights| Event::Powered { lights };
+        let off = |lights| Event::PoweredDown {
+            lights,
+            short: false,
+        };
+        let short = |lights| Event::PoweredDown {
+            lights,
+            short: true,
+        };
+        let cranked = Event::Cranked {
+            at: Pos::new(0, 0, 0),
+            seconds: 300,
+        };
+        let cases = [
+            (on(1), "Power comes on: 1 light comes on."),
+            (on(2), "Power comes on: 2 lights come on."),
+            (on(0), "Power comes on."),
+            (off(1), "The power goes off: 1 light goes dark."),
+            (off(3), "The power goes off: 3 lights go dark."),
+            (off(0), "The power goes off: machines switch off."),
+            (short(1), "Not enough power: 1 light goes dark."),
+            (short(0), "Not enough power: machines switch off."),
+            (cranked, "You work the crank for 5:00."),
+        ];
+        for (event, line) in cases {
+            assert_eq!(describe_in(&world, event).as_deref(), Some(line));
+            assert_eq!(describe(event).as_deref(), Some(line));
+        }
+    }
+
+    #[test]
+    fn putting_something_down_beside_you_says_which_way() {
+        let world = real_world();
+        let item = world.worn()[0].id();
+        let at = world.player().step(nighthawk_sim::Dir::SouthWest);
+        let beside = Event::DroppedBeside { item, at };
+        let said = describe_in(&world, beside).unwrap();
+        assert!(said.ends_with("down to the south-west."), "{said}");
+        assert_eq!(describe(beside).unwrap(), "You put it down beside you.");
+    }
+
+    #[test]
+    fn wearing_out_breaking_down_and_maintaining_each_have_a_line() {
+        let world = real_world();
+        let light = world.content().structure_index("circuit_light").unwrap();
+        let kind = PartKind::Structure(light);
+        let at = Pos::new(1, 1, 0);
+        let said = |event| describe_in(&world, event).unwrap();
         assert_eq!(
-            describe_in(&world, powered(1)).as_deref(),
-            Some("Power returns to the emergency circuit: 1 light comes on.")
+            said(Event::Worn {
+                kind,
+                at,
+                percent: 20
+            }),
+            "The emergency light is wearing out: 20% left. Maintain it (M) before it breaks."
+        );
+        assert!(
+            said(Event::BrokeDown { kind, at }).starts_with("The emergency light has broken down.")
+        );
+        let fixed = |repaired| said(Event::Maintained { kind, at, repaired });
+        assert_eq!(
+            fixed(true),
+            "You repair the emergency light. It's as good as new."
         );
         assert_eq!(
-            describe(powered(2)).as_deref(),
-            Some("Power returns to the ship's circuit: 2 lights come on.")
+            fixed(false),
+            "You maintain the emergency light. It's as good as new."
         );
+        let unnamed = describe(Event::BrokeDown { kind, at }).unwrap();
+        assert!(unnamed.starts_with("The machine has broken down."));
+        let cable = world.content().cable_index("cable").unwrap();
+        assert_eq!(part_name(&world, PartKind::Cable(cable)), "power cable");
+        let locker = world.content().furniture_index("locker").unwrap();
+        assert_eq!(part_name(&world, PartKind::Furniture(locker)), "locker");
+        assert_eq!(part_name(&world, PartKind::Furniture(999)), "machine");
+    }
+
+    #[test]
+    fn growing_uneasy_and_calming_down_each_have_a_line() {
+        let said = |level, rising| describe(Event::Unease { level, rising }).unwrap();
         assert_eq!(
-            describe(powered(0)).as_deref(),
-            Some("Power returns to the ship's circuit.")
+            said(Unease::Calm, false),
+            "You feel calmer. The light helps."
         );
+        assert_eq!(said(Unease::Nervous, false), "Your nerves settle a little.");
+        for level in [
+            Unease::Uneasy,
+            Unease::Nervous,
+            Unease::Frightened,
+            Unease::Panicked,
+        ] {
+            assert!(said(level, true).len() <= 78, "{level:?}");
+        }
+        let afraid = describe(Event::TooFrightenedToSleep).unwrap();
+        assert!(afraid.starts_with("You're too frightened to sleep"));
+    }
+
+    #[test]
+    fn growing_tired_and_sleeping_have_lines_that_point_to_z() {
+        let said = |event| describe(event).unwrap();
+        assert!(said(Event::Tired(Tiredness::Tired)).ends_with("Z to sleep."));
+        for level in [
+            Tiredness::Rested,
+            Tiredness::VeryTired,
+            Tiredness::Exhausted,
+            Tiredness::Spent,
+        ] {
+            assert!(said(Event::Tired(level)).len() <= 78, "{level:?}");
+        }
+        let slept = |seconds, woken| Event::Slept { seconds, woken };
+        assert_eq!(
+            said(slept(8 * 3600 + 5 * 60, false)),
+            "You sleep for 8:05 and wake rested."
+        );
+        assert_eq!(said(slept(3600, true)), "You wake after 1:00, still tired.");
+        assert_eq!(
+            said(Event::CannotSleep),
+            "You're not tired enough to sleep."
+        );
+    }
+
+    #[test]
+    fn rewiring_names_the_cable_with_its_actions_done_line() {
+        let world = real_world();
+        let burnt = world.content().cable_index("burnt_cable").unwrap();
+        let repair = world.content().action_index("repair").unwrap();
+        let at = Pos::new(7, 6, 0); // still burnt in the real world
+        let event = Event::Rewired {
+            at,
+            action: repair,
+            was: burnt,
+        };
+        assert_eq!(
+            describe_in(&world, event).as_deref(),
+            Some("You repair the burnt-out cable.")
+        );
+        assert_eq!(describe(event).as_deref(), Some("Done."));
+        let unknown = Event::Rewired {
+            at,
+            action: 999,
+            was: 999,
+        };
+        assert_eq!(describe_in(&world, unknown).as_deref(), Some("Done."));
     }
 
     #[test]

@@ -16,18 +16,18 @@
       "glyph": "G",
       "material": "steel",
       "colour": "green",
-      "supplies": "emergency"
+      "supplies_w": 400
     },
     {
       "id": "circuit_light",
       "name": "emergency light",
-      "description": "An emergency lamp on the generator's circuit, glowing a steady white.",
-      "unpowered_description": "An emergency lamp on the generator's circuit. It's dark: nothing feeds the circuit.",
+      "description": "An emergency lamp wired to the generator, glowing a steady white.",
+      "unpowered_description": "An emergency lamp wired to the generator. It's dark: no power reaches it. The power overlay (P) shows where its cable runs.",
       "glyph": "¤",
       "material": "steel",
       "colour": "yellow",
       "light": 8,
-      "circuit": "emergency"
+      "draws_w": 15
     },
     {
       "id": "power_readout",
@@ -37,7 +37,8 @@
       "glyph": "≡",
       "material": "steel",
       "colour": "cyan",
-      "circuit": "emergency"
+      "draws_w": 5,
+      "priority": 9
     }
   ]
 }

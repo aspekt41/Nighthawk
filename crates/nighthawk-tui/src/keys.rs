@@ -38,8 +38,15 @@ pub enum GameAction {
     Inventory,
     /// Show what you know how to make (`C`).
     Crafting,
+    /// Show what you know how to build (`B`, decision D75).
+    Building,
     /// Show what you wear and what you could put on (`W`).
     Wear,
+    /// Show what's around you beside what's in your pockets, to move
+    /// items between them (`/`, decision D81).
+    Haul,
+    /// Show how your body is doing against what's around you (`@`, D83).
+    Character,
 }
 
 /// Something the player wants on the inventory screen.
@@ -161,7 +168,7 @@ pub fn pocket_action(key: KeyEvent) -> Option<ListAction> {
 }
 
 /// Something the player wants on a screen that's a list to choose from:
-/// the crafting and wear screens.
+/// the crafting, build and wear screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListAction {
     /// Highlight the line above or below.
@@ -176,6 +183,19 @@ pub enum ListAction {
 /// movement keys choose, Enter makes, Esc, `C` or `q` close.
 pub fn crafting_action(key: KeyEvent) -> Option<ListAction> {
     list_action(key, 'C')
+}
+
+/// The action for a key pressed on the build screen: up and down
+/// movement keys choose, Enter builds (then asks which way), Esc, `B` or
+/// `q` close.
+pub fn building_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, 'B')
+}
+
+/// The action for a key pressed on the character screen (`@`): Esc, `@`
+/// or `q` close it (it has nothing to choose).
+pub fn character_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, '@').filter(|&a| a == ListAction::Close)
 }
 
 /// The action for a key pressed on the wear screen: up and down movement
@@ -196,6 +216,40 @@ fn list_action(key: KeyEvent, own: char) -> Option<ListAction> {
         (KeyCode::Enter, _) => Some(ListAction::Choose),
         (_, Some(Dir::North)) => Some(ListAction::Up),
         (_, Some(Dir::South)) => Some(ListAction::Down),
+        _ => None,
+    }
+}
+
+/// Something the player wants on the move-items screen (`/`, D81).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HaulAction {
+    /// Highlight the line above or below, on the active side.
+    Up,
+    Down,
+    /// Give the keys to the other side.
+    Switch,
+    /// Move the highlighted item to the other side.
+    Move,
+    /// Move every item in the highlighted stack.
+    MoveAll,
+    Close,
+}
+
+/// The action for a key pressed on the move-items screen: up and down
+/// choose, Tab, `h`, `l` or the left and right arrows switch sides, Enter
+/// moves one, `,` the whole stack, and Esc, `/` or `q` close.
+pub fn haul_action(key: KeyEvent) -> Option<HaulAction> {
+    if !is_press(key) {
+        return None;
+    }
+    match (key.code, direction(key)) {
+        (KeyCode::Esc | KeyCode::Char('q' | '/'), _) => Some(HaulAction::Close),
+        (KeyCode::Tab | KeyCode::BackTab, _) => Some(HaulAction::Switch),
+        (_, Some(Dir::West | Dir::East)) => Some(HaulAction::Switch),
+        (KeyCode::Enter, _) => Some(HaulAction::Move),
+        (KeyCode::Char(','), _) => Some(HaulAction::MoveAll),
+        (_, Some(Dir::North)) => Some(HaulAction::Up),
+        (_, Some(Dir::South)) => Some(HaulAction::Down),
         _ => None,
     }
 }
@@ -311,7 +365,19 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
     ('V', GameAction::Look, "look at any tile"),
     ('i', GameAction::Inventory, "inventory"),
     ('C', GameAction::Crafting, "craft"),
+    ('B', GameAction::Building, "build"),
+    (
+        'Z',
+        GameAction::Sim(Command::Sleep),
+        "sleep until rested (faster beside a bunk)",
+    ),
     ('W', GameAction::Wear, "wear: put on and take off"),
+    ('/', GameAction::Haul, "move items: pick out or put down"),
+    (
+        '@',
+        GameAction::Character,
+        "you: your needs against the air and heat",
+    ),
     (
         'a',
         GameAction::ToggleOverlay(Overlay::Air),
@@ -321,6 +387,11 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
         't',
         GameAction::ToggleOverlay(Overlay::Heat),
         "show or hide the heat overlay",
+    ),
+    (
+        'P',
+        GameAction::ToggleOverlay(Overlay::Power),
+        "show or hide the power overlay (wiring)",
     ),
     ('S', GameAction::Save, "save"),
     ('q', GameAction::ToTitle, "save and return to the menu"),
@@ -634,7 +705,12 @@ mod tests {
     fn the_shipped_action_keys_are_the_agreed_ones_and_clash_with_nothing() {
         let actions = actions();
         let keys: Vec<char> = actions.iter().map(|a| a.key).collect();
-        assert_eq!(keys, vec!['o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w']);
+        assert_eq!(
+            keys,
+            vec![
+                'o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w', 'f', 'm', 'M'
+            ]
+        );
         assert_eq!(check_action_keys(&actions), Ok(()));
     }
 
@@ -687,10 +763,14 @@ mod tests {
     }
 
     #[test]
-    fn a_and_t_toggle_the_air_and_heat_overlays() {
+    fn a_t_and_capital_p_toggle_the_air_heat_and_power_overlays() {
         assert_eq!(
             game(press(KeyCode::Char('a'))),
             Some(GameAction::ToggleOverlay(Overlay::Air))
+        );
+        assert_eq!(
+            game(press(KeyCode::Char('P'))),
+            Some(GameAction::ToggleOverlay(Overlay::Power))
         );
         assert_eq!(
             game(press(KeyCode::Char('t'))),
@@ -814,6 +894,52 @@ mod tests {
             assert_eq!(crafting_action(press(code)), action, "{code:?}");
         }
         assert_eq!(crafting_action(release(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn the_move_items_screen_has_its_own_keys() {
+        let cases = [
+            (KeyCode::Char('/'), Some(HaulAction::Close)),
+            (KeyCode::Esc, Some(HaulAction::Close)),
+            (KeyCode::Char('q'), Some(HaulAction::Close)),
+            (KeyCode::Tab, Some(HaulAction::Switch)),
+            (KeyCode::BackTab, Some(HaulAction::Switch)),
+            (KeyCode::Char('h'), Some(HaulAction::Switch)),
+            (KeyCode::Right, Some(HaulAction::Switch)),
+            (KeyCode::Enter, Some(HaulAction::Move)),
+            (KeyCode::Char(','), Some(HaulAction::MoveAll)),
+            (KeyCode::Char('k'), Some(HaulAction::Up)),
+            (KeyCode::Down, Some(HaulAction::Down)),
+            (KeyCode::Char('y'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(haul_action(press(code)), action, "{code:?}");
+        }
+        assert_eq!(haul_action(release(KeyCode::Enter)), None);
+        assert_eq!(game(press(KeyCode::Char('/'))), Some(GameAction::Haul));
+    }
+
+    #[test]
+    fn capital_z_sleeps() {
+        assert_eq!(
+            game(press(KeyCode::Char('Z'))),
+            Some(GameAction::Sim(Command::Sleep))
+        );
+    }
+
+    #[test]
+    fn capital_b_opens_the_build_screen_which_b_closes() {
+        assert_eq!(game(press(KeyCode::Char('B'))), Some(GameAction::Building));
+        let cases = [
+            (KeyCode::Char('k'), Some(ListAction::Up)),
+            (KeyCode::Char('j'), Some(ListAction::Down)),
+            (KeyCode::Enter, Some(ListAction::Choose)),
+            (KeyCode::Char('B'), Some(ListAction::Close)),
+            (KeyCode::Char('C'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(building_action(press(code)), action, "{code:?}");
+        }
     }
 
     #[test]

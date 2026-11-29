@@ -82,7 +82,6 @@ fn at_the_start_the_fault_is_readable_and_the_passage_is_venting() {
     assert!(readout.contains("MAIN FUSE BLOWN"), "{readout}");
     assert!(readout.contains("screwdriver"), "names the tool it takes");
     assert!(world.is_visible(READOUT), "in view of where you wake");
-    assert!(world.fed_circuits().is_empty());
     assert!(world.is_unpowered(CIRCUIT_LIGHT));
     let generator = world.structure_description(GENERATOR).unwrap();
     assert!(generator.contains("fuse has blown"), "{generator}");
@@ -172,13 +171,7 @@ fn fitting_the_fuse_restarts_the_generator_and_its_light_comes_on_at_once() {
     let before = world.seconds();
     let events = repair_the_generator(&mut world);
     assert_eq!(world.seconds() - before, 40, "the repair's time");
-    assert!(
-        events.contains(&Event::Powered {
-            circuit: 0,
-            lights: 1
-        }),
-        "{events:?}"
-    );
+    assert!(events.contains(&Event::Powered { lights: 1 }), "{events:?}");
     assert_eq!(
         world.structure_at(GENERATOR).unwrap().id,
         "emergency_generator"
@@ -252,7 +245,7 @@ fn saving_and_loading_before_or_after_the_repair_changes_nothing() {
     assert_eq!(saved_before.state_hash(), straight.state_hash());
     let saved_after = reload(&straight);
     assert_eq!(saved_after.state_hash(), straight.state_hash());
-    assert_eq!(saved_after.fed_circuits(), [0], "still running");
+    assert!(!saved_after.is_unpowered(CIRCUIT_LIGHT), "still running");
     assert!(
         saved_after.is_lit(Pos::new(34, 9, 0)),
         "and the light is on"

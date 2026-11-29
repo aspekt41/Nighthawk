@@ -22,6 +22,7 @@ mod air;
 mod airlock;
 mod body;
 mod calendar;
+mod construction;
 mod content;
 mod craft;
 mod fov;
@@ -46,16 +47,20 @@ mod sight;
 mod space;
 mod structure;
 mod suit;
+mod wear;
+mod wiring;
 mod world;
 
 pub use action::{Action, ActionError, Effect};
 pub use air::{Gas, Mix, TILE_VOLUME_CM3, VENT_SPEED_CM_PER_S, vent_ppm, vented_amount};
 pub use airlock::cycles_first;
 pub use body::{
-    BREATH_FULL, BreathLevel, COMFORT_MK, Cause, SAFE_O2_PA, VACUUM_FEELS_LIKE_MK, WARMTH_FULL,
-    WarmthLevel,
+    BODY_HEAT_W, BREATH_FULL, BreathLevel, COMFORT_MK, Cause, HOUR_AWAKE, MOST_PRESSURE,
+    MOST_UNEASE, SAFE_O2_PA, Tiredness, Unease, VACUUM_FEELS_LIKE_MK, WARMTH_FULL, WarmthLevel,
+    slowdown_percent, unease_slowdown,
 };
 pub use calendar::{DateTime, SHIP_START};
+pub use construction::{Builds, Construction, ConstructionError};
 pub use content::{CONTENT_FOLDERS, Content, ContentError, ContentFile, FileError};
 pub use craft::{Craft, CraftError, CraftMaterial};
 pub use furniture::{
@@ -71,7 +76,7 @@ pub use item::{
 };
 pub use light::MAX_LIGHT;
 pub use map::{Map, StairsError, Tile};
-pub use map_file::{ItemSpecError, LegendError, LoadedMap, MapError, parse_map};
+pub use map_file::{ItemSpecError, LegendError, LoadedMap, MapError, WiringError, parse_map};
 pub use material::{Colour, Material, MaterialError};
 pub use pos::{Dir, Pos, Vertical};
 pub use power::{CellType, MAX_CELL_KJ, Power};
@@ -84,9 +89,14 @@ pub use sight::Remembered;
 pub use space::{Space, Survey};
 pub use structure::{Structure, StructureError};
 pub use suit::{CanisterType, MAX_CANISTER_ML, SuitAir, SuitAirLevel};
+pub use wear::{
+    CONDITION_FULL, PERCENT, Upkeep, WearError, WearList, Wears, maintain_seconds, percent,
+};
+pub use wiring::{CableError, CableType, NO_NETWORK};
 pub use world::{
-    CLIMB_SECONDS, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS, Dress, Event, Gear, ItemAt,
-    POCKET_SECONDS, PUT_ON_SECONDS, Place, PowerAct, REACH, RELOAD_SECONDS, STEP_SECONDS,
-    STORE_SECONDS, SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS, UNLOAD_SECONDS, WAIT_SECONDS,
+    BodyStatus, Budget, CLIMB_SECONDS, CableState, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS,
+    Dress, Event, Gear, ItemAt, Nearby, PICK_ROWS, POCKET_SECONDS, PUT_ON_SECONDS, Part, PartKind,
+    Picks, Place, PowerAct, PowerGrid, REACH, RELOAD_SECONDS, STEP_SECONDS, STORE_SECONDS,
+    SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS, TAKE_SECONDS, UNLOAD_SECONDS, WAIT_SECONDS,
     WAKE_SECONDS, World,
 };

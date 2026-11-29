@@ -1,7 +1,7 @@
 //! Content: the JSON in `data/` (decisions D17 and D43).
 //!
 //! Each kind of content (qualities, actions, materials, structures,
-//! furniture, items, recipes, crafts) has a folder, and every `.json` file in it is read, so content can be grouped
+//! furniture, cables, items, recipes, crafts, constructions) has a folder, and every `.json` file in it is read, so content can be grouped
 //! into as many files as reads best (`metals.json`, `fabrics.json`…). The
 //! sim never touches the disk (decision D18): the front-end reads the files
 //! and passes in each one's name and text, and the name is used to say
@@ -20,6 +20,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::action::{self, Action, ActionError, Actions, parse_actions};
+use crate::construction::{
+    Construction, ConstructionError, ConstructionRefs, Constructions, parse_constructions,
+};
 use crate::craft::{Craft, CraftError, CraftRefs, Crafts, parse_crafts};
 use crate::furniture::{FurnitureError, FurnitureType, FurnitureTypes, parse_furniture};
 use crate::hash::Fnv64;
@@ -28,21 +31,27 @@ use crate::material::{Material, MaterialError, Materials, parse_materials};
 use crate::quality::{self, Qualities, Quality, QualityError, parse_qualities};
 use crate::recipe::{self, Recipe, RecipeError, RecipeRefs, Recipes, parse_recipes};
 use crate::structure::{Structure, StructureError, Structures, parse_structures};
+use crate::wear::{WearError, WearList, WearRefs, parse_wear};
+use crate::wiring::{CableError, CableType, CableTypes, parse_cables};
 
 /// The content folders, in the order they're loaded. A kind may refer to
-/// the kinds before it (materials name actions and qualities; structures
-/// and furniture name materials; items name materials and qualities;
+/// the kinds before it (materials name actions and qualities; structures,
+/// furniture and cables name materials; items name materials and qualities;
 /// recipes name all of those; crafts name items, materials and
-/// qualities), which is why the order matters.
-pub const CONTENT_FOLDERS: [&str; 8] = [
+/// qualities; constructions name structures and furniture as well),
+/// which is why the order matters.
+pub const CONTENT_FOLDERS: [&str; 11] = [
     "qualities",
     "actions",
     "materials",
     "structures",
     "furniture",
+    "cables",
     "items",
     "recipes",
     "crafts",
+    "constructions",
+    "wear",
 ];
 
 /// One content file: its name, for error messages, and its text.
@@ -104,7 +113,8 @@ pub(crate) fn first_duplicate<'a>(ids: impl Iterator<Item = &'a str>) -> Option<
 }
 
 /// Everything a game is made of: every tool quality, action, material,
-/// structure, kind of furniture, item type, recipe and craft, checked
+/// structure, kind of furniture, item type, recipe, craft and
+/// construction, checked
 /// against each other.
 ///
 /// The world keeps its own copy, saved with the game, so editing the data
@@ -118,9 +128,12 @@ pub struct Content {
     pub(crate) materials: Materials,
     pub(crate) structures: Structures,
     pub(crate) furniture: FurnitureTypes,
+    pub(crate) cables: CableTypes,
     pub(crate) item_types: ItemTypes,
     pub(crate) recipes: Recipes,
     pub(crate) crafts: Crafts,
+    pub(crate) constructions: Constructions,
+    pub(crate) wear: WearList,
 }
 
 impl Content {
@@ -155,9 +168,34 @@ impl Content {
             materials,
             structures,
             furniture,
+            cables,
             items,
             recipes,
             crafts,
+            constructions,
+            wear,
+        ] = files;
+        let mut content = Self::parse_things([
+            qualities, actions, materials, structures, furniture, cables, items,
+        ])?;
+        content.parse_how([recipes, crafts, constructions])?;
+        content.parse_wear_files(&wear)?;
+        Ok(content)
+    }
+
+    /// Parses the kinds of thing there are, in order: qualities, actions,
+    /// materials, structures, furniture, cables and items. The ways to
+    /// make and change things (recipes, crafts, constructions) are left
+    /// empty for [`Content::parse_how`].
+    fn parse_things(files: [Vec<ContentFile>; 7]) -> Result<Self, ContentError> {
+        let [
+            qualities,
+            actions,
+            materials,
+            structures,
+            furniture,
+            cables,
+            items,
         ] = files;
         let qualities = parse_qualities(&qualities).map_err(ContentError::Qualities)?;
         let actions = parse_actions(&actions).map_err(ContentError::Actions)?;
@@ -166,33 +204,71 @@ impl Content {
         let structures =
             parse_structures(&structures, &materials).map_err(ContentError::Structures)?;
         let furniture = parse_furniture(&furniture, &materials).map_err(ContentError::Furniture)?;
+        let cables = parse_cables(&cables, &materials).map_err(ContentError::Cables)?;
         let item_types =
             parse_items(&items, &materials, &qualities).map_err(ContentError::Items)?;
-        let refs = RecipeRefs {
-            actions: &actions,
-            qualities: &qualities,
-            materials: &materials,
-            structures: &structures,
-            furniture: &furniture,
-            items: &item_types,
-        };
-        let recipes = parse_recipes(&recipes, &refs).map_err(ContentError::Recipes)?;
-        let craft_refs = CraftRefs {
-            qualities: &qualities,
-            materials: &materials,
-            items: &item_types,
-        };
-        let crafts = parse_crafts(&crafts, &craft_refs).map_err(ContentError::Crafts)?;
         Ok(Self {
             qualities,
             actions,
             materials,
             structures,
             furniture,
+            cables,
             item_types,
-            recipes,
-            crafts,
+            recipes: Recipes::default(),
+            crafts: Crafts::default(),
+            constructions: Constructions::default(),
+            wear: WearList::default(),
         })
+    }
+
+    /// Parses what wears and how it's kept going (D89), which names
+    /// things of every kind before it.
+    fn parse_wear_files(&mut self, files: &[ContentFile]) -> Result<(), ContentError> {
+        let refs = WearRefs {
+            qualities: &self.qualities,
+            materials: &self.materials,
+            structures: &self.structures,
+            furniture: &self.furniture,
+            cables: &self.cables,
+            items: &self.item_types,
+        };
+        self.wear = parse_wear(files, &refs).map_err(ContentError::Wear)?;
+        Ok(())
+    }
+
+    /// Parses the recipes, crafts and constructions, which refer to the
+    /// kinds of thing already parsed.
+    fn parse_how(&mut self, files: [Vec<ContentFile>; 3]) -> Result<(), ContentError> {
+        let [recipes, crafts, constructions] = files;
+        let refs = RecipeRefs {
+            actions: &self.actions,
+            qualities: &self.qualities,
+            materials: &self.materials,
+            structures: &self.structures,
+            furniture: &self.furniture,
+            cables: &self.cables,
+            items: &self.item_types,
+        };
+        let recipes = parse_recipes(&recipes, &refs).map_err(ContentError::Recipes)?;
+        let craft_refs = CraftRefs {
+            qualities: &self.qualities,
+            materials: &self.materials,
+            items: &self.item_types,
+        };
+        let crafts = parse_crafts(&crafts, &craft_refs).map_err(ContentError::Crafts)?;
+        let construction_refs = ConstructionRefs {
+            qualities: &self.qualities,
+            materials: &self.materials,
+            structures: &self.structures,
+            furniture: &self.furniture,
+            cables: &self.cables,
+            items: &self.item_types,
+        };
+        let constructions = parse_constructions(&constructions, &construction_refs)
+            .map_err(ContentError::Constructions)?;
+        (self.recipes, self.crafts, self.constructions) = (recipes, crafts, constructions);
+        Ok(())
     }
 
     /// Every tool quality, like LASER.
@@ -226,10 +302,15 @@ impl Content {
         self.structures.list()
     }
 
-    /// Every circuit some structure feeds, each once, in order (D66).
-    /// Events name a circuit by its place in this list.
-    pub fn circuits(&self) -> Vec<&str> {
-        self.structures.circuits()
+    /// Every kind of cable (D76), in the order the map's wiring refers to
+    /// them.
+    pub fn cables(&self) -> &[CableType] {
+        self.cables.list()
+    }
+
+    /// The number of the kind of cable with this id, if there is one.
+    pub fn cable_index(&self, id: &str) -> Option<u16> {
+        self.cables.index_of(id)
     }
 
     /// Every tag any material has, each once, in order; see
@@ -262,6 +343,17 @@ impl Content {
     /// by its place in this list.
     pub fn crafts(&self) -> &[Craft] {
         self.crafts.list()
+    }
+
+    /// What wears out while it runs, and how it's kept going (D89).
+    pub fn wear(&self) -> &WearList {
+        &self.wear
+    }
+
+    /// Every construction: how to build a structure or furniture.
+    /// Commands name a construction by its place in this list.
+    pub fn constructions(&self) -> &[Construction] {
+        self.constructions.list()
     }
 
     /// The number of the quality with this id, if there is one.
@@ -298,9 +390,12 @@ impl Content {
             structure.hash_into(h);
         }
         self.furniture.hash_into(h);
+        self.cables.hash_into(h);
         item::hash_types(self.item_types(), h);
         recipe::hash_recipes(self.recipes(), h);
         self.crafts.hash_into(h);
+        self.constructions.hash_into(h);
+        self.wear.hash_into(h);
     }
 
     /// The materials, changeable, for tests in other modules.
@@ -319,9 +414,12 @@ impl Content {
             materials: crate::material::tests::test_materials(),
             structures: crate::structure::tests::test_structures(),
             furniture: crate::furniture::tests::test_furniture(),
+            cables: crate::wiring::tests::test_cables(),
             item_types: crate::item::tests::test_items(),
             recipes: crate::recipe::tests::test_recipes(),
             crafts: crate::craft::tests::test_crafts(),
+            constructions: crate::construction::tests::test_constructions(),
+            wear: crate::wear::tests::test_wear(),
         }
     }
 }
@@ -334,49 +432,74 @@ pub enum ContentError {
     Materials(MaterialError),
     Structures(StructureError),
     Furniture(FurnitureError),
+    Cables(CableError),
     Items(ItemError),
     Recipes(RecipeError),
     Crafts(CraftError),
+    Constructions(ConstructionError),
+    Wear(WearError),
 }
 
 impl ContentError {
     /// The folder the mistake is in, like `"materials"`.
     pub fn folder(&self) -> &'static str {
-        let [
-            qualities,
-            actions,
-            materials,
-            structures,
-            furniture,
-            items,
-            recipes,
-            crafts,
-        ] = CONTENT_FOLDERS;
+        CONTENT_FOLDERS[self.place()]
+    }
+
+    /// Its folder's place in [`CONTENT_FOLDERS`]. Split in two, the kinds
+    /// of thing then the ways to make and change them, so neither `match`
+    /// grows past the complexity limit as content kinds are added.
+    fn place(&self) -> usize {
         match self {
-            ContentError::Qualities(_) => qualities,
-            ContentError::Actions(_) => actions,
-            ContentError::Materials(_) => materials,
-            ContentError::Structures(_) => structures,
-            ContentError::Furniture(_) => furniture,
-            ContentError::Items(_) => items,
-            ContentError::Recipes(_) => recipes,
-            ContentError::Crafts(_) => crafts,
+            ContentError::Qualities(_) => 0,
+            ContentError::Actions(_) => 1,
+            ContentError::Materials(_) => 2,
+            ContentError::Structures(_) => 3,
+            ContentError::Furniture(_) => 4,
+            ContentError::Cables(_) => 5,
+            ContentError::Items(_) => 6,
+            _ => self.place_of_how(),
+        }
+    }
+
+    fn place_of_how(&self) -> usize {
+        match self {
+            ContentError::Recipes(_) => 7,
+            ContentError::Crafts(_) => 8,
+            ContentError::Constructions(_) => 9,
+            _ => 10,
+        }
+    }
+
+    /// The mistake itself, to show.
+    fn inner(&self) -> &dyn fmt::Display {
+        match self {
+            ContentError::Qualities(e) => e,
+            ContentError::Actions(e) => e,
+            ContentError::Materials(e) => e,
+            ContentError::Structures(e) => e,
+            ContentError::Furniture(e) => e,
+            ContentError::Cables(e) => e,
+            ContentError::Items(e) => e,
+            _ => self.inner_how(),
+        }
+    }
+
+    fn inner_how(&self) -> &dyn fmt::Display {
+        match self {
+            ContentError::Recipes(e) => e,
+            ContentError::Crafts(e) => e,
+            ContentError::Constructions(e) => e,
+            ContentError::Wear(e) => e,
+            // `inner` sends only these here.
+            other => other.inner(),
         }
     }
 }
 
 impl fmt::Display for ContentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ContentError::Qualities(e) => write!(f, "{e}"),
-            ContentError::Actions(e) => write!(f, "{e}"),
-            ContentError::Materials(e) => write!(f, "{e}"),
-            ContentError::Structures(e) => write!(f, "{e}"),
-            ContentError::Furniture(e) => write!(f, "{e}"),
-            ContentError::Items(e) => write!(f, "{e}"),
-            ContentError::Recipes(e) => write!(f, "{e}"),
-            ContentError::Crafts(e) => write!(f, "{e}"),
-        }
+        write!(f, "{}", self.inner())
     }
 }
 
@@ -424,31 +547,43 @@ mod tests {
     /// The smallest valid contents of each folder: one steel material, one
     /// structure, one piece of furniture, one item, no recipes.
     fn minimal(folder: &str) -> Vec<ContentFile> {
-        let text = match folder {
-            "qualities" => {
-                r#"{ "qualities": [ { "id": "LASER", "name": "laser", "description": "L." } ] }"#
-            }
-            "actions" => r#"{ "actions": [] }"#,
-            "materials" => {
+        // A table, not a `match`, so adding a folder adds a line here and
+        // no complexity.
+        let texts: [(&str, &str); 11] = [
+            (
+                "qualities",
+                r#"{ "qualities": [ { "id": "LASER", "name": "laser", "description": "L." } ] }"#,
+            ),
+            ("actions", r#"{ "actions": [] }"#),
+            (
+                "materials",
                 r#"{ "materials": [ { "id": "steel", "name": "Steel", "description": "S.",
                      "colour": "grey", "density": 7850, "specific_heat": 490,
-                     "thermal_conductivity": 45000, "hardness": 150 } ] }"#
-            }
-            "structures" => {
+                     "thermal_conductivity": 45000, "hardness": 150 } ] }"#,
+            ),
+            (
+                "structures",
                 r#"{ "structures": [ { "id": "deck", "name": "deck", "description": "D.",
-                     "glyph": ".", "walkable": true, "material": "steel" } ] }"#
-            }
-            "furniture" => {
+                     "glyph": ".", "walkable": true, "material": "steel" } ] }"#,
+            ),
+            (
+                "furniture",
                 r#"{ "furniture": [ { "id": "crate", "name": "crate", "description": "C.",
-                     "glyph": "&", "material": "steel" } ] }"#
-            }
-            "items" => {
+                     "glyph": "&", "material": "steel" } ] }"#,
+            ),
+            (
+                "items",
                 r#"{ "items": [ { "id": "bolt", "name": "bolt", "description": "B.",
-                     "glyph": "*", "material": "steel", "volume_ml": 1, "solid_percent": 100 } ] }"#
-            }
-            "recipes" => r#"{ "recipes": [] }"#,
-            _ => r#"{ "crafts": [] }"#,
-        };
+                     "glyph": "*", "material": "steel", "volume_ml": 1, "solid_percent": 100 } ] }"#,
+            ),
+            ("cables", r#"{ "cables": [] }"#),
+            ("recipes", r#"{ "recipes": [] }"#),
+            ("crafts", r#"{ "crafts": [] }"#),
+            ("constructions", r#"{ "constructions": [] }"#),
+            ("wear", r#"{ "wear": [] }"#),
+        ];
+        let found = texts.iter().find(|(name, _)| *name == folder);
+        let text = found.map_or("", |&(_, text)| text);
         vec![ContentFile::new(format!("{folder}.json"), text)]
     }
 
@@ -520,6 +655,8 @@ mod tests {
                     .starts_with(&format!("invalid {broken} file zz.json")),
                 "{err}"
             );
+            // Either half of the split `match` shows any error the same.
+            assert_eq!(err.inner_how().to_string(), err.to_string());
         }
     }
 }

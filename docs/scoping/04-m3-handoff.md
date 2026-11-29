@@ -29,15 +29,16 @@ should be corrected.
 4. Run `scripts/check.sh`. At the end of M2 it passes with 824 tests,
    about 99.5% line coverage and no function over cyclomatic complexity
    10.
-5. Agree the first M3 step with the owner (section 4) and record the
-   plan as decision D74, as D52 did for M2.
+5. The plan is agreed and recorded as D74. M3.1 (construction, D75), M3.2
+   (wiring, D77), M3.3 (watts, D78) and M3.4 (heater, scrubber and waste
+   heat, D79) are done; carry on from the roadmap.
 
 Facts you'll need along the way:
 
-- **Next decision number:** D74. Add each new row at the end of the
+- **Next decision number:** D91. Add each new row at the end of the
   table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D73 now).
-- **Save layout version:** 30 (also reads version 29) (`SAVE_VERSION` in
+  why, areas), and update the range in `CONTRIBUTING.md` (D1–D90 now).
+- **Save layout version:** 37 (reads only 37) (`SAVE_VERSION` in
   `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
   (a new field on a content type or on `World`), bump it, update the two
   version tests in `save.rs` (the "version N" asserts and the old-save
@@ -76,7 +77,7 @@ exists that M3 will build on, with where to look.
 | Air | O₂, N₂ and CO₂ on every tile. Each connected open space evens out every second; hull damage vents to space; pressure doors have a breach interlock, and airlocks cycle (D30, D33, D65, D69). `Survey` sums up each space. | `air.rs`, `space.rs`, `airlock.rs` |
 | Heat | Heat on every tile, moving with air and between neighbours, and lost through the outer hull. Nothing produces heat yet. Totals are conserved and tested: heat on board plus heat lost equals the start (D34). | `heat.rs` |
 | Body | Breath and warmth meters. Blacking out from either wakes you beside your stasis chamber, which also keeps you breathing and warm while you stand beside it (D33, D34, D63). There's no hunger, thirst or fatigue yet. | `body.rs` |
-| Crafting | 25 crafts. Each is known once you've carried every kind of item it uses. Tools and ingredients count from your pockets and from furniture within reach, and a workbench within reach halves craft times (D56, D57, D70–D73). | `craft.rs`, `data/crafts/` |
+| Crafting | 25 crafts. Each is known once you've carried every kind of item it uses (since D82: any one of them). Tools and ingredients count from your pockets and from furniture within reach, and a workbench within reach halves craft times (D56, D57, D70–D73). | `craft.rs`, `data/crafts/` |
 | The TUI | A map with air and heat overlays (`a`, `t`), a sidebar and a log. Screens that take the map's place: inventory (`i`), crafting (`C`), wear (`W`) and help (`?`). Look (`V`) and interact (`e`) cursors. Keys are tables in `keys.rs` that carry a description of each key, and the help's Keys tab is built from them, so add any new key to a table with its description (D72). | `crates/nighthawk-tui/src/` |
 
 ## 3. What M3 must deliver
@@ -107,11 +108,13 @@ Earlier decisions already point at M3:
 - Research 02, section 4: power, air and heat can share one per-tile
   grid engine.
 
-## 4. A proposed plan (not decided)
+## 4. The first proposal (superseded by D74)
 
-This is a starting point for the owner to change and approve. Once
-agreed, record it as D74. Each step is one commit with its tests and
-docs, as in M2.
+**The owner agreed a wider plan on 2026-11-28, recorded as D74:** M3
+also brings hunger, thirst, sleep pressure and a hydroponic grow bay,
+in nine steps (M3.1–M3.9), and the exit test adds growing, harvesting
+and eating food. Follow D74 and the roadmap. The proposal below is kept
+for its notes on how each power step might be built.
 
 1. **M3.1: construction.** A build screen (perhaps `B`, a list like the
    crafting screen) of things you can build from content. Choose one,
@@ -144,7 +147,7 @@ docs, as in M2.
    draining). Do it as a test in `tests/` and as a playtest at 80×24 with
    `agent-tools/play.py`.
 
-## 5. Questions for the owner
+## 5. Questions for the owner (answered in D74)
 
 - **Hunger, thirst and fatigue.** D14 puts them in the MVP, and the
   budget lists food, but no milestone covers them. Do they belong in M3,

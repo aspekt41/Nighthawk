@@ -40,6 +40,10 @@ use crate::map::{Map, StairsError, Tile};
 use crate::pos::Pos;
 use crate::power::CellType;
 
+mod wiring;
+
+pub use wiring::WiringError;
+
 /// The glyph that marks the player's starting position.
 const PLAYER_START: char = '@';
 
@@ -201,6 +205,8 @@ pub enum MapError {
     Legend(LegendError),
     /// A mistake in what the player starts out wearing.
     Wearing(ItemSpecError),
+    /// A mistake in the ship's wiring (D76).
+    Wiring(WiringError),
     NoDecks,
     EmptyDeck {
         deck: usize,
@@ -258,9 +264,11 @@ impl fmt::Display for MapError {
             MapError::Json(e) => write!(f, "invalid map JSON: {e}"),
             MapError::Legend(e) => write!(f, "{e}"),
             MapError::Wearing(e) => write!(f, "player_wears: {e}"),
-            // Problems with the decks' size and shape get their own function,
-            // so this `match` stays under the complexity limit.
-            MapError::NoDecks
+            // Problems with the decks' size and shape, and their wiring, get
+            // their own function, so this `match` stays under the
+            // complexity limit.
+            MapError::Wiring(_)
+            | MapError::NoDecks
             | MapError::EmptyDeck { .. }
             | MapError::RaggedRow { .. }
             | MapError::DeckHeightMismatch { .. } => self.fmt_layout(f),
@@ -301,10 +309,12 @@ impl fmt::Display for MapError {
 }
 
 impl MapError {
-    /// Messages for decks of the wrong size or shape. `fmt` only sends
-    /// those variants here, so the last arm is the one left: no decks.
+    /// Messages for decks of the wrong size or shape, or wiring that's
+    /// wrong. `fmt` only sends those variants here, so the last arm is the
+    /// one left: no decks.
     fn fmt_layout(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            MapError::Wiring(e) => write!(f, "{e}"),
             MapError::EmptyDeck { deck } => write!(f, "deck {deck} has no rows"),
             MapError::RaggedRow {
                 deck,
@@ -349,6 +359,10 @@ pub(crate) struct MapFile {
     /// this map, like "Emergency power offline." (D66).
     #[serde(default)]
     intro: Vec<String>,
+    /// Optional: which kind of cable each character in the decks' `wiring`
+    /// rows is, like `{ "=": "cable" }` (D76). A space is always no cable.
+    #[serde(default)]
+    wiring_legend: HashMap<String, String>,
 }
 
 /// Some items, in a map: a type, optionally a material other than its own,
@@ -430,6 +444,12 @@ struct DeckFile {
     #[serde(default)]
     temperature: Option<i32>,
     rows: Vec<String>,
+    /// Optional: the cable run under the floors and through the walls,
+    /// drawn over `rows` with the characters of the map's
+    /// `wiring_legend` (D76). A space, or anything past the end of a short
+    /// row or after the last row, is no cable.
+    #[serde(default)]
+    wiring: Vec<String>,
 }
 
 /// The highest starting pressure a deck may ask for, in percent.
@@ -450,8 +470,7 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
     } = build(&file.decks, &legend, (width, height))?;
     let furniture = cut_into_pieces(&furnished, content)?;
 
-    map.check_stairs().map_err(MapError::Stairs)?;
-    fill_air(&mut map, &file.decks)?;
+    finish(&mut map, &file, content)?;
     let deck_names = deck_names(&file.decks);
     let worn = worn_items(&file.player_wears, content)?;
 
@@ -472,6 +491,22 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
             found: starts.len(),
         }),
     }
+}
+
+/// Checks the drawn map's stairs, then gives it its air and wiring.
+fn finish(map: &mut Map, file: &MapFile, content: &Content) -> Result<(), MapError> {
+    map.check_stairs().map_err(MapError::Stairs)?;
+    fill_air(map, &file.decks)?;
+    lay_wiring(map, file, content).map_err(MapError::Wiring)
+}
+
+/// Lays every deck's cable, as its `wiring` rows draw it (D76).
+fn lay_wiring(map: &mut Map, file: &MapFile, content: &Content) -> Result<(), WiringError> {
+    let legend = wiring::wiring_legend(&file.wiring_legend, content)?;
+    for (z, deck) in file.decks.iter().enumerate() {
+        wiring::lay(map, z, &deck.wiring, &legend)?;
+    }
+    Ok(())
 }
 
 /// What drawing the decks builds: the map, where `@` appears, and the
@@ -541,6 +576,8 @@ fn cut_into_pieces(
             at,
             turned: furnish.turned,
             contents: furnish.contents.clone(),
+            stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         // `HashSet::insert` returns false if the tile was already there.
         if let Some(needs) = piece

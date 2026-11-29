@@ -22,7 +22,7 @@ const SEED: u64 = 0x4e49_4748_5448_4157; // "NIGHTHAW" in ASCII
 const TURNS: usize = 500;
 
 /// The stored fingerprints. See "If this test fails" above.
-const EXPECTED_STATE_HASH: u64 = 0x935a_5b36_c017_e0e4;
+const EXPECTED_STATE_HASH: u64 = 0xc45b_d5c1_fffa_8b01;
 const EXPECTED_AMBIENT_COUNT: usize = 74;
 
 fn start_world() -> World {
@@ -212,7 +212,14 @@ fn air_is_never_created_or_destroyed() {
     for step in script() {
         apply(&mut world, step);
         let (on_board, vented) = (world.map().total_air(), world.map().vented());
+        // Breathing turns O₂ into CO₂, and scrubbers turn it back (D79).
+        let (breathed, scrubbed) = world.map().converted();
         let accounted = [0, 1, 2].map(|g| on_board[g] + vented[g]);
+        let accounted = [
+            accounted[0] + breathed - scrubbed,
+            accounted[1],
+            accounted[2] + scrubbed - breathed,
+        ];
         assert_eq!(accounted, start, "after {} seconds", world.seconds());
     }
     assert!(
@@ -225,13 +232,21 @@ fn air_is_never_created_or_destroyed() {
 fn heat_is_never_created_or_destroyed() {
     // Heat moves with the air, mixes between neighbours, leaks out through
     // the hull and leaves with vented air. The heat on board plus the heat
-    // lost must always equal what the ship started with, to the last unit.
+    // lost must always equal what the ship started with, plus what
+    // machines added, to the last unit.
     let start = start_world().map().total_heat();
     let mut world = start_world();
     for step in script() {
         apply(&mut world, step);
+        // Machines with power add heat (D79), counted as they do.
         let accounted = world.map().total_heat() + world.map().heat_lost();
-        assert_eq!(accounted, start, "after {} seconds", world.seconds());
+        let added = world.map().heat_added();
+        assert_eq!(
+            accounted,
+            start + added,
+            "after {} seconds",
+            world.seconds()
+        );
     }
     assert!(world.map().heat_lost() > 0, "the hull and vents lost heat");
 }

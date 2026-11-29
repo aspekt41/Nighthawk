@@ -7,6 +7,7 @@ use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
 use crate::pos::{Dir, Pos, Vertical};
 use crate::space::{Space, Survey};
+use crate::wear::CONDITION_FULL;
 
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
@@ -170,6 +171,15 @@ pub struct Map {
     /// Heat on the ship plus heat lost always equals the heat the ship
     /// started with.
     heat_lost: u64,
+    /// Heat machines have put into the air so far (D78): heat on the ship
+    /// plus heat lost always equals the heat the ship started with plus
+    /// this.
+    heat_added: u64,
+    /// O₂ turned into CO₂ so far, in pascal-tiles: breathed out by the
+    /// player (D78).
+    breathed: u64,
+    /// CO₂ turned back into O₂ so far, in pascal-tiles, by scrubbers (D78).
+    scrubbed: u64,
     /// What each tile is made of, in the same order as `tiles`: an index
     /// into the world's list of materials (decision D35).
     made_of: Vec<u16>,
@@ -177,7 +187,20 @@ pub struct Map {
     /// world's list of structures (decision D37). `tiles` holds its
     /// properties.
     structure: Vec<u16>,
+    /// The cable run through each tile (D76), in the same order as
+    /// `tiles`: an index into the world's list of cable kinds, or
+    /// [`NO_CABLE`].
+    cables: Vec<u16>,
+    /// The condition of each tile's structure and of its cable (D89),
+    /// from [`CONDITION_FULL`] down to 0 (broken). Only things whose
+    /// content says they wear ever change from full; a new structure or
+    /// cable starts full.
+    condition: Vec<u32>,
+    cable_condition: Vec<u32>,
 }
+
+/// Marks a tile with no cable in [`Map`]'s list of cables.
+const NO_CABLE: u16 = u16::MAX;
 
 impl Map {
     /// A map where every tile is `fill`.
@@ -196,9 +219,61 @@ impl Map {
             vented: [0; 3],
             heat: vec![0; len],
             heat_lost: 0,
+            heat_added: 0,
+            breathed: 0,
+            scrubbed: 0,
             made_of: vec![0; len],
             structure: vec![0; len],
+            cables: vec![NO_CABLE; len],
+            condition: vec![CONDITION_FULL; len],
+            cable_condition: vec![CONDITION_FULL; len],
         }
+    }
+
+    /// The condition of the structure at `p` (D89): full unless it wears
+    /// and has run. Off the map, full.
+    pub fn condition(&self, p: Pos) -> u32 {
+        self.index(p).map_or(CONDITION_FULL, |i| self.condition[i])
+    }
+
+    /// The condition of the cable at `p`, the same way.
+    pub fn cable_condition(&self, p: Pos) -> u32 {
+        self.index(p)
+            .map_or(CONDITION_FULL, |i| self.cable_condition[i])
+    }
+
+    /// Sets the condition of the structure at `p`, or of its cable with
+    /// `cable`. Positions off the map are ignored.
+    pub(crate) fn set_condition(&mut self, p: Pos, cable: bool, condition: u32) {
+        if let Some(i) = self.index(p) {
+            let list = match cable {
+                true => &mut self.cable_condition,
+                false => &mut self.condition,
+            };
+            list[i] = condition.min(CONDITION_FULL);
+        }
+    }
+
+    /// The kind of cable run through the tile at `p` (an index into the
+    /// world's list of cable kinds), if there's one.
+    pub fn cable_at(&self, p: Pos) -> Option<u16> {
+        let i = self.index(p)?;
+        self.cables.get(i).copied().filter(|&c| c != NO_CABLE)
+    }
+
+    /// Runs cable of kind number `kind` through the tile at `p`, or takes
+    /// it out with `None`. Positions off the map are ignored.
+    pub(crate) fn set_cable(&mut self, p: Pos, kind: Option<u16>) {
+        if let Some(i) = self.index(p) {
+            self.cables[i] = kind.unwrap_or(NO_CABLE);
+            self.cable_condition[i] = CONDITION_FULL;
+        }
+    }
+
+    /// The highest cable kind any tile has, for checking a saved map
+    /// against its list of cable kinds; `None` if there's no cable.
+    pub(crate) fn highest_cable(&self) -> Option<u16> {
+        self.cables.iter().copied().filter(|&c| c != NO_CABLE).max()
     }
 
     /// What the tile at `p` is made of: an index into the world's list of
@@ -234,6 +309,7 @@ impl Map {
         if let Some(i) = self.index(p) {
             self.structure[i] = structure;
             self.tiles[i] = tile;
+            self.condition[i] = CONDITION_FULL;
         }
     }
 
@@ -276,6 +352,56 @@ impl Map {
     pub fn temperature(&self, p: Pos) -> Option<u32> {
         let i = self.index(p)?;
         heat::temperature(self.heat[i], self.air[i].total())
+    }
+
+    /// Puts `joules` of heat into the air at `p`, as a machine's waste heat
+    /// does (D78), and returns whether it went in: a tile with no air has
+    /// nothing to warm.
+    pub(crate) fn add_heat(&mut self, p: Pos, joules: u64) -> bool {
+        let Some(i) = self.index(p).filter(|&i| self.air[i].total() > 0) else {
+            return false;
+        };
+        let heat = joules * heat::HEAT_PER_JOULE;
+        self.heat[i] += heat;
+        self.heat_added += heat;
+        true
+    }
+
+    /// Heat machines have put into the air so far, as their waste heat
+    /// (D79), and your body has, as you live (D83).
+    pub fn heat_added(&self) -> u64 {
+        self.heat_added
+    }
+
+    /// Turns up to `pa` pascals of one gas in the air at `p` into the
+    /// other, mole for mole: O₂ into CO₂ when breathing out, CO₂ into O₂
+    /// when `scrub` (D78). The total stays the same, so the temperature
+    /// does too. Returns how much was turned.
+    pub(crate) fn convert_air(&mut self, p: Pos, pa: u32, scrub: bool) -> u32 {
+        let Some(i) = self.index(p) else {
+            return 0;
+        };
+        let mix = &mut self.air[i];
+        let (from, to) = match scrub {
+            true => (&mut mix.co2, &mut mix.o2),
+            false => (&mut mix.o2, &mut mix.co2),
+        };
+        let moved = pa.min(*from);
+        *from -= moved;
+        *to += moved;
+        let tally = match scrub {
+            true => &mut self.scrubbed,
+            false => &mut self.breathed,
+        };
+        *tally += u64::from(moved);
+        moved
+    }
+
+    /// O₂ breathed out as CO₂ so far, and CO₂ scrubbed back into O₂, in
+    /// pascal-tiles. With [`Map::vented`], they account for every change
+    /// in the ship's gases.
+    pub fn converted(&self) -> (u64, u64) {
+        (self.breathed, self.scrubbed)
     }
 
     /// Sets the temperature of the air at `p`, in millikelvin. Vacuum has
@@ -442,7 +568,7 @@ impl Map {
 
     /// The position of index `i` in the flat tile and air vectors: the
     /// reverse of `index`.
-    fn pos_of(&self, i: usize) -> Pos {
+    pub(crate) fn pos_of(&self, i: usize) -> Pos {
         let i = i32::try_from(i).expect("map index fits in i32");
         let per_deck = self.width * self.height;
         Pos::new(i % self.width, i % per_deck / self.width, i / per_deck)
@@ -612,8 +738,29 @@ impl Map {
                 self.structure.len()
             ));
         }
-        self.check_heat()?;
+        // `and_then` runs the second check only if the first passed.
+        self.check_heat().and_then(|()| self.check_cables())?;
         self.check_stairs().map_err(|e| e.to_string())
+    }
+
+    /// A cable entry, and a condition for its structure and cable, for
+    /// every tile, and no condition over full.
+    fn check_cables(&self) -> Result<(), String> {
+        let tiles = self.tiles.len();
+        for (what, n) in [
+            ("cable", self.cables.len()),
+            ("conditions", self.condition.len()),
+            ("cable conditions", self.cable_condition.len()),
+        ] {
+            if n != tiles {
+                return Err(format!("map has {tiles} tiles but {what} for {n}"));
+            }
+        }
+        let all = self.condition.iter().chain(&self.cable_condition);
+        match all.copied().find(|&c| c > CONDITION_FULL) {
+            Some(c) => Err(format!("a condition of {c} is over full")),
+            None => Ok(()),
+        }
     }
 
     /// Checks no tile has heat without air to hold it.
@@ -658,12 +805,21 @@ impl Map {
         for lost in self.vented {
             h.u64(lost);
         }
-        h.u64(self.heat_lost);
+        h.u64(self.heat_lost)
+            .u64(self.heat_added)
+            .u64(self.breathed)
+            .u64(self.scrubbed);
         for &material in &self.made_of {
             h.u64(u64::from(material));
         }
         for &structure in &self.structure {
             h.u64(u64::from(structure));
+        }
+        for &cable in &self.cables {
+            h.u64(u64::from(cable));
+        }
+        for &condition in self.condition.iter().chain(&self.cable_condition) {
+            h.u64(u64::from(condition));
         }
         for &heat in &self.heat {
             h.u64(heat);
@@ -1424,6 +1580,45 @@ mod material_tests {
         assert_eq!(
             map.check_consistent(),
             Err("map has 2 tiles but materials for 1".to_string())
+        );
+    }
+
+    #[test]
+    fn heat_goes_only_into_air_and_gases_turn_only_as_far_as_they_go() {
+        let mut map = Map::filled(2, 1, 1, Tile::FLOOR);
+        let (vacuum, air) = (Pos::new(0, 0, 0), Pos::new(1, 0, 0));
+        map.set_air(air, Mix::STANDARD);
+        assert!(!map.add_heat(vacuum, 10), "nothing to warm");
+        assert!(!map.add_heat(Pos::new(9, 0, 0), 10), "off the map");
+        assert!(map.add_heat(air, 10));
+        assert_eq!(map.heat_added(), 10 * heat::HEAT_PER_JOULE);
+        let co2 = Mix::STANDARD.co2;
+        assert_eq!(map.convert_air(air, co2 + 5, true), co2, "all there is");
+        assert_eq!(map.convert_air(air, 3, false), 3);
+        assert_eq!(map.converted(), (3, u64::from(co2)));
+        assert_eq!(map.convert_air(Pos::new(9, 0, 0), 3, false), 0);
+        let mix = map.air(air).unwrap();
+        assert_eq!(mix.total(), Mix::STANDARD.total(), "the total stays");
+    }
+
+    #[test]
+    fn cable_is_part_of_the_state_hash_and_must_cover_every_tile() {
+        let hash = |m: &Map| {
+            let mut h = Fnv64::new();
+            m.hash_into(&mut h);
+            h.finish()
+        };
+        let a = Map::filled(2, 1, 1, Tile::WALL);
+        let mut b = a.clone();
+        b.set_cable(Pos::new(1, 0, 0), Some(0));
+        assert_ne!(hash(&a), hash(&b));
+        assert_eq!((a.highest_cable(), b.highest_cable()), (None, Some(0)));
+        b.set_cable(Pos::new(5, 0, 0), Some(0)); // off the map: ignored
+        assert_eq!(b.cable_at(Pos::new(5, 0, 0)), None);
+        b.cables.pop();
+        assert_eq!(
+            b.check_consistent(),
+            Err("map has 2 tiles but cable for 1".to_string())
         );
     }
 

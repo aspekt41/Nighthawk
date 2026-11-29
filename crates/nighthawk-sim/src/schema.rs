@@ -16,6 +16,7 @@
 use schemars::{Schema, schema_for};
 
 use crate::action::ActionsFile;
+use crate::construction::ConstructionsFile;
 use crate::content::CONTENT_FOLDERS;
 use crate::craft::CraftsFile;
 use crate::furniture::FurnitureFile;
@@ -25,6 +26,8 @@ use crate::material::MaterialsFile;
 use crate::quality::QualitiesFile;
 use crate::recipe::RecipesFile;
 use crate::structure::StructuresFile;
+use crate::wear::WearFile;
+use crate::wiring::CablesFile;
 
 /// Each data schema: its file name in `data/schema/` (like
 /// `"materials.schema.json"`) and its text. One per content folder, in
@@ -38,19 +41,25 @@ pub fn data_schemas() -> Vec<(String, String)> {
         materials,
         structures,
         furniture,
+        cables,
         items,
         recipes,
         crafts,
+        constructions,
+        wear,
     ] = CONTENT_FOLDERS;
-    let schemas: [(&str, Schema); 9] = [
+    let schemas: [(&str, Schema); 12] = [
         (qualities, schema_for!(QualitiesFile)),
         (actions, schema_for!(ActionsFile)),
         (materials, schema_for!(MaterialsFile)),
         (structures, schema_for!(StructuresFile)),
         (furniture, schema_for!(FurnitureFile)),
+        (cables, schema_for!(CablesFile)),
         (items, schema_for!(ItemsFile)),
         (recipes, schema_for!(RecipesFile)),
         (crafts, schema_for!(CraftsFile)),
+        (constructions, schema_for!(ConstructionsFile)),
+        (wear, schema_for!(WearFile)),
         ("map", schema_for!(MapFile)),
     ];
     schemas

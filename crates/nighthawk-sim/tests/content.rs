@@ -236,9 +236,9 @@ fn the_hull_is_nanocarbon_hull_structures_and_the_inside_is_neither() {
 }
 
 #[test]
-fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe() {
-    // A structure nothing uses is probably a typo in a map's legend or a
-    // recipe.
+fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe_or_construction() {
+    // A structure nothing uses is probably a typo in a map's legend, a
+    // recipe or a construction.
     let world = common::start_world(1);
     let content = common::content();
     let mut used: HashSet<&str> = world
@@ -247,6 +247,8 @@ fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe() {
         .map(|p| world.structure_at(p).unwrap().id.as_str())
         .collect();
     used.extend(content.recipes().iter().filter_map(|r| r.to.as_deref()));
+    let built = content.constructions().iter();
+    used.extend(built.filter_map(|c| c.structure.as_deref()));
     for structure in world.structures() {
         assert!(
             used.contains(structure.id.as_str()),
@@ -378,11 +380,14 @@ fn bones_and_torn_padding_lie_about_the_stasis_bay() {
 }
 
 #[test]
-fn every_kind_of_furniture_is_somewhere_in_the_ship() {
+fn every_kind_of_furniture_is_somewhere_in_the_ship_or_can_be_built() {
     let world = common::start_world(1);
+    let built = world.content().constructions().iter();
+    let buildable: Vec<&str> = built.filter_map(|c| c.furniture.as_deref()).collect();
     for (kind, furniture) in (0..).zip(world.content().furniture()) {
         let placed = world.furniture().iter().any(|p| p.kind == kind);
-        assert!(placed, "no {} anywhere", furniture.id);
+        let can_build = buildable.contains(&furniture.id.as_str());
+        assert!(placed || can_build, "no {} anywhere", furniture.id);
     }
     let crew = world.furniture().iter().filter(|p| p.at.z == 1).count();
     assert!(crew >= 20, "the crew deck is furnished: {crew} pieces");
@@ -539,9 +544,10 @@ fn every_kind_of_furniture_can_be_smashed_or_dismantled_with_a_tool() {
                 .unwrap_or_else(|| panic!("no {action} recipe for {}", furniture.id))
         };
         assert!(recipe("smash").needs.is_empty(), "smashing needs no tool");
-        // Bunks, lockers and the workbench are bolted to the deck; the
-        // rest are screwed together.
-        let bolted = ["bunk", "locker", "workbench"].contains(&furniture.id.as_str());
+        // Bunks, lockers, the workbench and the hand crank are bolted to
+        // the deck; the rest are screwed together.
+        let bolted = ["bunk", "locker", "workbench", "hand_crank"];
+        let bolted = bolted.contains(&furniture.id.as_str());
         let tool = if bolted { "WRENCH" } else { "SCREW" };
         let needs: Vec<(&str, u8)> = recipe("dismantle")
             .needs
@@ -637,9 +643,9 @@ fn craft_number(world: &World, id: &str) -> u16 {
 fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
     let mut world = common::start_world(1);
     assert!(world.known_crafts().is_empty(), "you know nothing at first");
-    // Pick up the four steel scraps at (9, 9): five crafts come to mind,
-    // the shiv and rags, and wire, plate and fasteners (which need a
-    // hammer).
+    // Pick up the four steel scraps at (9, 9): every craft that uses
+    // scrap comes to mind (D82), among them the shiv and rags, and wire,
+    // plate and fasteners (which need a hammer).
     world.apply(Command::Move(Dir::SouthWest));
     world.apply(Command::Interact {
         at: Pos::new(9, 9, 0),
@@ -651,7 +657,18 @@ fn scrap_gives_you_a_shiv_and_the_shiv_cuts_polyester_into_rags() {
         craft_number(&world, "metal_plate"),
     );
     let fasteners = craft_number(&world, "fasteners");
-    assert_eq!(world.known_crafts(), [shiv, rags, wire, plate, fasteners]);
+    let known = world.known_crafts();
+    for craft in [shiv, rags, wire, plate, fasteners] {
+        assert!(known.contains(&craft), "{craft} in {known:?}");
+    }
+    let scrap = world.item_type_index("scrap").unwrap();
+    let crafts = world.content().crafts();
+    let uses_scrap = |&n: &u16| {
+        let uses = &crafts[usize::from(n)].uses;
+        uses.iter()
+            .any(|u| world.item_type_index(&u.item) == Some(scrap))
+    };
+    assert!(known.iter().all(uses_scrap), "only those using scrap");
     let before = world.seconds();
     world.apply(Command::Craft(shiv));
     assert_eq!(world.seconds() - before, 300, "five minutes");
@@ -784,4 +801,22 @@ fn every_shipped_item_can_be_had_on_the_ship() {
     for kind in world.item_types() {
         assert!(had.contains(&kind.id), "nothing provides a {}", kind.id);
     }
+}
+
+#[test]
+fn the_crew_bunks_are_the_only_beds_and_are_on_the_ship() {
+    let world = common::start_world(1);
+    let kinds = world.content().furniture();
+    let beds: Vec<&str> = kinds
+        .iter()
+        .filter(|k| k.bed)
+        .map(|k| k.id.as_str())
+        .collect();
+    assert_eq!(beds, ["bunk"], "sleeping beside one is faster (D80)");
+    let bunk = kinds.iter().position(|k| k.bed).unwrap();
+    let placed = world
+        .furniture()
+        .iter()
+        .any(|p| usize::from(p.kind) == bunk);
+    assert!(placed, "there's a bunk to sleep in");
 }

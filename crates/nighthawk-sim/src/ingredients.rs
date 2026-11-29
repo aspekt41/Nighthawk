@@ -50,11 +50,40 @@ fn assign_path(
     owners[slot] = Some(row);
 }
 
+/// Whether `item` will do for `used`, whose item type is number `kind`:
+/// the right kind, of a material with its tag if it names one.
+fn fits(content: &Content, used: &Use, kind: u16, item: ItemRef) -> bool {
+    item.kind == kind
+        && used
+            .tag
+            .as_ref()
+            .is_none_or(|tag| content.materials()[usize::from(item.material)].has_tag(tag))
+}
+
+/// The different items in `stock` that could fill `used` on their own
+/// (D84): each kind and material there's enough of, with how many there
+/// are, in the order first found.
+pub(crate) fn varieties(content: &Content, used: &Use, stock: &[Stock]) -> Vec<(ItemRef, u32)> {
+    let Some(kind) = content.item_type_index(&used.item) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(ItemRef, u32)> = Vec::new();
+    for entry in stock.iter().filter(|e| fits(content, used, kind, e.item)) {
+        match found.iter_mut().find(|(item, _)| *item == entry.item) {
+            Some((_, count)) => *count += 1,
+            None => found.push((entry.item, 1)),
+        }
+    }
+    found.retain(|&(_, count)| count >= used.count);
+    found
+}
+
 /// Plan consumption in recipe order and then in pocket and locker order,
 /// so a craft still inherits the material of its first consumed item.
 pub(crate) fn plan(
     content: &Content,
     uses: &[Use],
+    picks: &[Option<ItemRef>],
     stock: &[Stock],
 ) -> Result<Vec<(Stock, usize)>, Blocked> {
     let mut choices = Vec::new();
@@ -63,11 +92,10 @@ pub(crate) fn plan(
         let kind = content
             .item_type_index(&used.item)
             .ok_or(Blocked::NotPossible)?;
+        // With a pick for this row (D84), only items just like it do.
+        let pick = picks.get(row).copied().flatten();
         let matches = |entry: &Stock| {
-            entry.item.kind == kind
-                && used.tag.as_ref().is_none_or(|tag| {
-                    content.materials()[usize::from(entry.item.material)].has_tag(tag)
-                })
+            fits(content, used, kind, entry.item) && pick.is_none_or(|p| p == entry.item)
         };
         // Pockets first, then nearby lockers. Within either source take
         // the last matching items put there, as for ordinary crafting.

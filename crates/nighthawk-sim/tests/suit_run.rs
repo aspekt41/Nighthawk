@@ -18,6 +18,8 @@ const OUTER_DOOR: Pos = Pos::new(29, 11, 0);
 const BREACH: Pos = Pos::new(29, 12, 0);
 const GENERATOR: Pos = Pos::new(30, 9, 0);
 const AT_THE_GENERATOR: Pos = Pos::new(31, 9, 0);
+/// The emergency light the generator feeds, set into the passage wall.
+const CIRCUIT_LIGHT: Pos = Pos::new(33, 10, 0);
 
 fn action(world: &World, id: &str) -> u16 {
     world.content().action_index(id).unwrap()
@@ -143,7 +145,7 @@ fn in_the_suit_you_cross_the_venting_passage_fit_the_fuse_and_come_back() {
         "hull_breach",
         "the breach is still there to come back to"
     );
-    assert_eq!(world.fed_circuits(), [0]);
+    assert!(!world.is_unpowered(CIRCUIT_LIGHT));
 }
 
 #[test]
@@ -190,7 +192,7 @@ fn turning_back_halfway_you_reach_air_with_the_generator_still_dead() {
     cycle_in(&mut world);
     assert!(o2_here(&world) >= nighthawk_sim::SAFE_O2_PA);
     assert!(world.is_conscious());
-    assert!(world.fed_circuits().is_empty(), "nothing fixed");
+    assert!(world.is_unpowered(CIRCUIT_LIGHT), "nothing fixed");
     let (left, full) = world.suit_o2().unwrap();
     assert!(left > full / 2, "most of the canister left for another try");
 }
@@ -221,7 +223,7 @@ fn with_an_empty_canister_the_run_ends_in_a_blackout_short_of_the_fix() {
         "in the passage, short of the generator: {:?}",
         world.player()
     );
-    assert!(world.fed_circuits().is_empty(), "nothing fixed");
+    assert!(world.is_unpowered(CIRCUIT_LIGHT), "nothing fixed");
 }
 
 #[test]

@@ -59,7 +59,10 @@ pub enum HelpContext {
     Interacting,
     Inventory,
     Crafting,
+    Building,
     Wearing,
+    Hauling,
+    Character,
 }
 
 /// What the help screen shows, while it's open.
@@ -99,11 +102,24 @@ pub fn key_lines(world: &World, context: HelpContext) -> Vec<KeyLine> {
             line("Enter", "make the highlighted craft"),
             line("Esc C q", "close"),
         ],
+        HelpContext::Building => vec![
+            choose.clone(),
+            line("Enter", "build it, then a direction"),
+            line("Esc B q", "close"),
+        ],
         HelpContext::Wearing => vec![
             choose,
             line("Enter", "put it on or take it off"),
             line("Esc W q", "close"),
         ],
+        HelpContext::Hauling => vec![
+            choose,
+            line("Tab h l", "the other side"),
+            line("Enter", "move the item to the other side"),
+            line(",", "move the whole stack"),
+            line("Esc / q", "close"),
+        ],
+        HelpContext::Character => vec![line("Esc @ q", "close")],
     };
     if matches!(context, HelpContext::Looking | HelpContext::Interacting) {
         let stop: Vec<String> = keys::CURSOR_STOP_KEYS.map(String::from).into();
@@ -159,7 +175,10 @@ fn context_title(context: HelpContext) -> &'static str {
         HelpContext::Interacting => "While interacting (e):",
         HelpContext::Inventory => "On the inventory (i):",
         HelpContext::Crafting => "On the crafting screen (C):",
+        HelpContext::Building => "On the build screen (B):",
         HelpContext::Wearing => "On the wear screen (W):",
+        HelpContext::Hauling => "Moving items (/):",
+        HelpContext::Character => "On the character screen (@):",
     }
 }
 
@@ -422,6 +441,12 @@ mod tests {
         assert!(key_lines(&world, HelpContext::Looking).contains(&stop));
         let crafting = key_lines(&world, HelpContext::Crafting);
         assert!(crafting.contains(&line("Enter", "make the highlighted craft")));
+        let you = texts(&keys_tab(&world, HelpContext::Character));
+        assert_eq!(you[0], "On the character screen (@):");
+        let hauling = key_lines(&world, HelpContext::Hauling);
+        assert!(hauling.contains(&line(",", "move the whole stack")));
+        let tab = texts(&keys_tab(&world, HelpContext::Hauling));
+        assert_eq!(tab[0], "Moving items (/):");
         let wearing = key_lines(&world, HelpContext::Wearing);
         assert!(wearing.contains(&line("Esc W q", "close")));
         let tab = texts(&keys_tab(&world, HelpContext::Wearing));

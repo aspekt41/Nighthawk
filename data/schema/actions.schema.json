@@ -126,6 +126,16 @@
           "description": "Take out what's inside the furniture there, like a locker's\ncontents.",
           "type": "string",
           "const": "take_out"
+        },
+        {
+          "description": "Work the hand crank there for the action's `seconds`, putting its\nwatts into the network of the cable under it (D78).",
+          "type": "string",
+          "const": "crank"
+        },
+        {
+          "description": "Maintain the most worn thing there that wears (D89), with the tools\nits wear entry needs, and its parts if it's broken. How long it\ntakes comes from the entry, not the action.",
+          "type": "string",
+          "const": "maintain"
         }
       ]
     }

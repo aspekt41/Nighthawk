@@ -85,6 +85,49 @@ pub struct FurnitureType {
     /// Optional: it doesn't help.
     #[serde(default)]
     pub crafting_speed_percent: u32,
+    /// If it's a battery bank (D78), how much it stores, in kJ: it charges
+    /// from a surplus on the network of the cable under it and covers a
+    /// shortfall. Only with `battery_w`. Optional: it stores nothing.
+    #[serde(default)]
+    pub stores_kj: u32,
+    /// How fast a battery bank charges or discharges, in watts at most.
+    /// Only with `stores_kj`. Optional: 0.
+    #[serde(default)]
+    pub battery_w: u32,
+    /// If it's a hand crank (D78), the watts it puts into the network of
+    /// the cable under it while someone cranks it (the `crank` effect).
+    /// Optional: it isn't one.
+    #[serde(default)]
+    pub crank_w: u32,
+    /// The watts it draws from the network of the cable under it: it's a
+    /// machine, like a heater (D79). Every watt it draws becomes heat in
+    /// the air of its tile. Optional: 0, it needs no power.
+    #[serde(default)]
+    pub draws_w: u32,
+    /// How much it matters, for a machine: when its network can't power
+    /// everything, the lowest priority switches off first (D78).
+    /// Optional: 5.
+    #[serde(default = "middling")]
+    pub priority: u8,
+    /// While it has power, how many pascals of CO₂ in the air of its tile
+    /// it turns back into O₂ each second, like an oxygen scrubber (D79).
+    /// Only with `draws_w`. Optional: 0.
+    #[serde(default)]
+    pub scrubs_pa_per_s: u32,
+    /// A thermostat: it draws power only while the air of its tile is
+    /// colder than this, in whole °C, like a heater (D79). Only with
+    /// `draws_w`. Optional: it always draws.
+    #[serde(default)]
+    pub thermostat_celsius: Option<i32>,
+    /// It's a bed, like a bunk: sleeping beside one sleeps off sleep
+    /// pressure faster than sleeping on the floor (D80). Optional: it isn't.
+    #[serde(default)]
+    pub bed: bool,
+}
+
+/// The default `priority`. Serde's `default = "..."` names a function.
+fn middling() -> u8 {
+    5
 }
 
 /// The most a workbench may speed crafts up, as a percentage: ten times.
@@ -116,7 +159,23 @@ impl FurnitureType {
             .u64(u64::from(self.charges_w))
             .u8(u8::from(self.revives))
             .u64(u64::from(self.refills_ml_per_s))
-            .u64(u64::from(self.crafting_speed_percent));
+            .u64(u64::from(self.crafting_speed_percent))
+            .u64(u64::from(self.stores_kj))
+            .u64(u64::from(self.battery_w))
+            .u64(u64::from(self.crank_w))
+            .u64(u64::from(self.draws_w))
+            .u8(self.priority)
+            .u64(u64::from(self.scrubs_pa_per_s));
+        match self.thermostat_celsius {
+            Some(c) => h.u8(1).i32(c),
+            None => h.u8(0),
+        };
+        h.u8(u8::from(self.bed));
+    }
+
+    /// How much it stores, in joules: 0 unless it's a battery bank.
+    pub fn capacity_j(&self) -> u64 {
+        u64::from(self.stores_kj) * 1000
     }
 }
 
@@ -178,6 +237,15 @@ pub enum FurnitureError {
     BadCraftingSpeed {
         furniture: String,
     },
+    /// A battery with a capacity and no rate, or a rate and no capacity.
+    HalfABattery {
+        furniture: String,
+    },
+    /// A scrubber or thermostat on something that draws no power, or a
+    /// crank that also draws it.
+    PowerMismatch {
+        furniture: String,
+    },
 }
 
 impl fmt::Display for FurnitureError {
@@ -209,6 +277,15 @@ impl fmt::Display for FurnitureError {
                 f,
                 "furniture {furniture:?} needs a crafting_speed_percent from 101 to \
                  {MAX_CRAFTING_SPEED_PERCENT}, or none"
+            ),
+            FurnitureError::HalfABattery { furniture } => write!(
+                f,
+                "furniture {furniture:?} is a battery, so it needs both stores_kj and battery_w"
+            ),
+            FurnitureError::PowerMismatch { furniture } => write!(
+                f,
+                "furniture {furniture:?}: scrubs_pa_per_s and thermostat_celsius need draws_w, \
+                 and a crank can't draw power"
             ),
         }
     }
@@ -271,7 +348,23 @@ fn check_one(kind: &FurnitureType, materials: &Materials) -> Result<(), Furnitur
             furniture: kind.id.clone(),
         });
     }
-    check_crafting_speed(kind)
+    // `and_then` runs the second check only if the first passed.
+    check_battery(kind).and_then(|()| check_crafting_speed(kind))
+}
+
+/// A battery needs both a capacity and a rate, or neither; a scrubber or a
+/// thermostat needs power; a crank supplies it, so it can't draw any.
+fn check_battery(kind: &FurnitureType) -> Result<(), FurnitureError> {
+    let furniture = kind.id.clone();
+    if (kind.stores_kj > 0) != (kind.battery_w > 0) {
+        return Err(FurnitureError::HalfABattery { furniture });
+    }
+    let needs_power = kind.scrubs_pa_per_s > 0 || kind.thermostat_celsius.is_some();
+    let mismatch = (needs_power && kind.draws_w == 0) || (kind.crank_w > 0 && kind.draws_w > 0);
+    match mismatch {
+        true => Err(FurnitureError::PowerMismatch { furniture }),
+        false => Ok(()),
+    }
 }
 
 /// A workbench must speed crafts up (0 means it isn't one), and by no
@@ -300,6 +393,11 @@ pub struct Piece {
     pub turned: bool,
     /// What's inside it, if it's a container.
     pub contents: Vec<Item>,
+    /// The energy it holds, in joules, if it's a battery bank (D78).
+    pub stored_j: u64,
+    /// Its condition (D89): from [`crate::CONDITION_FULL`] down to 0,
+    /// broken. Only furniture whose content says it wears ever changes.
+    pub condition: u32,
 }
 
 impl Piece {
@@ -320,6 +418,8 @@ impl Piece {
             .i32(self.at.y)
             .i32(self.at.z)
             .u8(u8::from(self.turned))
+            .u64(self.stored_j)
+            .u64(u64::from(self.condition))
             .u64(self.contents.len() as u64);
         for item in &self.contents {
             item.hash_into(h);
@@ -436,6 +536,12 @@ impl Furnishings {
         Some(piece)
     }
 
+    /// Adds `piece`, which the caller has checked fits where it stands.
+    pub(crate) fn add(&mut self, piece: Piece, map: &Map, kinds: &[FurnitureType]) {
+        self.pieces.push(piece);
+        self.rebuild(map, kinds);
+    }
+
     /// The place in `pieces` of the piece covering the tile at `p`.
     pub(crate) fn number_at(&self, map: &Map, p: Pos) -> Option<usize> {
         let i = *self.cover.get(map.index_of(p)?)?;
@@ -465,6 +571,18 @@ impl Furnishings {
             if usize::from(piece.material) >= materials {
                 return Err(format!(
                     "the {} at {:?} is made of an unknown material",
+                    kind.name, piece.at
+                ));
+            }
+            if piece.condition > crate::wear::CONDITION_FULL {
+                return Err(format!(
+                    "the {} at {:?} is in better than new condition",
+                    kind.name, piece.at
+                ));
+            }
+            if piece.stored_j > kind.capacity_j() {
+                return Err(format!(
+                    "the {} at {:?} holds more charge than it can",
                     kind.name, piece.at
                 ));
             }
@@ -502,7 +620,7 @@ pub(crate) mod tests {
               "glyph": "=", "material": "steel", "size": [2, 1],
               "crafting_speed_percent": 200 },
             { "id": "stool", "name": "stool", "description": "A stool.",
-              "glyph": "h", "material": "steel", "walkable": true },
+              "glyph": "h", "material": "steel", "walkable": true, "bed": true },
             { "id": "cabinet", "name": "cabinet", "description": "A cabinet.",
               "glyph": "{", "material": "steel", "blocks_sight": true, "colour": "red",
               "holds_ml": 1000 },
@@ -510,7 +628,17 @@ pub(crate) mod tests {
               "glyph": "0", "material": "steel", "holds_ml": 1000, "charges_w": 100,
               "refills_ml_per_s": 100 },
             { "id": "pod", "name": "pod", "description": "A pod.",
-              "glyph": "0", "material": "steel", "size": [2, 1], "revives": true }
+              "glyph": "0", "material": "steel", "size": [2, 1], "revives": true },
+            { "id": "battery", "name": "battery", "description": "A battery.",
+              "glyph": "B", "material": "steel", "stores_kj": 1, "battery_w": 50 },
+            { "id": "crank", "name": "crank", "description": "A crank.",
+              "glyph": "K", "material": "steel", "crank_w": 20 },
+            { "id": "heater", "name": "heater", "description": "A heater.",
+              "glyph": "H", "material": "steel", "draws_w": 50, "priority": 4,
+              "thermostat_celsius": 25 },
+            { "id": "scrubber", "name": "scrubber", "description": "A scrubber.",
+              "glyph": "S", "material": "steel", "draws_w": 30, "priority": 7,
+              "scrubs_pa_per_s": 4 }
         ] }"#
             .into()
     }
@@ -530,7 +658,7 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads_with_defaults_filled_in() {
         let all = test_furniture();
-        assert_eq!(all.list().len(), 6);
+        assert_eq!(all.list().len(), 10);
         assert_eq!(all.index_of("bench"), Some(1));
         assert_eq!(all.index_of("sofa"), None);
         let crate_ = &all.list()[0];
@@ -565,6 +693,8 @@ pub(crate) mod tests {
             at: Pos::new(3, 4, 1),
             turned: false,
             contents: Vec::new(),
+            stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         let tiles: Vec<Pos> = along.tiles(bench).collect();
         assert_eq!(tiles, [Pos::new(3, 4, 1), Pos::new(4, 4, 1)]);
@@ -607,6 +737,51 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn power_machines_load_with_what_they_store_supply_and_draw() {
+        let all = test_furniture();
+        let battery = &all.list()[6];
+        assert_eq!((battery.capacity_j(), battery.battery_w), (1000, 50));
+        assert_eq!(all.list()[7].crank_w, 20);
+        let heater = &all.list()[8];
+        assert_eq!((heater.draws_w, heater.priority), (50, 4));
+        assert_eq!(heater.thermostat_celsius, Some(25));
+        assert_eq!(all.list()[9].scrubs_pa_per_s, 4);
+        assert_eq!(all.list()[0].priority, 5, "the default");
+    }
+
+    #[test]
+    fn scrubbers_and_thermostats_need_power_and_cranks_draw_none() {
+        let mismatch = |from: &str, to: &str| {
+            let odd = test_furniture_json().replace(from, to);
+            assert_ne!(odd, test_furniture_json(), "{from}");
+            error_of(&odd)
+        };
+        let message = |id: &str| {
+            format!(
+                "furniture \"{id}\": scrubs_pa_per_s and thermostat_celsius need draws_w, \
+                 and a crank can't draw power"
+            )
+        };
+        assert_eq!(mismatch(r#""draws_w": 50, "#, ""), message("heater"));
+        assert_eq!(mismatch(r#""draws_w": 30, "#, ""), message("scrubber"));
+        assert_eq!(
+            mismatch(r#""crank_w": 20"#, r#""crank_w": 20, "draws_w": 1"#),
+            message("crank")
+        );
+    }
+
+    #[test]
+    fn a_battery_needs_both_a_capacity_and_a_rate() {
+        for half in [r#""stores_kj": 1"#, r#""battery_w": 50"#] {
+            let odd = test_furniture_json().replace(r#""stores_kj": 1, "battery_w": 50"#, half);
+            assert_eq!(
+                error_of(&odd),
+                "furniture \"battery\" is a battery, so it needs both stores_kj and battery_w"
+            );
+        }
+    }
+
+    #[test]
     fn a_workbench_must_speed_crafts_up_but_not_beyond_ten_times() {
         for speed in ["100", "1001"] {
             let odd = test_furniture_json().replace(
@@ -636,7 +811,16 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_furniture();
-        let changes: [fn(&mut FurnitureType); 14] = [
+        let changes: [fn(&mut FurnitureType); 23] = [
+            |f| f.bed = true,
+            |f| f.stores_kj = 1,
+            |f| f.battery_w = 1,
+            |f| f.crank_w = 1,
+            |f| f.draws_w = 1,
+            |f| f.priority = 1,
+            |f| f.scrubs_pa_per_s = 1,
+            |f| f.thermostat_celsius = Some(0),
+            |f| f.thermostat_celsius = Some(1),
             |f| f.crafting_speed_percent = 300,
             |f| f.refills_ml_per_s = 5,
             |f| f.revives = true,
@@ -673,6 +857,8 @@ pub(crate) mod tests {
             material: 0,
             at: Pos::new(x, 1, 0),
             turned,
+            stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
             contents: Vec::new(),
         };
         let pieces = vec![bench(1, false), bench(4, true)];
@@ -708,7 +894,7 @@ pub(crate) mod tests {
             Furnishings::new(pieces, &map, kinds.list())
         };
         assert!(
-            check(&with(|p| p.kind = 9))
+            check(&with(|p| p.kind = 99))
                 .unwrap_err()
                 .contains("unknown kind")
         );

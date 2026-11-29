@@ -14,9 +14,10 @@
 //! ```
 
 use nighthawk_sim::{
-    ActionOption, BREATH_FULL, Colour, CraftMaterial, Dir, Dress, Item, ItemAt, ItemPath, ItemRef,
-    Levels, Material, Mix, Piece, PocketType, Pos, Survey, Tile, Use, WARMTH_FULL, Wear, World,
-    celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
+    ActionOption, BREATH_FULL, Builds, CableState, CableType, Colour, CraftMaterial, Dir, Dress,
+    HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, Levels, MOST_UNEASE, Material, Mix, Piece,
+    PocketType, Pos, PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk,
+    cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -26,6 +27,8 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 
 use crate::app::{App, Screen};
+use crate::choose::Choosing;
+use crate::haul::{self, HaulView};
 use crate::help::{self, HelpView};
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
@@ -45,6 +48,8 @@ pub enum Overlay {
     Air,
     /// Floor shaded by air temperature (`t`).
     Heat,
+    /// The ship's hidden wiring, coloured by what it's doing (`P`, D76).
+    Power,
 }
 
 impl Overlay {
@@ -53,6 +58,7 @@ impl Overlay {
         match self {
             Overlay::Air => " [air overlay, red: venting]",
             Overlay::Heat => " [heat overlay]",
+            Overlay::Power => " [power: green on, yellow battery, red off]",
         }
     }
 }
@@ -84,8 +90,17 @@ pub struct View {
     pub inventory: Option<InventoryView>,
     /// The highlighted craft, while the crafting screen is open.
     pub crafting: Option<usize>,
+    /// The highlighted construction, while the build screen is open.
+    pub building: Option<usize>,
     /// The highlighted line, while the wear screen is open.
     pub wearing: Option<usize>,
+    /// The move-items screen, while it's open (`/`, decision D81).
+    pub hauling: Option<HaulView>,
+    /// Whether the character screen is open (`@`, decision D83).
+    pub character: bool,
+    /// What the crafting screen is asking you to make something from, if
+    /// anything (D84): it's shown in the crafting list's place.
+    pub choosing: Option<Choosing>,
     /// The highlighted option of the box shown while blacked out.
     pub blackout: usize,
     /// The help screen, while it's open (`?`): it's shown over any of the
@@ -103,7 +118,11 @@ pub fn render(app: &App, frame: &mut Frame) {
             mode: app.inventory_mode,
         }),
         crafting: app.crafting,
+        building: app.building,
         wearing: app.wearing,
+        hauling: app.hauling,
+        character: app.character,
+        choosing: app.choosing,
         blackout: app.blackout,
         help: app.help,
     };
@@ -326,9 +345,16 @@ pub struct MapView<'a> {
 impl Widget for MapView<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let centre = self.cursor.unwrap_or(self.world.player());
-        // Which spaces are venting, worked out once for the whole view
-        // rather than once per cell.
+        // Which spaces are venting, and with the power overlay on, which
+        // cable is live, worked out once for the whole view rather than
+        // once per cell.
         let survey = self.world.map().survey();
+        let grid = (self.overlay == Some(Overlay::Power)).then(|| self.world.power_grid());
+        let shading = Shading {
+            overlay: self.overlay,
+            survey: &survey,
+            grid: grid.as_ref(),
+        };
         // The map position that lands in the top-left cell of `area`.
         let origin_x = centre.x - i32::from(area.width) / 2;
         let origin_y = centre.y - i32::from(area.height) / 2;
@@ -340,7 +366,7 @@ impl Widget for MapView<'_> {
                     origin_y + i32::from(row),
                     centre.z,
                 );
-                let (glyph, style) = self.cell(pos, &survey);
+                let (glyph, style) = self.cell(pos, &shading);
                 buf[(area.x + col, area.y + row)]
                     .set_symbol(&glyph)
                     .set_style(style);
@@ -352,8 +378,8 @@ impl Widget for MapView<'_> {
 impl MapView<'_> {
     /// The character and style for the map cell at `pos`, highlighted
     /// (drawn in reverse) if it's under the look cursor.
-    fn cell(&self, pos: Pos, survey: &Survey) -> (String, Style) {
-        let (glyph, style) = glyph_with(self.world, pos, self.overlay, survey);
+    fn cell(&self, pos: Pos, shading: &Shading) -> (String, Style) {
+        let (glyph, style) = glyph_with(self.world, pos, shading);
         if Some(pos) == self.cursor {
             return (glyph, style.add_modifier(Modifier::REVERSED));
         }
@@ -366,26 +392,84 @@ impl MapView<'_> {
 /// remembered; off-map cells are blank.
 #[cfg(test)]
 fn glyph_at(world: &World, pos: Pos, overlay: Option<Overlay>) -> (String, Style) {
-    glyph_with(world, pos, overlay, &world.map().survey())
+    let grid = world.power_grid();
+    let shading = Shading {
+        overlay,
+        survey: &world.map().survey(),
+        grid: Some(&grid),
+    };
+    glyph_with(world, pos, &shading)
 }
 
-/// The same, with the map's spaces already surveyed, so the air overlay
-/// can draw venting spaces in red (decision D65).
-fn glyph_with(
-    world: &World,
-    pos: Pos,
+/// What the map's overlay needs, worked out once for the whole view: which
+/// overlay is on, the map's spaces surveyed, so the air overlay can draw
+/// venting spaces in red (decision D65), and for the power overlay, the
+/// power grid (D76).
+struct Shading<'a> {
     overlay: Option<Overlay>,
-    survey: &Survey,
-) -> (String, Style) {
+    survey: &'a Survey,
+    grid: Option<&'a PowerGrid>,
+}
+
+/// The same, with the overlay's workings to hand.
+fn glyph_with(world: &World, pos: Pos, shading: &Shading) -> (String, Style) {
     if pos == world.player() {
         let style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
         return ("@".into(), style);
     }
+    // The power overlay draws the wiring of every tile you've seen.
+    if shading.overlay == Some(Overlay::Power)
+        && let Some(grid) = shading.grid
+        && world.remembered(pos).is_some()
+        && let Some(drawn) = power_glyph(world, grid, pos)
+    {
+        return drawn;
+    }
     // Off the map is never in sight, so it goes the way of the unseen.
     match world.map().get(pos).filter(|_| world.is_visible(pos)) {
-        Some(tile) => visible_glyph(world, pos, tile, (overlay, survey)),
+        Some(tile) => visible_glyph(world, pos, tile, (shading.overlay, shading.survey)),
         None => remembered_glyph(world, pos),
     }
+}
+
+/// How the power overlay draws the tile at `pos`, if it has cable: a
+/// machine on it (a generator, a lamp) keeps its own glyph, anything else
+/// shows the cable's; either way coloured by what the cable is doing.
+fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Style)> {
+    let state = world.cable_state(grid, pos)?;
+    let colour = match state {
+        CableState::Live => Color::LightGreen,
+        CableState::OnBatteries => Color::Yellow,
+        CableState::Dead => Color::Red,
+        CableState::Broken => Color::Magenta,
+    };
+    let machine = machine_glyph(world, pos);
+    // A machine browned out on a network that has power is drawn red.
+    let browned_out = world.furniture_powered(grid, pos) == Some(false);
+    let colour = match world.is_unpowered_in(grid, pos) || browned_out {
+        true => Color::Red,
+        false => colour,
+    };
+    let kind = world.map().cable_at(pos)?;
+    let cable = world.content().cables().get(usize::from(kind))?.glyph;
+    let glyph = machine.unwrap_or(cable).to_string();
+    Some((glyph, Style::new().fg(colour).add_modifier(Modifier::BOLD)))
+}
+
+/// The glyph of a power machine at `pos`, if there's one: furniture that
+/// draws, stores or supplies power (a heater, a battery bank, a crank), or
+/// else a structure that supplies or draws it (a generator, a lamp).
+fn machine_glyph(world: &World, pos: Pos) -> Option<char> {
+    let kind_here = world.furniture_kind_at(pos);
+    let furniture = kind_here
+        .filter(|k| k.draws_w > 0 || k.stores_kj > 0 || k.crank_w > 0)
+        .map(|k| k.glyph);
+    let structure = || {
+        let here = world.structure_at(pos);
+        let machine = here.filter(|s| s.supplies_w > 0 || s.draws_w > 0);
+        machine.map(|s| s.glyph)
+    };
+    furniture.or_else(structure)
 }
 
 /// How a tile in sight looks: the top item lying on it, an overlay's
@@ -608,20 +692,24 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
             world.now().date_text(),
             world.now().time_text()
         )),
-        Line::raw(format!("Seed  {}", world.seed())),
         suit_line(world),
+        energy_line(world),
         meter_line("Breath", world.breath(), BREATH_FULL),
         meter_line("Warmth", world.warmth(), WARMTH_FULL),
+        nerve_line(world),
     ];
     lines.extend(air_lines_at(world, p));
     lines.push(temperature_line(world.map().temperature(p)));
+    // No blank line before the keys: the Nerve meter took its place, so
+    // the sidebar still fits 80×24.
     lines.extend([
-        Line::raw(""),
         Line::styled("move hjkl yubn  wait .", dim),
         Line::styled(format!("climb < >{}", shortcut_hints(world)), dim),
-        Line::styled("look V  use e  items i", dim),
-        Line::styled("wear W  craft C  air a", dim),
-        Line::styled("heat t  menu q  help ?", dim),
+        // Full: each line is as wide as the sidebar allows. The help (`?`)
+        // lists every key, `q` for the menu among them.
+        Line::styled("look V  use e  craft C", dim),
+        Line::styled("wear W  inv i  build B", dim),
+        Line::styled("overlays a t P  help ?", dim),
     ]);
     lines
 }
@@ -645,9 +733,11 @@ fn shortcut_hints(world: &World) -> String {
 /// coloured like the meters below it ("Suit 3:42 █████"), or that it has
 /// no canister; blank with no sealed suit on (D67). It fills the
 /// sidebar's spare line, so the panel still fits 80×24.
+/// A sealed suit's air left, if you wear one; otherwise the game's seed,
+/// which has the line to itself until you suit up.
 fn suit_line(world: &World) -> Line<'static> {
     if world.worn_suit().is_none() {
-        return Line::raw("");
+        return Line::raw(format!("Seed  {}", world.seed()));
     }
     let (Some((left, full)), Some(seconds)) = (world.suit_o2(), world.suit_seconds_left()) else {
         return Line::styled("Suit   no canister", Style::new().fg(Color::Red));
@@ -657,7 +747,26 @@ fn suit_line(world: &World) -> Line<'static> {
     Line::styled(text, Style::new().fg(colour))
 }
 
-fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
+/// How much sleep you have left in you (D80): full when rested, empty at
+/// 48 hours awake, when everything takes twice as long.
+pub(crate) fn energy_line(world: &World) -> Line<'static> {
+    let spent = 48 * HOUR_AWAKE;
+    let left = spent - world.sleep_pressure().min(spent);
+    // Hours awake fit easily in a u32 once divided down to minutes.
+    let minutes = |points: u64| u32::try_from(points / 120).unwrap_or(u32::MAX);
+    meter_line("Energy", minutes(left), minutes(spent))
+}
+
+/// How steady your nerves are (D88): full when calm, empty at the most
+/// unease there can be.
+pub(crate) fn nerve_line(world: &World) -> Line<'static> {
+    // Whole hundreds of points fit a u32 easily.
+    let hundreds = |points: u64| u32::try_from(points / 100).unwrap_or(u32::MAX);
+    let left = MOST_UNEASE - world.unease().min(MOST_UNEASE);
+    meter_line("Nerve ", hundreds(left), hundreds(MOST_UNEASE))
+}
+
+pub(crate) fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
     let (percent, blocks, colour) = gauge(value, full);
     Line::styled(
         format!("{label} {percent:>3}% {blocks}"),
@@ -693,7 +802,7 @@ fn temperature_line(mk: Option<u32>) -> Line<'static> {
 }
 
 /// A temperature in mK as °C with one decimal place: 253_150 → "-20.0 °C".
-fn celsius(mk: u32) -> String {
+pub(crate) fn celsius(mk: u32) -> String {
     let tenths = mk_to_tenths_celsius(mk);
     let sign = if tenths < 0 { "-" } else { "" };
     let tenths = tenths.unsigned_abs();
@@ -952,7 +1061,7 @@ fn solid_or_open(tile: Tile) -> &'static str {
 }
 
 /// "ladder up" → "Ladder up".
-fn capitalised(text: &str) -> String {
+pub(crate) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -1141,23 +1250,171 @@ fn slot_of(world: &World, item: &Item) -> String {
         .map_or_else(String::new, |w| w.slot.clone())
 }
 
-/// Draws the help, inventory, crafting or wear screen in the map's place,
-/// if one is open (the help over the others), and says whether one was.
+/// Draws the help, inventory, crafting, build or wear screen in the map's
+/// place, if one is open (the help over the others), and says whether one
+/// was.
 fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
-    match (view.help, view.inventory, view.crafting, view.wearing) {
-        (Some(help), ..) => help::render_help(world, help, area, frame),
-        (None, Some(inventory), ..) => {
-            frame.render_widget(inventory_panel(world, inventory, area.height), area);
-        }
-        (None, None, Some(selected), _) => {
-            frame.render_widget(crafting_panel(world, selected, area), area)
-        }
-        (None, None, None, Some(selected)) => {
-            frame.render_widget(wear_panel(world, selected), area)
-        }
-        (None, None, None, None) => return false,
+    if let Some(help) = view.help {
+        help::render_help(world, help, area, frame);
+        return true;
     }
+    if let Some(hauling) = view.hauling {
+        haul::render(world, hauling, area, frame);
+        return true;
+    }
+    // `if let … else if let …` tries each screen in turn; the first open
+    // one is drawn.
+    let panel = if let Some(inventory) = view.inventory {
+        inventory_panel(world, inventory, area.height)
+    } else if let Some(choosing) = view.choosing {
+        crate::choose::panel(world, choosing)
+    } else if let Some(selected) = view.crafting {
+        crafting_panel(world, selected, area)
+    } else if let Some(selected) = view.building {
+        building_panel(world, selected, area)
+    } else if let Some(selected) = view.wearing {
+        wear_panel(world, selected)
+    } else if view.character {
+        crate::character::panel(world)
+    } else {
+        return false;
+    };
+    frame.render_widget(panel, area);
     true
+}
+
+/// The build screen (`B`, decision D75): every construction you know,
+/// with what it uses and how long it takes, greyed with the reason if you
+/// can't build it now; then what the highlighted one builds. Like the
+/// crafting screen, it takes the map's place.
+fn building_panel(world: &World, selected: usize, area: Rect) -> Paragraph<'static> {
+    let block = Block::bordered().title(" Build ");
+    Paragraph::new(building_lines(world, selected, block.inner(area)))
+        .wrap(Wrap { trim: false })
+        .block(block)
+}
+
+fn building_lines(world: &World, selected: usize, area: Rect) -> Vec<Line<'static>> {
+    let dim = Style::new().fg(Color::DarkGray);
+    let known = world.known_constructions();
+    let mut lines = Vec::new();
+    if known.is_empty() {
+        lines.extend([
+            Line::raw("You don't know how to build anything yet."),
+            Line::styled("Pick up building materials, and ideas will come.", dim),
+        ]);
+    }
+    let mut details = Vec::new();
+    if let Some(&number) = known.get(selected) {
+        details.push(Line::raw(""));
+        details.extend(built_lines(world, number));
+    }
+    details.extend([
+        Line::raw(""),
+        Line::styled(
+            "j/k choose   Enter build, then a direction   Esc close",
+            dim,
+        ),
+    ]);
+    if selected < known.len() {
+        let entries: Vec<_> = known
+            .iter()
+            .enumerate()
+            .map(|(i, &number)| construction_lines(world, number, i == selected))
+            .collect();
+        lines.extend(visible_crafts(entries, selected, &details, area));
+    }
+    lines.extend(details);
+    lines
+}
+
+/// One known construction: "locker  3 metal metal plate, 4 fasteners
+/// 15 min", yellow if you can build it now, grey with the reason on the
+/// next line if not, and reversed if it's the highlighted one.
+fn construction_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'static>> {
+    let construction = &world.content().constructions()[usize::from(number)];
+    let blocked = world.build_blocked(number);
+    let dim = Style::new().fg(Color::DarkGray);
+    let style = blocked.map_or(Style::new().fg(Color::Yellow), |_| dim);
+    let style = match chosen {
+        true => style.add_modifier(Modifier::REVERSED),
+        false => style,
+    };
+    let uses: Vec<String> = construction
+        .uses
+        .iter()
+        .map(|u| use_text(world, u))
+        .collect();
+    let label = format!(
+        "{}  {}  {}",
+        text::construction_name(world, number),
+        uses.join(", "),
+        duration(construction.seconds)
+    );
+    let mut lines = vec![Line::styled(label, style)];
+    if let Some(blocked) = blocked {
+        let why = text::blocked_reason(blocked, u16::MAX, Some(world));
+        lines.push(Line::styled(format!("    {why}"), dim));
+    }
+    lines
+}
+
+/// What construction number `number` builds, for under the list: what
+/// and of what, what it goes on, the tools it needs, and the built
+/// thing's description.
+fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
+    let content = world.content();
+    let construction = &content.constructions()[usize::from(number)];
+    let of = match construction.material {
+        CraftMaterial::FromUsed => ", of the material used",
+        CraftMaterial::Own => "",
+    };
+    let name = text::construction_name(world, number);
+    let on: Vec<&str> = construction
+        .on
+        .iter()
+        .filter_map(|id| content.structures().iter().find(|s| &s.id == id))
+        .map(|s| s.name.as_str())
+        .collect();
+    // Cable runs through what's there; anything else is built on it.
+    let goes = match construction.builds() {
+        Builds::Cable(_) => "Runs through",
+        _ => "Goes on",
+    };
+    let mut lines = vec![
+        Line::raw(format!("Builds a {name}{of}.")),
+        Line::raw(format!("{goes} {}, beside you.", on.join(" or "))),
+    ];
+    if !construction.needs.is_empty() {
+        lines.push(Line::raw(format!(
+            "Needs a tool with {}.",
+            levels_text(&construction.needs)
+        )));
+    }
+    let description = match construction.builds() {
+        Builds::Structure(id) => content
+            .structures()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| &s.description),
+        Builds::Furniture(id) => content
+            .furniture()
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| &f.description),
+        Builds::Cable(id) => content
+            .cables()
+            .iter()
+            .find(|k| k.id == id)
+            .map(|k| &k.description),
+    };
+    if let Some(description) = description {
+        lines.push(Line::styled(
+            description.clone(),
+            Style::new().fg(Color::Gray),
+        ));
+    }
+    lines
 }
 
 /// The crafting screen: every craft you know, with what it uses and how
@@ -1376,7 +1633,114 @@ fn seen_description(world: &World, at: Pos) -> String {
         .map_or(String::new(), |m| format!("{}: {}", m.name, m.description));
     let items = items_here(world, at);
     let inside = inside_here(world, at);
-    format!("{items}{standing} {inside}{material}")
+    // What matters most comes first: the About panel has only a few
+    // lines, so the network's budget goes before the cable's description.
+    let budget = budget_here(world, at);
+    let wiring = cable_here(world, at).map_or(String::new(), |(kind, state)| {
+        format!(
+            "Wiring: {} ({state}). {budget}{} ",
+            kind.name, kind.description
+        )
+    });
+    let charge = charge_here(world, at);
+    let machine = machine_here(world, at);
+    let condition = condition_here(world, at);
+    format!("{items}{condition}{machine}{standing} {inside}{charge}{wiring}{material}")
+}
+
+/// For each thing at `at` that wears (D89), how worn it is: "Emergency
+/// light: 64%. ", or once it's broken, what repairing it takes: "Power
+/// cable: broken; repairing it takes 1 insulated cable. " First, since it's
+/// what you'd come to look for. Nothing for anything new, or that doesn't
+/// wear.
+fn condition_here(world: &World, at: Pos) -> String {
+    // As good as new isn't worth saying.
+    let worn = world.wearing_at(at).into_iter();
+    let worn = worn.filter(|&(_, c)| c < nighthawk_sim::CONDITION_FULL);
+    let said = worn.filter_map(|(part, condition)| {
+        let (kind, _) = world.part_kind(part)?;
+        let name = capitalised(&text::part_name(world, kind));
+        Some(match condition {
+            0 => {
+                let parts = world.repair_parts(part).into_iter();
+                let named: Vec<String> = parts
+                    .map(|(item, count)| {
+                        let name = &world.item_types()[usize::from(item)].name;
+                        format!("{count} {name}")
+                    })
+                    .collect();
+                match named.is_empty() {
+                    true => format!("{name}: broken. "),
+                    false => {
+                        format!("{name}: broken; repairing it takes {}. ", named.join(", "))
+                    }
+                }
+            }
+            c => format!("{name}: {}%. ", nighthawk_sim::percent(c)),
+        })
+    });
+    said.collect()
+}
+
+/// For a furniture machine at `at`, like a heater: whether it has power,
+/// first, since the About panel is short (D79). Nothing for anything else.
+fn machine_here(world: &World, at: Pos) -> String {
+    match world.furniture_powered(&world.power_grid(), at) {
+        Some(true) => "It has power. ".into(),
+        Some(false) => "It has no power. ".into(),
+        None => String::new(),
+    }
+}
+
+/// For a battery bank at `at`: "It holds 18 of 240 kJ. " Nothing for
+/// anything else (D78).
+fn charge_here(world: &World, at: Pos) -> String {
+    let capacity = world.furniture_kind_at(at).map_or(0, |k| k.capacity_j());
+    match (capacity, world.furniture_at(at)) {
+        (1.., Some(piece)) => format!(
+            "It holds {} of {} kJ. ",
+            piece.stored_j / 1000,
+            capacity / 1000
+        ),
+        _ => String::new(),
+    }
+}
+
+/// For a tile whose cable is on a network: what the network supplies,
+/// draws and stores. "Its network: 20 of 400 W used, 400 W supplied,
+/// batteries 18 of 240 kJ. " (D78).
+fn budget_here(world: &World, at: Pos) -> String {
+    let grid = world.power_grid();
+    let Some(budget) = world.network_budget(&grid, at) else {
+        return String::new();
+    };
+    let batteries = match budget.capacity_j {
+        0 => String::new(),
+        capacity => format!(
+            ", batteries {} of {} kJ",
+            budget.stored_j / 1000,
+            capacity / 1000
+        ),
+    };
+    format!(
+        "Its network: {} of {} W wanted has power, {} W supplied{batteries}. ",
+        budget.used_w, budget.demand_w, budget.supply_w
+    )
+}
+
+/// The kind of cable run through the tile at `at`, if any, and what it's
+/// doing in a word: "live", "dead" (no power reaches it) or "cut" (it
+/// carries nothing) (D76).
+fn cable_here(world: &World, at: Pos) -> Option<(&CableType, &'static str)> {
+    let kind = world.map().cable_at(at)?;
+    let cable = world.content().cables().get(usize::from(kind))?;
+    let state = match world.cable_state(&world.power_grid(), at)? {
+        CableState::Live => "live",
+        CableState::OnBatteries => "on batteries",
+        CableState::Dead => "dead",
+        CableState::Broken => "cut",
+    };
+    Some((cable, state))
 }
 
 /// For a container standing at `at`: "Inside: basic laser cutter
@@ -1926,8 +2290,8 @@ mod tests {
         assert!(screen.contains("Temp  20.0 °C"));
         assert!(screen.contains("Deck 0/1  Pos 3, 2"));
         assert!(screen.contains("Seed  1"));
-        assert!(screen.contains("look V  use e  items i"));
-        assert!(screen.contains("menu q") && screen.contains("wear W"));
+        assert!(screen.contains("look V  use e  craft C"));
+        assert!(screen.contains("build B") && screen.contains("help ?"));
         assert!(screen.contains("You wake in the stasis bay."));
     }
 
@@ -2389,7 +2753,11 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -2434,7 +2802,11 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         }
@@ -2678,7 +3050,11 @@ mod tests {
             }),
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -2742,7 +3118,7 @@ mod tests {
     #[test]
     fn the_sidebar_counts_down_the_suit_air_and_says_when_there_is_no_canister() {
         let mut world = suited();
-        let suit_line = |world: &World| sidebar_lines(world)[3].to_string();
+        let suit_line = |world: &World| sidebar_lines(world)[2].to_string();
         assert_eq!(suit_line(&world), "Suit   3:42 █████", "8 L at 36 ml/s");
         world.apply(Command::Wait);
         assert_eq!(suit_line(&world), "Suit   3:37 █████");
@@ -2752,11 +3128,9 @@ mod tests {
             act: nighthawk_sim::PowerAct::Unload,
         });
         assert_eq!(suit_line(&world), "Suit   no canister");
-        assert_eq!(
-            sidebar_lines(&real_world())[3].to_string(),
-            "",
-            "no suit on"
-        );
+        let unsuited = sidebar_lines(&real_world());
+        assert_eq!(unsuited[2].to_string(), "Seed  1", "no suit on");
+        assert_eq!(unsuited[3].to_string(), "Energy 100% █████", "rested");
     }
 
     #[test]
@@ -2954,7 +3328,11 @@ mod tests {
             }),
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -3218,7 +3596,11 @@ mod tests {
             cursor: None,
             inventory: Some(InventoryView { selected, mode }),
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -3305,17 +3687,288 @@ mod tests {
         assert_eq!(texts[5], "metal plate  4 metal scrap  15 min");
     }
 
+    /// A lit workshop where the player has picked up 4 metal plates, 2
+    /// pipes and 8 fasteners (and a wrench, if `wrench`): they know the
+    /// partition wall and the locker.
+    fn workshop(wrench: bool) -> World {
+        let rows = ["##E##", "#.@.#", "#...#", "#####"];
+        let tool = if wrench {
+            r#"{ "item": "wrench" },"#
+        } else {
+            ""
+        };
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", "E": "emergency_light", ".": "deck_plating",
+                     "@": {{ "structure": "deck_plating", "items": [ {tool}
+                             {{ "item": "metal_plate", "count": 4 }},
+                             {{ "item": "metal_pipe", "count": 2 }},
+                             {{ "item": "fasteners", "count": 8 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let at = world.player();
+        let action = number(&world, "pick_up");
+        world.apply(Command::Interact { at, action });
+        world
+    }
+
+    fn building_texts(world: &World, selected: usize) -> Vec<String> {
+        building_lines(world, selected, Rect::new(0, 0, 120, 100))
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_build_screen_lists_what_you_know_and_what_the_chosen_one_builds() {
+        assert_eq!(
+            building_texts(&real_world(), 0)[0],
+            "You don't know how to build anything yet."
+        );
+        let world = workshop(true);
+        // Everything using plates, pipe or fasteners is known (D82); pick
+        // out the locker.
+        let known = world.known_constructions();
+        let all = world.content().constructions();
+        let locker = known
+            .iter()
+            .position(|&n| all[usize::from(n)].id == "locker");
+        let locker = locker.unwrap();
+        let lines = building_lines(&world, locker, Rect::new(0, 0, 120, 100));
+        let texts = building_texts(&world, locker);
+        let line_of =
+            |texts: &[String], start: &str| texts.iter().position(|t| t.starts_with(start));
+        assert_eq!(
+            texts[0],
+            "partition wall  2 metal plate, 2 metal pipe, 4 fasteners  20 min"
+        );
+        assert_eq!(lines[0].style.fg, Some(Color::Yellow), "can be built");
+        let at = line_of(&texts, "locker  ").unwrap();
+        assert_eq!(texts[at], "locker  3 metal plate, 4 fasteners  15 min");
+        assert!(lines[at].style.add_modifier.contains(Modifier::REVERSED));
+        let builds = line_of(&texts, "Builds a locker.").unwrap();
+        assert_eq!(texts[builds - 1], "");
+        assert_eq!(texts[builds + 1], "Goes on deck plating, beside you.");
+        assert_eq!(texts[builds + 2], "Needs a tool with WRENCH 1.");
+        assert!(line_of(&texts, "j/k choose   Enter build").is_some());
+        let wall = building_texts(&world, 0);
+        let builds = line_of(&wall, "Builds a partition wall, of the material used.").unwrap();
+        assert!(
+            wall[builds + 3].starts_with("Metal plates bolted"),
+            "its description"
+        );
+    }
+
+    #[test]
+    fn without_the_tool_the_build_screen_greys_it_with_the_reason() {
+        let world = workshop(false);
+        let lines = building_lines(&world, 0, Rect::new(0, 0, 120, 100));
+        assert_eq!(lines[0].style.fg, Some(Color::DarkGray));
+        assert_eq!(lines[1].to_string(), "    needs WRENCH 1");
+    }
+
+    #[test]
+    fn the_power_overlay_draws_the_wiring_coloured_by_what_it_is_doing() {
+        let world = real_world();
+        let power = Some(Overlay::Power);
+        let fg = |p: Pos| glyph_at(&world, p, power);
+        // The run from the blown generator is dead, so drawn red; the
+        // readout on it keeps its own glyph.
+        let run = fg(Pos::new(16, 9, 0));
+        assert_eq!((run.0.as_str(), run.1.fg), ("=", Some(Color::Red)));
+        let readout = fg(Pos::new(15, 5, 0));
+        assert_eq!((readout.0.as_str(), readout.1.fg), ("≡", Some(Color::Red)));
+        // The burnt-out stretch is drawn as cut.
+        let burnt = fg(Pos::new(7, 6, 0));
+        assert_eq!((burnt.0.as_str(), burnt.1.fg), ("%", Some(Color::Magenta)));
+        // Without cable, or without the overlay, a tile looks as ever.
+        let floor = Pos::new(11, 8, 0);
+        assert_eq!(fg(floor), glyph_at(&world, floor, None));
+        assert_ne!(glyph_at(&world, Pos::new(16, 9, 0), None).0, "=");
+        assert_eq!(fg(world.player()).0, "@", "you're drawn on top");
+    }
+
+    #[test]
+    fn with_the_generator_running_its_wiring_is_drawn_live() {
+        let rows = ["#G#", "#@#", "###"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T",
+                 "legend": {{ "#": "bulkhead", "@": "deck_plating", "G": "emergency_generator",
+                              "E": "emergency_light" }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "wiring": ["===", "", ""] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let cable = glyph_at(&world, Pos::new(0, 0, 0), Some(Overlay::Power));
+        assert_eq!(
+            (cable.0.as_str(), cable.1.fg),
+            ("=", Some(Color::LightGreen))
+        );
+        let screen = draw_screen(80, 24, |f| {
+            let view = View {
+                overlay: Some(Overlay::Power),
+                ..View::default()
+            };
+            render_game(&world, &[], view, f)
+        });
+        assert!(screen.contains("[power: green on, yellow battery, red off]"));
+        assert_eq!(cable_here(&world, Pos::new(2, 1, 0)), None);
+    }
+
+    #[test]
+    fn look_mode_says_how_worn_things_are_and_what_a_broken_one_needs() {
+        // The heater and scrubber room, wired to the generator, saved with
+        // the scrubber worn to nothing and the heater to 64% (D89).
+        let rows = ["#G##l#", "#HS@.#", "######"];
+        let json = format!(
+            r##"{{ "id": "h", "name": "H",
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                              "G": "emergency_generator", "l": "circuit_light",
+                              "H": {{ "structure": "deck_plating", "furniture": "space_heater" }},
+                              "S": {{ "structure": "deck_plating", "furniture": "oxygen_scrubber" }} }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "wiring": [" =  =", " ===="] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let full = r#""condition": 1000000000"#;
+        let text = nighthawk_sim::save_to_string(&world)
+            .replacen(full, r#""condition": 640000000"#, 1)
+            .replacen(full, r#""condition": 0"#, 1);
+        let world = nighthawk_sim::load_from_str(&text).unwrap();
+        let (heater, scrubber) = (Pos::new(1, 1, 0), Pos::new(2, 1, 0));
+        assert!(seen_description(&world, heater).starts_with("Space heater: 64%. "));
+        let broken = seen_description(&world, scrubber);
+        assert!(
+            broken.starts_with("Oxygen scrubber: broken; repairing it takes 1 circuit board. "),
+            "{broken}"
+        );
+        let new = seen_description(&world, Pos::new(4, 0, 0));
+        assert!(!new.contains('%'), "nothing said while it's new: {new}");
+    }
+
+    #[test]
+    fn a_browned_out_heater_is_drawn_red_and_look_mode_says_it_has_no_power() {
+        let rows = ["#GE#l#", "#HS@.#", "######"];
+        let json = format!(
+            r##"{{ "id": "h", "name": "H",
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                              "G": "emergency_generator", "l": "circuit_light",
+                              "E": "emergency_light",
+                              "H": {{ "structure": "deck_plating", "furniture": "space_heater" }},
+                              "S": {{ "structure": "deck_plating", "furniture": "oxygen_scrubber" }} }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "temperature": 10,
+                              "wiring": [" =  =", " ===="] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let (heater, scrubber) = (Pos::new(1, 1, 0), Pos::new(2, 1, 0));
+        let power = Some(Overlay::Power);
+        let drawn = glyph_at(&world, heater, power);
+        assert_eq!((drawn.0.as_str(), drawn.1.fg), ("Ħ", Some(Color::Red)));
+        let drawn = glyph_at(&world, scrubber, power);
+        assert_eq!(
+            (drawn.0.as_str(), drawn.1.fg),
+            ("Θ", Some(Color::LightGreen))
+        );
+        assert!(seen_description(&world, heater).starts_with("It has no power. "));
+        assert!(seen_description(&world, scrubber).starts_with("It has power. "));
+        assert_eq!(machine_here(&world, Pos::new(4, 1, 0)), "");
+    }
+
+    #[test]
+    fn a_light_kept_going_by_a_battery_bank_is_drawn_yellow_and_look_mode_says_so() {
+        let rows = ["#E##l#", "#BK@.#", "######"];
+        let json = format!(
+            r##"{{ "id": "w", "name": "W",
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                              "E": "emergency_light", "l": "circuit_light",
+                              "B": {{ "structure": "deck_plating", "furniture": "battery_bank" }},
+                              "K": {{ "structure": "deck_plating", "furniture": "hand_crank" }} }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "wiring": ["    =", " ====", ""] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let mut world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let crank = number(&world, "crank");
+        world.apply(Command::Interact {
+            at: Pos::new(2, 1, 0),
+            action: crank,
+        });
+        let light = Pos::new(4, 0, 0);
+        let drawn = glyph_at(&world, light, Some(Overlay::Power));
+        assert_eq!((drawn.0.as_str(), drawn.1.fg), ("¤", Some(Color::Yellow)));
+        let bank = seen_description(&world, Pos::new(1, 1, 0));
+        assert!(bank.contains("It holds 18 of 240 kJ."), "{bank}");
+        let lamp = seen_description(&world, light);
+        assert!(lamp.contains("(on batteries)"), "{lamp}");
+        assert!(
+            lamp.contains(
+                "Its network: 15 of 15 W wanted has power, 0 W supplied, batteries 18 of 240 kJ."
+            ),
+            "{lamp}"
+        );
+        assert_eq!(charge_here(&world, light), "", "only batteries hold charge");
+    }
+
+    #[test]
+    fn look_mode_tells_of_the_wiring_in_a_tile() {
+        let world = real_world();
+        let burnt = seen_description(&world, Pos::new(7, 6, 0));
+        assert!(burnt.contains("Wiring: burnt-out cable (cut)."), "{burnt}");
+        let run = seen_description(&world, Pos::new(16, 9, 0));
+        assert!(run.contains("Wiring: power cable (dead)."), "{run}");
+    }
+
+    #[test]
+    fn the_build_screen_says_cable_runs_through_what_is_there() {
+        let world = real_world();
+        let list = world.content().constructions().iter();
+        let cable = list.zip(0..).find(|(c, _)| c.id == "cable").unwrap().1;
+        let texts: Vec<String> = built_lines(&world, cable)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(texts[0], "Builds a power cable.");
+        assert_eq!(
+            texts[1],
+            "Runs through deck plating or bulkhead or partition wall, beside you."
+        );
+    }
+
+    #[test]
+    fn the_build_screen_replaces_the_map() {
+        let world = workshop(true);
+        let view = View {
+            building: Some(0),
+            ..View::default()
+        };
+        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        assert!(screen.contains(" Build ") && screen.contains("partition wall"));
+    }
+
     #[test]
     fn under_the_list_the_crafting_screen_says_what_the_chosen_craft_makes() {
         let world = with_scrap();
         let texts = crafting_texts(&world, 0);
-        assert_eq!(texts[9], "", "after the five crafts and their reasons");
-        assert_eq!(texts[10], "Makes shiv, of the material used.");
-        assert_eq!(texts[11], "It has CUT 1.");
-        assert!(texts[12].starts_with("A shard of scrap"));
+        let line_of = |texts: &[String], text: &str| texts.iter().position(|t| t == text);
+        // After every craft using scrap (D82) and their reasons.
+        let makes = line_of(&texts, "Makes shiv, of the material used.").unwrap();
+        assert_eq!(texts[makes - 1], "");
+        assert_eq!(texts[makes + 1], "It has CUT 1.");
+        assert!(texts[makes + 2].starts_with("A shard of scrap"));
         let rags = crafting_texts(&world, 1);
-        assert_eq!(rags[10], "Makes 2 × rag, of the material used.");
-        assert_eq!(rags[11], "Needs a tool with CUT 1.");
+        let makes = line_of(&rags, "Makes 2 × rag, of the material used.").unwrap();
+        assert_eq!(rags[makes + 1], "Needs a tool with CUT 1.");
     }
 
     /// A small lit room on the real content: you wear a jumpsuit and deck
@@ -3370,7 +4023,11 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: Some(0),
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -3449,7 +4106,11 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout,
             help: None,
         };
@@ -3478,7 +4139,11 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: None,
+            building: None,
             wearing: Some(0),
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -3516,7 +4181,11 @@ mod tests {
             cursor: None,
             inventory: None,
             crafting: Some(0),
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -3543,7 +4212,11 @@ mod tests {
                 mode: InventoryMode::List,
             }),
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };

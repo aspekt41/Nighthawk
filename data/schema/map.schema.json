@@ -44,6 +44,14 @@
       "items": {
         "$ref": "#/$defs/ItemSpec"
       }
+    },
+    "wiring_legend": {
+      "description": "Optional: which kind of cable each character in the decks' `wiring`\nrows is, like `{ \"=\": \"cable\" }` (D76). A space is always no cable.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
     }
   },
   "additionalProperties": false,
@@ -89,6 +97,14 @@
           ],
           "format": "int32",
           "default": null
+        },
+        "wiring": {
+          "description": "Optional: the cable run under the floors and through the walls,\ndrawn over `rows` with the characters of the map's\n`wiring_legend` (D76). A space, or anything past the end of a short\nrow or after the last row, is no cable.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false,

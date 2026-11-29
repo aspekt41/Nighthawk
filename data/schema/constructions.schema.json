@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ConstructionsFile",
+  "description": "The JSON shape of one file in `data/constructions/`.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional: the JSON Schema this file follows, so editors can check\nit as you type (`\"$schema\": \"../schema/constructions.schema.json\"`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "constructions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Construction"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "constructions"
+  ],
+  "$defs": {
+    "Construction": {
+      "description": "One construction.",
+      "type": "object",
+      "properties": {
+        "cable": {
+          "description": "The id of the kind of cable it runs through the tile (D76), under\nthe floor or inside the wall, like `\"cable\"`. Instead of\n`structure` or `furniture`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "furniture": {
+          "description": "The id of the kind of furniture it puts on the tile, like\n`\"locker\"`. A piece more than one tile across has the chosen tile\nas its top-left one. Instead of `structure`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string"
+        },
+        "material": {
+          "description": "What it's made of: `own` (the default), the structure's or\nfurniture's own material, or `from_used`, the first item used's.",
+          "$ref": "#/$defs/CraftMaterial",
+          "default": "own"
+        },
+        "needs": {
+          "description": "Tool levels it needs, all of them, like `{ \"WRENCH\": 1 }`. Optional.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          },
+          "default": {}
+        },
+        "on": {
+          "description": "The ids of the structures it can be built on, like\n`[\"deck_plating\"]`. Furniture needs floor you can walk on.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "seconds": {
+          "description": "How long it takes, in seconds.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "structure": {
+          "description": "The id of the structure it turns the tile into, like\n`\"partition_wall\"`. (Or give `furniture` instead.)",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "uses": {
+          "description": "The items it uses up, from your pockets or furniture within reach,\neach optionally only of a material with a tag. You know it once\nyou've carried every kind of item it uses. Optional: none, and then\nit's always known.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Use"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "seconds"
+      ]
+    },
+    "CraftMaterial": {
+      "description": "What a crafted item is made of.",
+      "oneOf": [
+        {
+          "description": "The made item's own material, from `data/items/`.",
+          "type": "string",
+          "const": "own"
+        },
+        {
+          "description": "The material of the first item used.",
+          "type": "string",
+          "const": "from_used"
+        }
+      ]
+    },
+    "Use": {
+      "description": "Some items a recipe uses up: `count` of the item type `item`, made of\nany material, or only of materials with the tag `tag`.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "item": {
+          "type": "string"
+        },
+        "tag": {
+          "description": "Only items made of a material with this tag count, like `\"metal\"`:\nbone scrap won't patch the hull. Optional: any material.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "count"
+      ]
+    }
+  }
+}

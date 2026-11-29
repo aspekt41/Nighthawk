@@ -2,6 +2,20 @@
 
 use serde::{Deserialize, Serialize};
 
+mod build;
+mod grid;
+mod haul;
+mod sleep;
+mod status;
+mod unease;
+mod wear;
+
+pub use haul::Nearby;
+pub use status::BodyStatus;
+pub use wear::{Part, PartKind};
+
+pub use grid::{Budget, CableState, PowerGrid};
+
 use crate::action::Effect;
 use crate::airlock;
 use crate::body::{self, BREATH_FULL, BreathLevel, Cause, WARMTH_FULL, WarmthLevel};
@@ -86,6 +100,14 @@ pub enum Command {
     /// list of crafts), from what's in your pockets or in furniture within
     /// reach (D56, D57).
     Craft(u16),
+    /// The same, choosing what it's made from (D84): for each row of what
+    /// the craft uses, in order, the kind and material of item to use, or
+    /// `None` to let the world pick as `Craft` does. Rows past
+    /// [`PICK_ROWS`] are always the world's pick.
+    CraftWith {
+        craft: u16,
+        picks: Picks,
+    },
     /// Put the carried item at `item` somewhere else: into the furniture
     /// (a locker, say) covering a tile within [`REACH`] (D57), or into
     /// another of your pockets (D62).
@@ -106,7 +128,35 @@ pub enum Command {
     /// (D63). Does nothing while you're awake, or if nothing can revive
     /// you.
     WakeUp,
+    /// Sleep where you are until you're rested, or something wakes you
+    /// (D80).
+    Sleep,
+    /// Take the one item at `.0`, lying or inside furniture within reach,
+    /// into the first of your pockets it fits in (D81).
+    Take(ItemAt),
+    /// Build construction number `construction` (its place in the world's
+    /// list of constructions) with its first tile at `at`, beside you
+    /// (D75).
+    Build {
+        construction: u16,
+        at: Pos,
+    },
+    /// The same, choosing what it's built from (D84), as
+    /// [`Command::CraftWith`] does for a craft.
+    BuildWith {
+        construction: u16,
+        at: Pos,
+        picks: Picks,
+    },
 }
+
+/// How many rows of a craft's ingredients can be chosen (D84): as many as
+/// the shipped craft with the most has.
+pub const PICK_ROWS: usize = 4;
+
+/// What to make a craft from, a row at a time: see [`Command::CraftWith`].
+/// A fixed-size array, so a `Command` stays small and can be copied.
+pub type Picks = [Option<ItemRef>; PICK_ROWS];
 
 /// Putting on or taking off clothes (and packs): one thing per slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +195,9 @@ pub enum Place {
     Furniture(Pos),
     /// Into pocket number `pocket` of worn item number `worn`.
     Pocket { worn: usize, pocket: usize },
+    /// Onto the floor of the tile at `.0`: your own, or one beside you
+    /// that you could stand on (D81).
+    Floor(Pos),
 }
 
 /// What to do with something that runs on a power cell, or breathes from
@@ -242,6 +295,12 @@ pub enum Event {
     Dropped(ItemRef),
     /// There's no item where a drop asked for one. No time passes.
     NothingToDrop,
+    /// The player put this item down on the floor of the tile at `at`,
+    /// beside them (D81).
+    DroppedBeside {
+        item: ItemRef,
+        at: Pos,
+    },
     /// The player put this item into a piece of furniture of kind number
     /// `into` (a locker, say).
     Stored {
@@ -289,11 +348,60 @@ pub enum Event {
     WokeUp {
         beside: u16,
     },
-    /// Circuit number `circuit` (its place in [`Content::circuits`]) has
-    /// power again, and `lights` lights on it have come on (decision D66).
+    /// Machines that had no power have it now, `lights` of them lights
+    /// that have come on (decisions D66, D76).
     Powered {
-        circuit: u16,
         lights: u16,
+    },
+    /// Machines that had power have lost it, `lights` of them lights that
+    /// have gone dark: a switch was turned off, a cable taken up, or the
+    /// batteries ran flat. `short` if it's a brown-out: their network
+    /// still has supply or charge, just not enough for them (D78).
+    PoweredDown {
+        lights: u16,
+        short: bool,
+    },
+    /// The player has grown more tired, to `Tiredness` (D80): everything
+    /// takes longer from now on.
+    Tired(body::Tiredness),
+    /// The player slept for `seconds`; `woken` if something woke them
+    /// before they were rested (D80).
+    Slept {
+        seconds: u32,
+        woken: bool,
+    },
+    /// The player isn't tired enough to sleep yet. No time passes.
+    CannotSleep,
+    /// The player has grown more uneasy, or calmer, to `level` (D88).
+    Unease {
+        level: body::Unease,
+        rising: bool,
+    },
+    /// The player is too frightened to sleep (D88). No time passes.
+    TooFrightenedToSleep,
+    /// Something running, of kind `kind`, at `at`, has worn down past
+    /// `percent` of its condition (D89).
+    Worn {
+        kind: PartKind,
+        at: Pos,
+        percent: u32,
+    },
+    /// Something running at `at` has worn out and broken (D89).
+    BrokeDown {
+        kind: PartKind,
+        at: Pos,
+    },
+    /// The player maintained the thing at `at`, which is as good as new;
+    /// `repaired` if it was broken (D89).
+    Maintained {
+        kind: PartKind,
+        at: Pos,
+        repaired: bool,
+    },
+    /// The player worked the hand crank at `at` for `seconds` (D78).
+    Cranked {
+        at: Pos,
+        seconds: u32,
     },
     /// The open airlock door at `at` shut by itself before its partner
     /// opened: the airlock cycled (D69).
@@ -334,6 +442,14 @@ pub enum Event {
         action: u16,
         was: u16,
     },
+    /// The player followed a recipe for action number `action` on the
+    /// cable at `at`, which was cable kind number `was`, and changed it
+    /// (mended it, switched it) or took it out (D76).
+    Rewired {
+        at: Pos,
+        action: u16,
+        was: u16,
+    },
     /// This item fell to the floor: given by a recipe, spilled out of
     /// furniture taken away, or made with no room to carry it.
     Fell(ItemRef),
@@ -347,6 +463,25 @@ pub enum Event {
     /// `blocked` says why. No time passes.
     CannotCraft {
         craft: u16,
+        blocked: Blocked,
+    },
+    /// Carrying an item of type number `item` for the first time taught
+    /// the player `builds` new constructions (D75), as `Inspired` does
+    /// for crafts.
+    InspiredToBuild {
+        item: u16,
+        builds: usize,
+    },
+    /// The player built construction number `construction`, its first
+    /// tile at `at`.
+    Built {
+        construction: u16,
+        at: Pos,
+    },
+    /// The player couldn't build construction number `construction`, and
+    /// `blocked` says why. No time passes.
+    CannotBuild {
+        construction: u16,
         blocked: Blocked,
     },
 }
@@ -388,6 +523,9 @@ pub const WAIT_SECONDS: u64 = 5;
 pub const DROP_SECONDS: u64 = 1;
 /// Putting an item into a locker or another container.
 pub const STORE_SECONDS: u64 = 2;
+/// Taking one item from the floor or out of a container (D81): as long as
+/// the shipped pick-up and take-out actions take for each item.
+pub const TAKE_SECONDS: u64 = 2;
 /// Moving an item from one of your pockets to another.
 pub const POCKET_SECONDS: u64 = 2;
 /// Loading a cell into something, swapping out the old one.
@@ -458,6 +596,22 @@ pub struct World {
     /// Whether a sealed suit the player wears fed them in the last second
     /// (D67), so the log can say when it seals and when it opens.
     suit_sealed: bool,
+    /// The piece of furniture (a hand crank) the player is working, while
+    /// a crank action's time passes (D78). It's only ever set inside one
+    /// command, so it's never saved (`skip`) and always `None` between
+    /// commands.
+    #[serde(skip)]
+    cranking: Option<usize>,
+    /// How much sleep the player needs, in points (D80): see
+    /// [`body::AWAKE_RISE`].
+    sleep_pressure: u64,
+    /// How uneasy the player is, in points (D88): see
+    /// [`body::MOST_UNEASE`].
+    unease: u64,
+    /// While the player sleeps, how fast their sleep pressure falls each
+    /// second. Only set inside a sleep command, so never saved.
+    #[serde(skip)]
+    asleep: Option<u64>,
 }
 
 impl World {
@@ -485,6 +639,10 @@ impl World {
             view,
             carried_kinds: Vec::new(),
             suit_sealed: false,
+            cranking: None,
+            sleep_pressure: 0,
+            unease: 0,
+            asleep: None,
         };
         world.remember_carried();
         world.refresh_view();
@@ -521,11 +679,11 @@ impl World {
     fn lights(&self) -> Vec<Light> {
         let z = self.player.z;
         let light_of = |item: &Item| power::light_now(item, self.content.item_types());
-        // A light on a circuit nothing feeds stays dark (D66).
-        let fed = self.fed_circuits();
+        // A light that draws power stays dark without it (D66, D76).
+        let grid = self.power_grid();
         let built = self.map.positions().filter(|p| p.z == z).map(|at| {
             let reach = self.map.get(at).map_or(0, |tile| tile.light);
-            let dark = reach > 0 && self.is_unpowered_with(at, &fed);
+            let dark = reach > 0 && self.is_unpowered_in(&grid, at);
             Light {
                 at,
                 reach: if dark { 0 } else { reach },
@@ -700,41 +858,8 @@ impl World {
         self.content.structures()
     }
 
-    /// The circuits something on the ship feeds right now, as their places
-    /// in [`Content::circuits`], in order (decision D66): a circuit is fed
-    /// while a structure that supplies it stands anywhere on the ship.
-    pub fn fed_circuits(&self) -> Vec<u16> {
-        let names = self.content.circuits();
-        let mut fed: Vec<u16> = self
-            .map
-            .positions()
-            .filter_map(|p| self.structure_at(p)?.supplies.as_deref())
-            .filter_map(|name| names.iter().position(|c| *c == name))
-            .filter_map(|n| u16::try_from(n).ok())
-            .collect();
-        fed.sort_unstable();
-        fed.dedup();
-        fed
-    }
-
-    /// Whether the structure at `p` is on a circuit that nothing feeds:
-    /// a dark lamp, or a readout showing a fault (D66).
-    pub fn is_unpowered(&self, p: Pos) -> bool {
-        self.is_unpowered_with(p, &self.fed_circuits())
-    }
-
-    /// The same, with the fed circuits already worked out.
-    fn is_unpowered_with(&self, p: Pos, fed: &[u16]) -> bool {
-        let Some(circuit) = self.structure_at(p).and_then(|s| s.circuit.as_deref()) else {
-            return false;
-        };
-        let names = self.content.circuits();
-        let number = names.iter().position(|c| *c == circuit);
-        !number.is_some_and(|n| fed.iter().any(|&f| usize::from(f) == n))
-    }
-
     /// What look mode says about the structure at `p`: its description,
-    /// or, while it's on a circuit with no power, its unpowered one.
+    /// or, while it needs power and has none, its unpowered one.
     pub fn structure_description(&self, p: Pos) -> Option<&str> {
         let structure = self.structure_at(p)?;
         let unpowered = structure
@@ -780,7 +905,7 @@ impl World {
     /// moves forward (decision D7). An action that fails, like bumping a
     /// wall, costs no time.
     pub fn apply(&mut self, command: Command) -> Vec<Event> {
-        let fed_before = self.fed_circuits();
+        let powered_before = self.powered_machines();
         // A blacked-out player can only wake up.
         let mut events = if self.is_conscious() {
             self.act(command)
@@ -789,33 +914,10 @@ impl World {
         } else {
             return Vec::new();
         };
-        events.extend(self.newly_fed(&fed_before));
+        events.extend(self.power_changes(&powered_before));
         events.extend(self.remember_carried());
         self.refresh_view();
         events
-    }
-
-    /// A `Powered` event for each circuit fed now that wasn't fed in
-    /// `before` (D66), with how many lights on it come on.
-    fn newly_fed(&self, before: &[u16]) -> Vec<Event> {
-        let names = self.content.circuits();
-        let fed = self
-            .fed_circuits()
-            .into_iter()
-            .filter(|c| !before.contains(c));
-        fed.map(|circuit| {
-            let name = names.get(usize::from(circuit)).copied();
-            let on_it = |p: &Pos| {
-                let s = self.structure_at(*p);
-                s.is_some_and(|s| s.light > 0 && s.circuit.as_deref() == name)
-            };
-            let lights = self.map.positions().filter(on_it).count();
-            Event::Powered {
-                circuit,
-                lights: u16::try_from(lights).unwrap_or(u16::MAX),
-            }
-        })
-        .collect()
     }
 
     /// Does `command` for a player who's awake.
@@ -824,18 +926,39 @@ impl World {
             Command::Move(dir) => self.walk(dir),
             Command::Climb(way) => self.climb(way),
             Command::Interact { at, action } => self.interact(at, action),
-            Command::Drop(path) => self.drop_item(path),
-            Command::Craft(craft) => self.craft(craft),
-            Command::Store { item, into } => self.store(item, into),
-            Command::Power { item, act } => self.power(item, act),
-            Command::Dress(dress) => self.dress(dress),
+            Command::Craft(craft) => self.craft(craft, &[]),
+            Command::Build { construction, at } => self.build(construction, at, &[]),
             Command::Wait => {
                 let mut events = vec![Event::Waited];
-                self.pass_time(WAIT_SECONDS, &mut events);
+                self.pass_seconds(WAIT_SECONDS, &mut events);
                 events
             }
             // Already awake: nothing to do.
             Command::WakeUp => Vec::new(),
+            Command::Sleep => self.sleep(),
+            // The rest are about your own things, handled in their own
+            // function so this `match` stays under the complexity limit.
+            _ => self.handle_gear(command),
+        }
+    }
+
+    /// Does a command about what you carry and wear: dropping, putting
+    /// away, loading and switching, dressing.
+    fn handle_gear(&mut self, command: Command) -> Vec<Event> {
+        match command {
+            Command::Drop(path) => self.drop_item(path),
+            Command::Store { item, into } => self.store(item, into),
+            Command::Power { item, act } => self.power(item, act),
+            Command::Dress(dress) => self.dress(dress),
+            Command::Take(at) => self.take(at),
+            Command::CraftWith { craft, picks } => self.craft(craft, &picks),
+            Command::BuildWith {
+                construction,
+                at,
+                picks,
+            } => self.build(construction, at, &picks),
+            // `act` sends only the commands above here.
+            _ => Vec::new(),
         }
     }
 
@@ -889,8 +1012,11 @@ impl World {
         self.player = at;
         self.breath = BREATH_FULL;
         self.warmth = WARMTH_FULL;
+        self.calm_on_waking();
+        // Beside the chamber now: see that, not where you fell.
+        self.refresh_view();
         let mut while_out = Vec::new();
-        self.pass_time(WAKE_SECONDS, &mut while_out);
+        self.pass_seconds(WAKE_SECONDS, &mut while_out);
         // Out cold, you heard none of the ship's noises; anything else (air
         // hissing out, a light gone flat) you notice as you come to.
         let noticed = while_out
@@ -904,26 +1030,33 @@ impl World {
     /// Adds every kind of item the player wears or carries now to the
     /// kinds they've ever carried. Done after every command, since that's
     /// the only way anything comes into your pockets. Returns an
-    /// `Inspired` event for each new kind that taught them crafts.
+    /// `Inspired` event for each new kind that taught them crafts, and an
+    /// `InspiredToBuild` for each that taught them constructions.
     fn remember_carried(&mut self) -> Vec<Event> {
         let carried = self.carried().into_iter().map(|(_, item)| item.kind);
         let now: Vec<u16> = self.worn.iter().map(|i| i.kind).chain(carried).collect();
         now.into_iter()
-            .filter_map(|kind| self.remember_kind(kind))
+            .flat_map(|kind| self.remember_kind(kind))
             .collect()
     }
 
     /// Adds item type number `kind` to the kinds ever carried, if it's
-    /// new, with an `Inspired` event if that taught any crafts.
-    fn remember_kind(&mut self, kind: u16) -> Option<Event> {
+    /// new, with an event for what that taught: crafts, constructions,
+    /// both or neither.
+    fn remember_kind(&mut self, kind: u16) -> Vec<Event> {
         // `binary_search` on a sorted list finds a value, or says where it
-        // would go (`Err(place)`), which keeps the list in order. `.err()?`
-        // stops here if it's already there.
-        let place = self.carried_kinds.binary_search(&kind).err()?;
-        let known = self.known_crafts().len();
+        // would go (`Err(place)`), which keeps the list in order. `let
+        // Err(place) = … else` stops here if it's already there.
+        let Err(place) = self.carried_kinds.binary_search(&kind) else {
+            return Vec::new();
+        };
+        let (crafts, builds) = (self.known_crafts().len(), self.known_constructions().len());
         self.carried_kinds.insert(place, kind);
-        let crafts = self.known_crafts().len() - known;
-        (crafts > 0).then_some(Event::Inspired { item: kind, crafts })
+        let crafts = self.known_crafts().len() - crafts;
+        let builds = self.known_constructions().len() - builds;
+        let taught_crafts = (crafts > 0).then_some(Event::Inspired { item: kind, crafts });
+        let taught_builds = (builds > 0).then_some(Event::InspiredToBuild { item: kind, builds });
+        taught_crafts.into_iter().chain(taught_builds).collect()
     }
 
     /// Whether the player has ever worn or carried an item of type number
@@ -932,8 +1065,8 @@ impl World {
         self.carried_kinds.binary_search(&kind).is_ok()
     }
 
-    /// The crafts the player knows, by number, in list order: those whose
-    /// every ingredient they've carried at some time.
+    /// The crafts the player knows, by number, in list order: those using
+    /// any kind of item they've carried at some time (D82).
     pub fn known_crafts(&self) -> Vec<u16> {
         (0..)
             .zip(self.content.crafts())
@@ -942,13 +1075,23 @@ impl World {
             .collect()
     }
 
-    /// Whether the player has carried every kind of item `craft` uses.
+    /// Whether the player knows `craft`: they've carried something it uses.
     fn knows(&self, craft: &Craft) -> bool {
-        craft.uses.iter().all(|used| {
-            self.content
-                .item_type_index(&used.item)
-                .is_some_and(|kind| self.has_carried(kind))
-        })
+        self.knows_uses(&craft.uses)
+    }
+
+    /// Whether the player has carried any kind of item in `uses`, which is
+    /// what knowing a craft or a construction takes (D82): one piece is
+    /// enough to give you the idea, and the crafting and build screens
+    /// then show what else it needs, as something to look for. Something
+    /// that uses nothing is always known.
+    fn knows_uses(&self, uses: &[Use]) -> bool {
+        uses.is_empty()
+            || uses.iter().any(|used| {
+                self.content
+                    .item_type_index(&used.item)
+                    .is_some_and(|kind| self.has_carried(kind))
+            })
     }
 
     /// Why craft number `craft` can't be made now, if it can't: there's no
@@ -956,6 +1099,11 @@ impl World {
     /// don't have enough of something it uses at hand (in their pockets or
     /// furniture within reach), in that order.
     pub fn craft_blocked(&self, craft: u16) -> Option<Blocked> {
+        self.craft_blocked_picked(craft, &[])
+    }
+
+    /// The same, making it from `picks` (see [`Command::CraftWith`]).
+    pub fn craft_blocked_picked(&self, craft: u16, picks: &[Option<ItemRef>]) -> Option<Blocked> {
         let Some(craft) = self.content.crafts().get(usize::from(craft)) else {
             return Some(Blocked::NotPossible);
         };
@@ -963,7 +1111,27 @@ impl World {
             return Some(Blocked::NotKnown);
         }
         interact::short_of(self, &craft.needs, self.craft_seconds(craft))
-            .or_else(|| self.ingredients(&craft.uses).err())
+            .or_else(|| self.ingredients_picked(&craft.uses, picks).err())
+    }
+
+    /// What could make each row of what craft number `craft` uses (D84):
+    /// every different kind and material of item at hand that there's
+    /// enough of to fill that row by itself, with how many there are. A
+    /// row with two or more is a choice to offer. Empty for no such craft.
+    pub fn craft_choices(&self, craft: u16) -> Vec<Vec<(ItemRef, u32)>> {
+        let crafts = self.content.crafts();
+        crafts
+            .get(usize::from(craft))
+            .map_or_else(Vec::new, |c| self.choices_for(&c.uses))
+    }
+
+    /// For each row of `uses`, every different kind and material of item
+    /// at hand there's enough of to fill it alone, with how many.
+    pub(super) fn choices_for(&self, uses: &[Use]) -> Vec<Vec<(ItemRef, u32)>> {
+        let stock = self.stock();
+        let rows = uses.iter();
+        rows.map(|used| ingredients::varieties(&self.content, used, &stock))
+            .collect()
     }
 
     /// The furniture within reach that speeds crafts up the most, if any
@@ -995,8 +1163,8 @@ impl World {
     /// Makes something by craft number `number`, if nothing blocks it: the
     /// craft's time passes, its items are used up, and what it makes goes
     /// into your pockets, or falls at your feet if there's no room.
-    fn craft(&mut self, number: u16) -> Vec<Event> {
-        if let Some(blocked) = self.craft_blocked(number) {
+    fn craft(&mut self, number: u16, picks: &[Option<ItemRef>]) -> Vec<Event> {
+        if let Some(blocked) = self.craft_blocked_picked(number, picks) {
             return vec![Event::CannotCraft {
                 craft: number,
                 blocked,
@@ -1005,7 +1173,9 @@ impl World {
         let craft = self.content.crafts()[usize::from(number)].clone();
         // Worked out before time passes: the workbench is beside you now.
         let seconds = self.craft_seconds(&craft);
-        let ingredients = self.ingredients(&craft.uses).expect("craft was checked");
+        let ingredients = self
+            .ingredients_picked(&craft.uses, picks)
+            .expect("craft was checked");
         let mut events = Vec::new();
         self.pass_time(u64::from(seconds), &mut events);
         if !self.is_conscious() {
@@ -1108,6 +1278,8 @@ impl World {
             Effect::Recipe => self.follow_recipe(at, action),
             Effect::PickUp => self.pick_up(at, seconds),
             Effect::TakeOut => self.take_out(at, seconds),
+            Effect::Crank => self.crank(at, seconds),
+            Effect::Maintain => self.maintain(at),
         }
     }
 
@@ -1141,12 +1313,13 @@ impl World {
         let used = self.use_items(ingredients);
         // The done line comes after everything heard while working, so
         // it's what the log ends on (then anything that fell).
-        match &recipe.to {
-            Some(to) => {
+        match (&recipe.to, &recipe.cable) {
+            (Some(to), _) => {
                 let was = self.transform(at, to, &recipe, &used);
                 events.push(Event::Transformed { at, action, was });
             }
-            None => events.extend(self.take_away(at, action)),
+            (None, Some(_)) => events.push(self.rewire(at, action, &recipe)),
+            (None, None) => events.extend(self.take_away(at, action)),
         }
         let given = self.roll_gives(&recipe);
         let drop = if self.can_stand_at(at) {
@@ -1198,6 +1371,16 @@ impl World {
         was
     }
 
+    /// Changes the cable at `at` (which the recipe checked is there) into
+    /// the recipe's `cable_to`, or takes it out if it has none (D76).
+    fn rewire(&mut self, at: Pos, action: u16, recipe: &Recipe) -> Event {
+        let was = self.map.cable_at(at).unwrap_or_default();
+        let to = recipe.cable_to.as_deref();
+        let now = to.and_then(|id| self.content.cable_index(id));
+        self.map.set_cable(at, now);
+        Event::Rewired { at, action, was }
+    }
+
     /// Takes away the furniture at `at` (which the recipe checked is
     /// there), spilling what was inside it on the floor.
     fn take_away(&mut self, at: Pos, action: u16) -> Vec<Event> {
@@ -1247,9 +1430,25 @@ impl World {
     /// Resolve the ingredients before work begins, while the same lockers
     /// that were available in the preview are still within reach.
     pub(crate) fn ingredients(&self, uses: &[Use]) -> Result<Vec<(Stock, usize)>, Blocked> {
+        self.ingredients_picked(uses, &[])
+    }
+
+    /// The same, using for each row of `uses` only items just like its
+    /// pick, where it has one (D84).
+    pub(super) fn ingredients_picked(
+        &self,
+        uses: &[Use],
+        picks: &[Option<ItemRef>],
+    ) -> Result<Vec<(Stock, usize)>, Blocked> {
         if uses.is_empty() {
             return Ok(Vec::new());
         }
+        ingredients::plan(&self.content, uses, picks, &self.stock())
+    }
+
+    /// Every item at hand, as the ingredients planner sees it: in your
+    /// pockets, then in each piece of furniture within reach.
+    fn stock(&self) -> Vec<Stock> {
         let mut stock: Vec<_> = self
             .carried()
             .into_iter()
@@ -1265,7 +1464,7 @@ impl World {
                 item: item.id(),
             }));
         }
-        ingredients::plan(&self.content, uses, &stock)
+        stock
     }
 
     /// Consume the reserved kinds and materials from their original sources.
@@ -1375,6 +1574,7 @@ impl World {
         match into {
             Place::Furniture(at) => self.store_in_furniture(path, at),
             Place::Pocket { worn, pocket } => self.move_to_pocket(path, worn, pocket),
+            Place::Floor(at) => self.drop_onto(path, at),
         }
     }
 
@@ -1455,10 +1655,18 @@ impl World {
         let structure = self.structure_at(at).map(|s| s.id.as_str());
         let on_furniture =
             furniture.and_then(|k| for_action().find(|r| r.furniture.as_deref() == Some(k)));
-        on_furniture.or_else(|| {
+        let on_structure = || {
             let structure = structure?;
             for_action().find(|r| r.from.as_deref() == Some(structure))
-        })
+        };
+        // Cable comes last: a recipe for the furniture or the structure on
+        // the tile is what the player means (D76).
+        let on_cable = || {
+            let kind = self.map.cable_at(at)?;
+            let cable = self.content.cables().get(usize::from(kind))?;
+            for_action().find(|r| r.cable.as_deref() == Some(cable.id.as_str()))
+        };
+        on_furniture.or_else(on_structure).or_else(on_cable)
     }
 
     /// The best level of `quality` among everything at hand, or 0 with
@@ -1926,7 +2134,23 @@ impl World {
     ///
     /// If the player blacks out, time stops there: the rest of the action
     /// never happens.
+    ///
+    /// This is for an action's work, so it's the slowdown rule's place
+    /// (D74, D80): the more tired you are, the longer it takes. Waiting,
+    /// sleeping and cranking pass time exactly, with
+    /// [`World::pass_seconds`].
     fn pass_time(&mut self, seconds: u64, events: &mut Vec<Event>) {
+        self.pass_seconds(body::slowed(seconds, self.slowdown_percent()), events);
+    }
+
+    /// How much longer everything takes, as a percentage: tiredness and
+    /// unease added together, so neither can be ignored (D88).
+    pub fn slowdown_percent(&self) -> u64 {
+        body::slowdown_percent(self.sleep_pressure) + body::unease_slowdown(self.unease)
+    }
+
+    /// Simulates exactly `seconds` of the world, one at a time.
+    fn pass_seconds(&mut self, seconds: u64, events: &mut Vec<Event>) {
         let mut heard_escaping = false;
         for _ in 0..seconds {
             self.seconds += 1;
@@ -1943,7 +2167,15 @@ impl World {
             }
             self.breathe(events);
             self.keep_warm(events);
+            // A resting body gives off about 100 W, which warms the air
+            // around you like a small heater (D83). Out cold, you still do.
+            self.map.add_heat(self.player, body::BODY_HEAT_W);
             self.run_power(events);
+            if let Some(grid) = self.run_grid() {
+                self.wear_running(&grid, events);
+            }
+            self.tire(events);
+            self.feel_uneasy(events);
             if !self.is_conscious() {
                 return;
             }
@@ -1981,6 +2213,9 @@ impl World {
             });
         }
         self.suit_sealed = fed;
+        if !fed {
+            self.breathe_out();
+        }
         let o2 = if fed { body::SAFE_O2_PA } else { o2 };
         let before = self.breath;
         self.breath = body::breath_after(before, o2);
@@ -1988,6 +2223,15 @@ impl World {
         events.extend(levels.into_iter().map(Event::Breath));
         if before > 0 && self.breath == 0 {
             events.push(Event::BlackedOut(Cause::Air));
+        }
+    }
+
+    /// Breathing the air around you uses some of its O₂ and leaves CO₂
+    /// (D79): 1 Pa in [`body::BREATHS_OUT_IN`] seconds of every
+    /// [`body::BREATH_CYCLE_S`].
+    fn breathe_out(&mut self) {
+        if self.seconds % body::BREATH_CYCLE_S < body::BREATHS_OUT_IN {
+            self.map.convert_air(self.player, 1, false);
         }
     }
 
@@ -2025,18 +2269,24 @@ impl World {
             return;
         }
         let before = self.warmth;
-        let air_mk = self.map.temperature(self.player);
-        // Beside your stasis chamber, its heater keeps you warm enough.
-        let air_mk = if self.beside_lifepod() {
-            Some(air_mk.map_or(body::COMFORT_MK, |mk| mk.max(body::COMFORT_MK)))
-        } else {
-            air_mk
-        };
-        self.warmth = body::warmth_after(before, air_mk);
+        self.warmth = body::warmth_after(before, Some(self.feels_like_mk()));
         let levels = body::warmth_levels(before, self.warmth);
         events.extend(levels.into_iter().map(Event::Warmth));
         if self.warmth == 0 {
             events.push(Event::BlackedOut(Cause::Cold));
+        }
+    }
+
+    /// The temperature your body feels, in mK: the air on your tile, or
+    /// what vacuum feels like where there's none. Beside your stasis
+    /// chamber, its heater keeps you warm enough.
+    fn feels_like_mk(&self) -> u32 {
+        let air = self.map.temperature(self.player);
+        let air = air.unwrap_or(body::VACUUM_FEELS_LIKE_MK);
+        if self.beside_lifepod() {
+            air.max(body::COMFORT_MK)
+        } else {
+            air
         }
     }
 
@@ -2106,7 +2356,19 @@ impl World {
         let kinds = self.content.furniture();
         self.furniture
             .check(&self.map, kinds, self.materials().len())?;
+        self.check_cables()?;
         self.check_player()
+    }
+
+    /// Checks every tile's cable is a kind in the content.
+    fn check_cables(&self) -> Result<(), String> {
+        let kinds = self.content.cables().len();
+        match self.map.highest_cable() {
+            Some(highest) if usize::from(highest) >= kinds => Err(format!(
+                "a tile has cable of kind {highest}, but there are only {kinds}"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Checks the player stands somewhere they could have walked to.
@@ -2160,7 +2422,21 @@ impl World {
                 self.warmth
             ));
         }
-        Ok(())
+        if self.unease > body::MOST_UNEASE {
+            return Err(format!(
+                "unease {} is over the most, {}",
+                self.unease,
+                body::MOST_UNEASE
+            ));
+        }
+        match self.sleep_pressure > body::MOST_PRESSURE {
+            true => Err(format!(
+                "sleep pressure {} is over the most, {}",
+                self.sleep_pressure,
+                body::MOST_PRESSURE
+            )),
+            false => Ok(()),
+        }
     }
 
     /// Checks every item makes sense, everything on the floor lies on a
@@ -2262,6 +2538,8 @@ impl World {
         self.furniture.hash_into(&mut h);
         self.view.hash_into(&mut h);
         h.u8(u8::from(self.suit_sealed));
+        h.u64(self.sleep_pressure);
+        h.u64(self.unease);
         h.u64(self.carried_kinds.len() as u64);
         for &kind in &self.carried_kinds {
             h.u64(u64::from(kind));
@@ -2384,6 +2662,14 @@ mod tests {
 
         assert_eq!(events, vec![Event::BlockedByEdge]);
         assert_eq!(world.player(), Pos::new(1, 0, 0));
+        assert_eq!(world.seconds(), 0);
+    }
+
+    #[test]
+    fn the_gear_helper_does_nothing_with_a_command_not_about_gear() {
+        // `act` never sends it one; this keeps the fallback honest.
+        let mut world = test_world();
+        assert!(world.handle_gear(Command::Wait).is_empty());
         assert_eq!(world.seconds(), 0);
     }
 
@@ -2602,6 +2888,8 @@ mod tests {
             material: 0,
             turned: false,
             contents: Vec::new(),
+            stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         world.furniture = Furnishings::new(vec![piece], &world.map, world.content.furniture());
         assert_eq!(
@@ -3025,6 +3313,16 @@ mod tests {
     }
 
     #[test]
+    fn your_body_warms_the_air_on_your_tile_by_a_hundred_watts() {
+        let mut world = test_world();
+        let before = world.map.temperature(world.player).unwrap();
+        world.apply(Command::Wait);
+        let joules = WAIT_SECONDS * body::BODY_HEAT_W;
+        assert_eq!(world.map.heat_added(), joules * crate::heat::HEAT_PER_JOULE);
+        assert!(world.map.temperature(world.player).unwrap() > before);
+    }
+
+    #[test]
     fn bitter_cold_chills_you_then_knocks_you_out() {
         let mut world = world_at(-80);
         let mut events = Vec::new();
@@ -3046,9 +3344,10 @@ mod tests {
         );
         assert_eq!(world.blackout_cause(), Some(Cause::Cold));
         assert_eq!(world.breath(), BREATH_FULL, "the air was fine");
-        // About 20 minutes at -80 °C (the room's hull makes it colder still).
+        // About 20 minutes at -80 °C (the room's hull makes it colder
+        // still, and your own body heat warms it a little, D83).
         assert!(
-            (900..=1300).contains(&world.seconds()),
+            (900..=1500).contains(&world.seconds()),
             "{} s",
             world.seconds()
         );
@@ -3385,12 +3684,21 @@ mod tests {
             },
             from: cabinet,
         };
-        // Scrap is all the cutter craft uses: having it teaches you that.
+        // Both test crafts use scrap: having it teaches you them (D82),
+        // and to build the test wall and cabinet, and lay cable.
+        let scrap = u16::try_from(scrap).unwrap();
         let inspired = Event::Inspired {
-            item: u16::try_from(scrap).unwrap(),
-            crafts: 1,
+            item: scrap,
+            crafts: 2,
         };
-        assert_eq!(without_ambient(events), vec![took, took, took, inspired]);
+        let to_build = Event::InspiredToBuild {
+            item: scrap,
+            builds: 3,
+        };
+        assert_eq!(
+            without_ambient(events),
+            vec![took, took, took, inspired, to_build]
+        );
         assert_eq!(world.seconds(), 3 * PICK_UP_SECONDS);
         assert!(world.furniture_at(CABINET).unwrap().contents.is_empty());
         assert_eq!(carried(&world), 3);
@@ -3410,7 +3718,11 @@ mod tests {
             at: CABINET,
             action: TAKE_OUT,
         });
-        assert!(matches!(without_ambient(events)[..], [Event::NoRoom(_)]));
+        // The cutters put in your pockets teach the lamps craft (D82).
+        assert!(matches!(
+            without_ambient(events)[..],
+            [Event::NoRoom(_), Event::Inspired { .. }]
+        ));
         assert_eq!(world.seconds(), 0);
         assert_eq!(world.furniture_at(CABINET).unwrap().contents.len(), 1);
 
@@ -3638,19 +3950,13 @@ mod tests {
             kind: CUTTER,
             material: 1,
         };
-        let inspired = Event::Inspired {
-            item: CUTTER,
-            crafts: 1,
-        };
+        // The cutter teaches nothing new: scrap taught both crafts (D82).
         assert_eq!(
             events,
-            [
-                Event::Crafted {
-                    craft: CRAFT_CUTTER,
-                    item: made
-                },
-                inspired
-            ],
+            [Event::Crafted {
+                craft: CRAFT_CUTTER,
+                item: made
+            }],
             "made of the first scrap used: the carried one"
         );
         let cabinet = world.furniture_at(Pos::new(3, 1, 0)).unwrap();
@@ -4381,11 +4687,14 @@ mod tests {
     /// ########
     /// ```
     fn dead_generator_room() -> World {
+        // Cable runs from under the generator to the bulb (D76).
         let rows = ["#####o##", "#.@g...#", "########"];
+        let wiring = ["     =", "   ===", ""];
         let json = format!(
             r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "suit" }} ],
                   "legend": {{ "#": "wall", ".": "floor", "o": "bulb", "g": "dead_generator" }},
-                  "decks": [ {{ "rows": {rows:?} }} ] }}"##
+                  "wiring_legend": {{ "=": "cable" }},
+                  "decks": [ {{ "rows": {rows:?}, "wiring": {wiring:?} }} ] }}"##
         );
         let mut world = World::new(parse_map(&json).expect("test map is valid"), TEST_SEED);
         pocket(&mut world, SCRAP, 0);
@@ -4605,27 +4914,24 @@ mod tests {
     const BULB: Pos = Pos::new(5, 0, 0);
 
     #[test]
-    fn a_light_on_a_circuit_nothing_feeds_stays_dark() {
+    fn a_light_on_a_network_nothing_supplies_stays_dark() {
         let world = dead_generator_room();
-        assert!(world.fed_circuits().is_empty());
+        assert!(world.powered_machines().is_empty());
         assert!(world.is_unpowered(BULB));
         assert!(!world.is_lit(Pos::new(6, 1, 0)), "the far end is dark");
         assert_eq!(world.structure_description(BULB), Some("A dark bulb."));
-        assert!(!world.is_unpowered(GENERATOR), "it's on no circuit");
+        assert!(!world.is_unpowered(GENERATOR), "it draws nothing");
         assert_eq!(world.structure_description(Pos::new(-1, 0, 0)), None);
     }
 
     #[test]
-    fn repairing_the_generator_feeds_its_circuit_and_the_light_comes_on_at_once() {
+    fn repairing_the_generator_powers_its_network_and_the_light_comes_on_at_once() {
         let mut world = dead_generator_room();
         let events = world.apply(Command::Interact {
             at: GENERATOR,
             action: REPAIR,
         });
-        let powered = Event::Powered {
-            circuit: 0,
-            lights: 1,
-        };
+        let powered = Event::Powered { lights: 1 };
         assert_eq!(events.last(), Some(&powered), "{events:?}");
         let repaired = events
             .iter()
@@ -4634,8 +4940,7 @@ mod tests {
             repaired.is_some_and(|i| i + 1 < events.len()),
             "the repair is logged first: {events:?}"
         );
-        assert_eq!(world.fed_circuits(), [0]);
-        assert_eq!(world.content().circuits(), ["mains"]);
+        assert_eq!(world.powered_machines(), [BULB]);
         assert!(world.is_lit(Pos::new(6, 1, 0)), "the bulb lights the room");
         assert_eq!(world.structure_description(BULB), Some("A test structure."));
         let later = world.apply(Command::Wait);
@@ -4659,7 +4964,7 @@ mod tests {
             }]
         ));
         assert_eq!(world.seconds(), before, "no time passes");
-        assert!(world.fed_circuits().is_empty());
+        assert!(world.powered_machines().is_empty());
     }
 
     #[test]
@@ -4853,13 +5158,17 @@ mod tests {
         let mut world = cutting_world(2);
         let door = Pos::new(2, 1, 0);
         let events = without_ambient(cut(&mut world, door));
+        // Then the cutter you carry gives you the idea for the lamps (D82).
         assert_eq!(
-            events.last(),
-            Some(&Event::Transformed {
-                at: door,
-                action: CUT,
-                was: 4
-            })
+            events[events.len() - 2..],
+            [
+                Event::Transformed {
+                    at: door,
+                    action: CUT,
+                    was: 4
+                },
+                Event::Inspired { item: 1, crafts: 1 }
+            ]
         );
         assert_eq!(world.seconds(), 60, "the recipe's time");
         assert_eq!(world.map().get(door), Some(Tile::FLOOR));
@@ -4875,15 +5184,20 @@ mod tests {
     fn a_tool_too_weak_for_the_material_cuts_nothing() {
         let mut world = cutting_world(1);
         let events = cut(&mut world, Pos::new(2, 1, 0));
+        // The cutter you carry gives you the idea for the lamps (D82),
+        // after your first command, whatever it is.
         assert_eq!(
             events,
-            vec![Event::Unable {
-                action: CUT,
-                blocked: Blocked::Needs {
-                    quality: 0, // LASER, the first test quality
-                    level: 2
-                }
-            }]
+            vec![
+                Event::Unable {
+                    action: CUT,
+                    blocked: Blocked::Needs {
+                        quality: 0, // LASER, the first test quality
+                        level: 2
+                    }
+                },
+                Event::Inspired { item: 1, crafts: 1 }
+            ]
         );
         assert_eq!(world.seconds(), 0);
     }
@@ -5417,13 +5731,17 @@ mod tests {
     }
 
     #[test]
-    fn a_craft_is_known_once_you_have_carried_everything_it_uses() {
-        // Two scraps in your pockets from the start: the cutter craft is
-        // known; the lamps also need a cutter, which you've never had.
+    fn a_craft_is_known_once_you_have_carried_anything_it_uses() {
+        // Two scraps in your pockets from the start: both crafts use scrap,
+        // so both are known (D82), though the lamps also need a cutter,
+        // which you've never had: that's what to look for.
         let mut world = repair_world(2);
         assert!(world.has_carried(2) && !world.has_carried(1));
-        assert_eq!(world.known_crafts(), [CRAFT_CUTTER]);
-        assert_eq!(world.craft_blocked(CRAFT_LAMPS), Some(Blocked::NotKnown));
+        assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
+        assert!(matches!(
+            world.craft_blocked(CRAFT_LAMPS),
+            Some(Blocked::Needs { .. })
+        ));
         assert_eq!(world.craft_blocked(99), Some(Blocked::NotPossible));
         craft(&mut world, CRAFT_CUTTER);
         assert_eq!(world.known_crafts(), [CRAFT_CUTTER, CRAFT_LAMPS]);
@@ -5448,22 +5766,92 @@ mod tests {
 
     #[test]
     fn a_new_kind_of_item_says_how_many_crafts_it_taught() {
-        // A cutter on its own teaches nothing: the lamps also use scrap.
+        // A cutter on its own teaches the lamps, which use one (D82).
         let mut world = cabinet_room(&["#*###", "#@c.#", "#####"], r#"[ { "item": "cutter" } ]"#);
         let events = world.apply(Command::Interact {
             at: CABINET,
             action: TAKE_OUT,
         });
         assert!(world.has_carried(CUTTER));
-        assert_eq!(inspired(&events), []);
-        // Scrap is the last thing both crafts lacked: one event for both,
-        // at the end of whatever command brought it.
+        assert_eq!(inspired(&events), [(CUTTER, 1)]);
+        // Scrap teaches the one craft left, the cutter, at the end of
+        // whatever command brought it.
         let scrap = Item::new(SCRAP, 0, world.item_types());
         world.worn[0].pockets[1].push(scrap.clone());
-        assert_eq!(inspired(&world.apply(Command::Wait)), [(SCRAP, 2)]);
+        assert_eq!(inspired(&world.apply(Command::Wait)), [(SCRAP, 1)]);
         // More of a kind you've had before teaches nothing new.
         world.worn[0].pockets[1].push(scrap);
         assert_eq!(inspired(&world.apply(Command::Wait)), []);
+    }
+
+    /// The repair world with two steel scraps (material 0) and `alloy`
+    /// hard-alloy ones (material 1) in your pocket, steel first.
+    fn mixed_scrap(alloy: usize) -> World {
+        let mut world = repair_world(0);
+        for material in [0, 0].into_iter().chain(std::iter::repeat_n(1, alloy)) {
+            let scrap = Item::new(SCRAP, material, world.item_types());
+            world.worn[0].pockets[0].push(scrap);
+        }
+        world.remember_carried();
+        world
+    }
+
+    const STEEL_SCRAP: ItemRef = ItemRef {
+        kind: SCRAP,
+        material: 0,
+    };
+    const ALLOY_SCRAP: ItemRef = ItemRef {
+        kind: SCRAP,
+        material: 1,
+    };
+
+    #[test]
+    fn with_enough_of_two_kinds_of_scrap_both_are_choices() {
+        let world = mixed_scrap(3);
+        assert_eq!(
+            world.craft_choices(CRAFT_CUTTER),
+            [vec![(STEEL_SCRAP, 2), (ALLOY_SCRAP, 3)]]
+        );
+        // With only one hard-alloy scrap, steel is the only way to fill
+        // a row of two: no choice.
+        let world = mixed_scrap(1);
+        assert_eq!(world.craft_choices(CRAFT_CUTTER), [vec![(STEEL_SCRAP, 2)]]);
+        assert!(world.craft_choices(99).is_empty());
+    }
+
+    #[test]
+    fn crafting_with_a_pick_uses_only_that_kind_and_material() {
+        // Left to itself, the world takes the last scraps put away: alloy.
+        let mut world = mixed_scrap(2);
+        let mut picks = [None; PICK_ROWS];
+        picks[0] = Some(STEEL_SCRAP);
+        let events = world.apply(Command::CraftWith {
+            craft: CRAFT_CUTTER,
+            picks,
+        });
+        let steel_cutter = ItemRef {
+            kind: CUTTER,
+            material: 0,
+        };
+        assert!(events.contains(&Event::Crafted {
+            craft: CRAFT_CUTTER,
+            item: steel_cutter
+        }));
+        assert_eq!(world.carried_count(SCRAP), 2, "the alloy is left");
+        // Picking what isn't at hand is refused, at no cost.
+        let seconds = world.seconds();
+        let events = world.apply(Command::CraftWith {
+            craft: CRAFT_CUTTER,
+            picks,
+        });
+        assert!(matches!(
+            events[..],
+            [Event::CannotCraft {
+                blocked: Blocked::Missing { have: 0, .. },
+                ..
+            }]
+        ));
+        assert_eq!(world.seconds(), seconds);
     }
 
     #[test]
@@ -5475,20 +5863,14 @@ mod tests {
             kind: 1,
             material: 1,
         };
-        // The cutter is the last thing the lamps craft needed (D72).
-        let inspired = Event::Inspired {
-            item: cutter.kind,
-            crafts: 1,
-        };
+        // The scraps already taught the lamps craft (D82), so the cutter
+        // teaches nothing new.
         assert_eq!(
             events,
-            vec![
-                Event::Crafted {
-                    craft: CRAFT_CUTTER,
-                    item: cutter
-                },
-                inspired
-            ]
+            vec![Event::Crafted {
+                craft: CRAFT_CUTTER,
+                item: cutter
+            }]
         );
         assert_eq!(world.seconds(), 60);
         assert_eq!(world.carried_count(2), 0, "both scraps used");

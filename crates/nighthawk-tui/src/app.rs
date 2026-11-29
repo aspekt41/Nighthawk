@@ -6,15 +6,17 @@
 //! of it can be tested directly.
 
 use nighthawk_sim::{
-    ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Place, Pos, World,
-    options_at,
+    ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Picks, Place, Pos,
+    World, options_at,
 };
 use ratatui::crossterm::event::KeyEvent;
 
+use crate::choose::{self, Choosing, Making, Next};
+use crate::haul::{self, HaulView, Side};
 use crate::help::{self, HelpContext, HelpView};
 use crate::keys::{
-    self, BlackoutAction, CursorAction, GameAction, HelpAction, InventoryAction, ListAction,
-    TitleAction,
+    self, BlackoutAction, CursorAction, GameAction, HaulAction, HelpAction, InventoryAction,
+    ListAction, TitleAction,
 };
 use crate::saves::SaveSlot;
 use crate::text;
@@ -43,6 +45,9 @@ enum Asking {
     /// Which container to put the carried item at `.0` in, when more than
     /// one is within reach.
     PutAway(ItemPath),
+    /// Where to build construction number `.0`, chosen on the build
+    /// screen (decision D75), from `.1` (D84).
+    Build(u16, Picks),
 }
 
 pub struct App {
@@ -77,9 +82,20 @@ pub struct App {
     /// While the crafting screen is open (`C`), which of the crafts you
     /// know is highlighted.
     pub crafting: Option<usize>,
+    /// While the build screen is open (`B`), which of the constructions
+    /// you know is highlighted.
+    pub building: Option<usize>,
     /// While the wear screen is open (`W`), which line is highlighted
     /// (see [`ui::wear_entries`]).
     pub wearing: Option<usize>,
+    /// While the move-items screen is open (`/`, decision D81), which
+    /// side has the keys and what's highlighted on each.
+    pub hauling: Option<HaulView>,
+    /// Whether the character screen is open (`@`, decision D83).
+    pub character: bool,
+    /// While the crafting screen asks what to make something from (D84),
+    /// the question.
+    pub choosing: Option<Choosing>,
     /// While you're blacked out, which option of the box is highlighted
     /// (see [`ui::blackout_options`]).
     pub blackout: usize,
@@ -111,7 +127,11 @@ impl App {
             inventory: None,
             inventory_mode: InventoryMode::List,
             crafting: None,
+            building: None,
             wearing: None,
+            hauling: None,
+            character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -152,6 +172,8 @@ impl App {
         self.on_blackout_key(key)
             || self.on_question_key(key)
             || self.on_help_key(key)
+            || self.on_haul_key(key)
+            || self.on_character_key(key)
             || self.on_list_screen_key(key)
             || self.on_cursor_key(key)
     }
@@ -177,10 +199,16 @@ impl App {
     /// that's open, else playing.
     fn help_context(&self) -> HelpContext {
         let cursor = self.cursor.map(|c| c.mode);
-        if self.inventory.is_some() {
+        if self.hauling.is_some() {
+            HelpContext::Hauling
+        } else if self.character {
+            HelpContext::Character
+        } else if self.inventory.is_some() {
             HelpContext::Inventory
         } else if self.crafting.is_some() {
             HelpContext::Crafting
+        } else if self.building.is_some() {
+            HelpContext::Building
         } else if self.wearing.is_some() {
             HelpContext::Wearing
         } else if cursor == Some(CursorMode::Look) {
@@ -236,13 +264,113 @@ impl App {
         true
     }
 
-    /// A key for the inventory, crafting or wear screen, whichever is open.
+    /// A key for the character screen, if it's open: only closing it does
+    /// anything. Returns whether it took the key.
+    fn on_character_key(&mut self, key: KeyEvent) -> bool {
+        if !self.character {
+            return false;
+        }
+        if keys::character_action(key).is_some() {
+            self.character = false;
+        }
+        true
+    }
+
+    /// A key for the move-items screen, if it's open. Returns whether it
+    /// took the key.
+    fn on_haul_key(&mut self, key: KeyEvent) -> bool {
+        let Some(view) = self.hauling else {
+            return false;
+        };
+        if let Some(action) = keys::haul_action(key) {
+            self.on_haul(view, action);
+        }
+        true
+    }
+
+    /// Moves a highlight, switches sides, closes the screen, or moves the
+    /// highlighted item (or its whole stack) to the other side. The
+    /// screen stays open after moving things, so you can move more.
+    fn on_haul(&mut self, view: HaulView, action: HaulAction) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let rows = match view.side {
+            Side::Around => haul::around_rows(world).len(),
+            Side::OnYou => haul::on_you_rows(world).len(),
+        };
+        let line = match view.side {
+            Side::Around => view.around,
+            Side::OnYou => view.on_you,
+        };
+        let moved = |line: usize| match view.side {
+            Side::Around => HaulView {
+                around: line,
+                ..view
+            },
+            Side::OnYou => HaulView {
+                on_you: line,
+                ..view
+            },
+        };
+        self.hauling = match action {
+            HaulAction::Close => None,
+            HaulAction::Up => Some(moved(line.saturating_sub(1))),
+            HaulAction::Down => Some(moved((line + 1).min(rows.saturating_sub(1)))),
+            HaulAction::Switch => Some(HaulView {
+                side: match view.side {
+                    Side::Around => Side::OnYou,
+                    Side::OnYou => Side::Around,
+                },
+                ..view
+            }),
+            HaulAction::Move | HaulAction::MoveAll => {
+                let all = action == HaulAction::MoveAll;
+                self.haul(haul::moves(world, view, all));
+                return;
+            }
+        };
+    }
+
+    /// Sends each of `moves` to the world in turn, stopping at the first
+    /// that's refused (it takes no time; its reason is in the log) or if
+    /// you black out, then keeps the screen's highlights on their lists.
+    fn haul(&mut self, moves: Vec<Command>) {
+        if moves.is_empty() {
+            self.push_log("There's nothing there to move.".into());
+        }
+        for command in moves {
+            let before = self.seconds();
+            self.apply(command);
+            if self.seconds() == before || self.hauling.is_none() {
+                break;
+            }
+        }
+        if let (Screen::Playing(world), Some(view)) = (&self.screen, self.hauling) {
+            self.hauling = Some(haul::clamped(world, view));
+        }
+    }
+
+    /// The game clock, while playing.
+    fn seconds(&self) -> Option<u64> {
+        match &self.screen {
+            Screen::Playing(world) => Some(world.seconds()),
+            Screen::Title(_) => None,
+        }
+    }
+
+    /// A key for the inventory, crafting, build or wear screen, whichever
+    /// is open.
     fn on_list_screen_key(&mut self, key: KeyEvent) -> bool {
         if self.inventory.is_some() {
             self.on_inventory_key(key);
         } else if self.crafting.is_some() {
             if let Some(action) = keys::crafting_action(key) {
                 self.on_crafting(action);
+            }
+        } else if self.building.is_some() {
+            if let Some(action) = keys::building_action(key) {
+                self.on_building(action);
             }
         } else if self.wearing.is_some() {
             if let Some(action) = keys::wear_action(key) {
@@ -306,6 +434,9 @@ impl App {
             | GameAction::Interact
             | GameAction::Inventory
             | GameAction::Crafting
+            | GameAction::Building
+            | GameAction::Haul
+            | GameAction::Character
             | GameAction::Wear => self.change_view(action),
             GameAction::BeginShortcut(action) => {
                 let name = match &self.screen {
@@ -336,6 +467,9 @@ impl App {
                 self.inventory_mode = InventoryMode::List;
             }
             GameAction::Crafting => self.crafting = Some(0),
+            GameAction::Building => self.building = Some(0),
+            GameAction::Haul => self.hauling = Some(HaulView::default()),
+            GameAction::Character => self.character = true,
             _ => self.wearing = Some(0),
         }
     }
@@ -374,6 +508,10 @@ impl App {
     /// closes the screen. The screen stays open after making something, so
     /// you can make another.
     fn on_crafting(&mut self, action: ListAction) {
+        if let Some(choosing) = self.choosing {
+            self.on_choosing(choosing, action);
+            return;
+        }
         let (Screen::Playing(world), Some(selected)) = (&self.screen, self.crafting) else {
             return;
         };
@@ -384,10 +522,113 @@ impl App {
             ListAction::Up => self.crafting = Some(selected.saturating_sub(1)),
             ListAction::Down => self.crafting = Some((selected + 1).min(last)),
             ListAction::Choose => match known.get(selected) {
-                Some(&craft) => self.apply(Command::Craft(craft)),
+                Some(&craft) => {
+                    let next = choose::start(world, Making::Craft(craft));
+                    self.on_next(next);
+                }
                 None => self.push_log("You don't know how to make anything yet.".into()),
             },
         }
+    }
+
+    /// A key while the crafting screen asks what to make something from
+    /// (decision D84): choose an answer, go back to the list, or answer.
+    fn on_choosing(&mut self, choosing: Choosing, action: ListAction) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let last = choose::options(world, choosing).len().saturating_sub(1);
+        let at = |selected| {
+            Some(Choosing {
+                selected,
+                ..choosing
+            })
+        };
+        match action {
+            ListAction::Close => self.choosing = None,
+            ListAction::Up => self.choosing = at(choosing.selected.saturating_sub(1)),
+            ListAction::Down => self.choosing = at((choosing.selected + 1).min(last)),
+            ListAction::Choose => {
+                let next = choose::answer(world, choosing);
+                self.on_next(next);
+            }
+        }
+    }
+
+    /// Asks the next question about what to make or build something
+    /// from, or goes ahead: makes the craft, back on the crafting list, or
+    /// asks which way to build the construction.
+    fn on_next(&mut self, next: Next) {
+        let Next::Done(making, picks) = next else {
+            if let Next::Ask(choosing) = next {
+                self.choosing = Some(choosing);
+            }
+            return;
+        };
+        self.choosing = None;
+        match making {
+            Making::Craft(craft) => self.apply(Command::CraftWith { craft, picks }),
+            Making::Build(number) => self.ask_build_direction(number, picks),
+        }
+    }
+
+    /// Moves the build screen's highlight, closes it, or chooses the
+    /// highlighted construction. Choosing one that can't be built anywhere
+    /// says why; otherwise the screen closes, so the map shows, and the
+    /// game asks which way to build it.
+    fn on_building(&mut self, action: ListAction) {
+        if let Some(choosing) = self.choosing {
+            self.on_choosing(choosing, action);
+            return;
+        }
+        let (Screen::Playing(world), Some(selected)) = (&self.screen, self.building) else {
+            return;
+        };
+        let known = world.known_constructions();
+        let last = known.len().saturating_sub(1);
+        match action {
+            ListAction::Close => self.building = None,
+            ListAction::Up => self.building = Some(selected.saturating_sub(1)),
+            ListAction::Down => self.building = Some((selected + 1).min(last)),
+            ListAction::Choose => match known.get(selected) {
+                Some(&number) => self.begin_building(number),
+                None => self.push_log("You don't know how to build anything yet.".into()),
+            },
+        }
+    }
+
+    /// Asks which way to build construction number `number`, unless
+    /// something stops it wherever it goes; then the log says what.
+    fn begin_building(&mut self, number: u16) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let event = world
+            .build_blocked(number)
+            .map(|blocked| nighthawk_sim::Event::CannotBuild {
+                construction: number,
+                blocked,
+            });
+        if let Some(line) = event.and_then(|e| text::describe_in(world, e)) {
+            self.push_log(line);
+            return;
+        }
+        // What to build it from first, if there's a choice (D84).
+        let next = choose::start(world, Making::Build(number));
+        self.on_next(next);
+    }
+
+    /// Asks which way to build construction number `number`, from `picks`.
+    fn ask_build_direction(&mut self, number: u16, picks: Picks) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let name = text::construction_name(world, number);
+        self.building = None;
+        self.asking_direction = Some(Asking::Build(number, picks));
+        self.push_log(format!(
+            "Build the {name} which way? (a direction key; anything else cancels)"
+        ));
     }
 
     /// A key on the inventory screen: for the pocket chooser while it's
@@ -640,6 +881,11 @@ impl App {
         match asking {
             Asking::Action(action) => self.apply(Command::Interact { at, action }),
             Asking::PutAway(item) => self.put_away(item, at),
+            Asking::Build(construction, picks) => self.apply(Command::BuildWith {
+                construction,
+                at,
+                picks,
+            }),
         }
     }
 
@@ -688,6 +934,7 @@ impl App {
         self.cursor = None;
         self.inventory = None;
         self.crafting = None;
+        self.building = None;
         self.wearing = None;
         self.inventory_mode = InventoryMode::List;
         let can_continue = self.slot.as_ref().is_some_and(SaveSlot::exists);
@@ -727,7 +974,11 @@ impl App {
             self.inventory = None;
             self.inventory_mode = InventoryMode::List;
             self.crafting = None;
+            self.building = None;
             self.wearing = None;
+            self.hauling = None;
+            self.character = false;
+            self.choosing = None;
             self.cursor = None;
             self.asking_direction = None;
             self.blackout = 0;
@@ -1270,6 +1521,8 @@ mod tests {
         app.handle_key(key(KeyCode::Char('t')));
         app.handle_key(key(KeyCode::Char('t')));
         assert_eq!(app.overlay, None);
+        app.handle_key(key(KeyCode::Char('P')));
+        assert_eq!(app.overlay, Some(Overlay::Power), "and so does power");
         assert_eq!(world(&app).seconds(), 0);
     }
 
@@ -1891,10 +2144,12 @@ mod tests {
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(last_log(&app), "You make a shiv (Steel).");
         assert_eq!(app.crafting, Some(0), "still open, to make another");
-        // Five crafts known (the shiv, rags, wire, plate and fasteners):
-        // down past the last stops on it, then up one.
+        // Every craft using scrap is known (D82): down five, up one.
         press_all(&mut app, "jjjjjk");
-        assert_eq!(app.crafting, Some(3), "between the first and the last");
+        assert_eq!(app.crafting, Some(4));
+        let last = world(&app).known_crafts().len() - 1;
+        press_all(&mut app, &"j".repeat(last + 3));
+        assert_eq!(app.crafting, Some(last), "down past the last stops on it");
         app.handle_key(key(KeyCode::Esc));
         assert_eq!(app.crafting, None);
     }
@@ -1943,6 +2198,117 @@ mod tests {
         assert_eq!(app.wearing, None, "leaving the game closes it");
         app.on_wear(ListAction::Down); // no game: ignored
         assert_eq!(app.wearing, None);
+    }
+
+    // --- Building ---------------------------------------------------------------
+
+    /// A lit workshop, the player standing on a wrench, 5 metal plates, 2
+    /// pipes and 8 fasteners, which they pick up: enough for a partition
+    /// wall and a locker.
+    ///
+    /// ```text
+    /// ##E##
+    /// #.@.#
+    /// #...#
+    /// #####
+    /// ```
+    fn in_a_workshop(tools: &str) -> (App, tempfile::TempDir) {
+        let rows = ["##E##", "#.@.#", "#...#", "#####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "player_wears": [ {{ "item": "jumpsuit" }} ],
+                 "legend": {{ "#": "bulkhead", "E": "emergency_light", ".": "deck_plating",
+                     "@": {{ "structure": "deck_plating", "items": [ {tools}
+                             {{ "item": "metal_plate", "count": 5 }},
+                             {{ "item": "metal_pipe", "count": 2 }},
+                             {{ "item": "fasteners", "count": 8 }} ] }} }},
+                 "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Some(SaveSlot::in_dir(dir.path()));
+        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        press_all(&mut app, "eg");
+        (app, dir)
+    }
+
+    #[test]
+    fn b_lists_what_you_can_build_and_enter_then_a_direction_builds_it() {
+        let (mut app, _dir) = in_a_workshop(r#"{ "item": "wrench" },"#);
+        // Plates and fasteners teach several things to build, now the wall
+        // light among them.
+        assert!(
+            app.log.iter().any(|l| l.ends_with("to build. Press B.")),
+            "{:?}",
+            app.log
+        );
+        press_all(&mut app, "B");
+        assert_eq!(app.building, Some(0));
+        assert_eq!(app.help_context(), HelpContext::Building);
+        // Everything using plates, pipe or fasteners is known (D82).
+        let known = world(&app).known_constructions();
+        let ids = world(&app).content().constructions();
+        let locker = known
+            .iter()
+            .position(|&n| ids[usize::from(n)].id == "locker");
+        let locker = locker.expect("the locker is known");
+        press_all(&mut app, &"j".repeat(known.len() + 1));
+        assert_eq!(
+            app.building,
+            Some(known.len() - 1),
+            "down stops at the last"
+        );
+        press_all(&mut app, &"k".repeat(known.len()));
+        assert_eq!(app.building, Some(0), "up stops at the first");
+        // Anything but a direction cancels.
+        app.handle_key(key(KeyCode::Enter));
+        press_all(&mut app, "x");
+        assert_eq!(last_log(&app), "Never mind.");
+        press_all(&mut app, &format!("B{}", "j".repeat(locker)));
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.building, None, "closed, so the map shows");
+        assert_eq!(
+            last_log(&app),
+            "Build the locker which way? (a direction key; anything else cancels)"
+        );
+        let before = world(&app).seconds();
+        press_all(&mut app, "j");
+        assert_eq!(last_log(&app), "You finish building the locker.");
+        assert_eq!(world(&app).seconds() - before, 900);
+        assert!(world(&app).furniture_at(Pos::new(2, 2, 0)).is_some());
+        // Only one plate is left, and a partition wall takes two.
+        press_all(&mut app, "B");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            last_log(&app),
+            "You need 2 metal plate for that; you have 1."
+        );
+        press_all(&mut app, "B");
+        assert_eq!(app.building, None, "B closes it again");
+    }
+
+    #[test]
+    fn without_the_tool_the_build_screen_says_why_and_asks_nothing() {
+        let (mut app, _dir) = in_a_workshop("");
+        press_all(&mut app, "B");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You need a tool with WRENCH 1 for that.");
+        assert_eq!(app.building, Some(0), "still open");
+        assert_eq!(app.asking_direction, None);
+    }
+
+    #[test]
+    fn knowing_nothing_to_build_the_screen_says_so_and_leaving_closes_it() {
+        let (mut app, _dir) = new_app(Some(7));
+        press_all(&mut app, "B");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(last_log(&app), "You don't know how to build anything yet.");
+        app.show_title(None);
+        assert_eq!(app.building, None);
+        app.on_building(ListAction::Down); // no game: ignored
+        app.begin_building(0);
+        assert_eq!(app.building, None);
     }
 
     #[test]
@@ -2045,5 +2411,176 @@ mod tests {
         assert_eq!(app.help, None, "only in a game");
         app.on_help(HelpView::new(HelpContext::Playing), HelpAction::Down);
         assert_eq!(app.help, None, "no game: ignored");
+    }
+
+    // --- Moving items (/) --------------------------------------------
+
+    /// An app playing the haul screen's pile world (see `haul::tests`).
+    fn hauling_app() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = new_app(Some(1));
+        app.screen = Screen::Playing(Box::new(crate::haul::tests::pile_world()));
+        (app, dir)
+    }
+
+    fn press_codes(app: &mut App, codes: &[ratatui::crossterm::event::KeyCode]) {
+        use ratatui::crossterm::event::KeyModifiers;
+        for &code in codes {
+            app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+    }
+
+    #[test]
+    fn slash_opens_the_move_items_screen_and_its_keys_move_things() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter, Esc, Tab};
+        let (mut app, _dir) = hauling_app();
+        press_codes(&mut app, &[Char('/')]);
+        assert_eq!(app.hauling, Some(HaulView::default()));
+        assert_eq!(app.help_context(), HelpContext::Hauling);
+        // Down to the steel stack, and take one.
+        press_codes(&mut app, &[Char('j'), Enter]);
+        let picked = "You pick up the scrap (Steel).".to_string();
+        assert!(app.log.contains(&picked), "{:?}", app.log);
+        assert_eq!(world(&app).floor_items().len(), 2);
+        // Take the rest of the stack, then go up past the top.
+        press_codes(&mut app, &[Char(','), Char('k'), Char('k')]);
+        assert_eq!(world(&app).floor_items().len(), 1);
+        assert_eq!(app.hauling.unwrap().around, 0);
+        // To your pockets, then down past the bottom: one stack there.
+        press_codes(&mut app, &[Tab, Char('j'), Char('j')]);
+        let view = app.hauling.unwrap();
+        assert_eq!((view.side, view.on_you), (Side::OnYou, 0));
+        // Put the whole stack down at your feet (here is highlighted).
+        press_codes(&mut app, &[Char(',')]);
+        assert_eq!(world(&app).floor_items().len(), 3);
+        press_codes(&mut app, &[Char('l'), Esc]);
+        assert_eq!(app.hauling, None);
+    }
+
+    #[test]
+    fn moving_a_stack_stops_at_the_first_refusal() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter};
+        let (mut app, _dir) = hauling_app();
+        // Out of the jumpsuit, you have no pockets.
+        app.apply(Command::Dress(Dress::TakeOff(0)));
+        let seconds = world(&app).seconds();
+        let lines = app.log.len();
+        press_codes(
+            &mut app,
+            &[Char('/'), Char('j'), Char(','), Char('k'), Enter],
+        );
+        assert_eq!(world(&app).seconds(), seconds, "refused: no time");
+        let said: Vec<&String> = app.log[lines..].iter().collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("There's no room in your pockets"));
+        assert_eq!(said[1], "There's nothing there to move.");
+    }
+
+    #[test]
+    fn blacking_out_closes_the_move_items_screen() {
+        let (mut app, _dir) = airless(false);
+        app.hauling = Some(HaulView::default());
+        app.close_screens_if_blacked_out();
+        assert_eq!(app.hauling, None);
+        assert_eq!(app.seconds(), Some(world(&app).seconds()));
+        app.screen = Screen::Title(TitleMenu::new(false));
+        assert_eq!(app.seconds(), None);
+        app.on_haul(HaulView::default(), HaulAction::Close);
+        assert_eq!(app.hauling, None, "no game: nothing to do");
+    }
+
+    // --- The character screen (@) -----------------------------------
+
+    #[test]
+    fn at_opens_the_character_screen_and_only_closing_keys_do_anything() {
+        use ratatui::crossterm::event::KeyCode::{Char, Esc};
+        let (mut app, _dir) = new_app(Some(7));
+        press_codes(&mut app, &[Char('@')]);
+        assert!(app.character);
+        assert_eq!(app.help_context(), HelpContext::Character);
+        press_codes(&mut app, &[Char('j'), Char('.')]);
+        assert!(app.character, "still open");
+        assert_eq!(world(&app).seconds(), 0, "no time passes");
+        press_codes(&mut app, &[Esc]);
+        assert!(!app.character);
+        press_codes(&mut app, &[Char('@'), Char('@')]);
+        assert!(!app.character, "@ closes it too");
+        let (mut app, _dir) = airless(false);
+        app.character = true;
+        app.close_screens_if_blacked_out();
+        assert!(!app.character, "blacking out closes it");
+    }
+
+    // --- Choosing what to make something from (D84) -------------------
+
+    #[test]
+    fn making_a_shiv_with_several_scraps_at_hand_asks_which_to_use() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter, Esc};
+        let (mut app, _dir) = new_app(Some(1));
+        let world = crate::choose::tests::mixed_world();
+        let shiv = crate::choose::tests::craft(&world, "shiv");
+        let line = world
+            .known_crafts()
+            .iter()
+            .position(|&c| c == shiv)
+            .unwrap();
+        app.screen = Screen::Playing(Box::new(world));
+        app.crafting = Some(line);
+        let before = world_seconds(&app);
+        press_codes(&mut app, &[Enter]);
+        assert_eq!(app.choosing.map(|c| c.making), Some(Making::Craft(shiv)));
+        assert_eq!(world_seconds(&app), before, "asking takes no time");
+        // Past the last answer, then back to the list.
+        press_codes(&mut app, &[Char('j'), Char('j'), Char('j'), Char('k')]);
+        assert_eq!(app.choosing.unwrap().selected, 1);
+        press_codes(&mut app, &[Esc]);
+        assert_eq!((app.choosing, app.crafting), (None, Some(line)));
+        // Ask again and choose the glass.
+        press_codes(&mut app, &[Enter, Char('j'), Char('j'), Enter]);
+        assert_eq!(app.choosing, None);
+        assert!(
+            app.log.contains(&"You make a shiv (Glass).".to_string()),
+            "{:?}",
+            app.log
+        );
+        let (mut app, _dir) = airless(false);
+        app.choosing = Some(crate::choose::Choosing {
+            making: Making::Craft(0),
+            row: 0,
+            picks: [None; nighthawk_sim::PICK_ROWS],
+            selected: 0,
+        });
+        app.close_screens_if_blacked_out();
+        assert_eq!(app.choosing, None, "blacking out closes the question");
+    }
+
+    fn world_seconds(app: &App) -> u64 {
+        world(app).seconds()
+    }
+
+    #[test]
+    fn building_from_two_kinds_of_plate_asks_which_then_which_way() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter, Esc};
+        let (mut app, _dir) = new_app(Some(1));
+        let (playing, wall) = crate::choose::tests::plate_world();
+        let line = playing
+            .known_constructions()
+            .iter()
+            .position(|&c| c == wall);
+        app.screen = Screen::Playing(Box::new(playing));
+        app.building = line;
+        press_codes(&mut app, &[Enter]);
+        assert_eq!(app.choosing.map(|c| c.making), Some(Making::Build(wall)));
+        // Esc goes back to the build list.
+        press_codes(&mut app, &[Esc]);
+        assert_eq!((app.choosing, app.building), (None, line));
+        // Choose the aluminium, then build it to the south.
+        press_codes(&mut app, &[Enter, Char('j'), Enter]);
+        assert_eq!(app.building, None, "the map shows, to choose which way");
+        assert!(last_log(&app).starts_with("Build the partition wall which way?"));
+        press_codes(&mut app, &[Char('j')]);
+        assert!(last_said(&app).contains("partition wall"), "{:?}", app.log);
+        let south = world(&app).player().step(Dir::South);
+        let built = world(&app).material_at(south).unwrap().id.clone();
+        assert_eq!(built, "aluminium_alloy");
     }
 }

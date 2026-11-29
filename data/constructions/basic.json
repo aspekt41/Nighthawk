@@ -1,0 +1,155 @@
+{
+  "$schema": "../schema/constructions.schema.json",
+  "constructions": [
+    {
+      "id": "partition_wall",
+      "structure": "partition_wall",
+      "on": ["deck_plating"],
+      "material": "from_used",
+      "seconds": 1200,
+      "uses": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "WRENCH": 1 }
+    },
+    {
+      "id": "door",
+      "structure": "door",
+      "on": ["deck_plating"],
+      "seconds": 900,
+      "uses": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "sealant_tape", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1, "SCREW": 1 }
+    },
+    {
+      "id": "airlock_door",
+      "structure": "airlock_door",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "metal_plate", "count": 4 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "glass_lens", "count": 1 },
+        { "item": "sealant_tape", "count": 2 },
+        { "item": "circuit_board", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1, "WELD": 1 }
+    },
+    {
+      "id": "locker",
+      "furniture": "locker",
+      "on": ["deck_plating"],
+      "seconds": 900,
+      "uses": [
+        { "item": "metal_plate", "count": 3 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "WRENCH": 1 }
+    },
+    {
+      "id": "workbench",
+      "furniture": "workbench",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "metal_plate", "count": 3 },
+        { "item": "metal_pipe", "count": 4 },
+        { "item": "fasteners", "count": 6 },
+        { "item": "glass_lens", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1 }
+    },
+    {
+      "id": "cable",
+      "cable": "cable",
+      "on": ["deck_plating", "bulkhead", "partition_wall"],
+      "seconds": 120,
+      "uses": [{ "item": "insulated_cable", "count": 1 }],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "switch",
+      "cable": "switch_on",
+      "on": ["deck_plating", "bulkhead", "partition_wall"],
+      "seconds": 600,
+      "uses": [
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ],
+      "needs": { "SCREW": 1 }
+    },
+    {
+      "id": "battery_bank",
+      "furniture": "battery_bank",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "makeshift_cell", "count": 4 },
+        { "item": "metal_plate", "count": 1 },
+        { "item": "insulated_cable", "count": 2 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "SCREW": 1, "WRENCH": 1 }
+    },
+    {
+      "id": "hand_crank",
+      "furniture": "hand_crank",
+      "on": ["deck_plating"],
+      "seconds": 1200,
+      "uses": [
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "wire", "count": 6 },
+        { "item": "metal_plate", "count": 1 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "insulated_cable", "count": 1 }
+      ],
+      "needs": { "WRENCH": 1, "HAMMER": 1 }
+    },
+    {
+      "id": "space_heater",
+      "furniture": "space_heater",
+      "on": ["deck_plating"],
+      "seconds": 1800,
+      "uses": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "wire", "count": 8 },
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "circuit_board", "count": 1 }
+      ],
+      "needs": { "SCREW": 1, "SOLDER": 1 }
+    },
+    {
+      "id": "oxygen_scrubber",
+      "furniture": "oxygen_scrubber",
+      "on": ["deck_plating"],
+      "seconds": 2400,
+      "uses": [
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "metal_plate", "count": 2 },
+        { "item": "circuit_board", "count": 1 },
+        { "item": "sealant_tape", "count": 2 },
+        { "item": "insulated_cable", "count": 1 },
+        { "item": "fasteners", "count": 4 }
+      ],
+      "needs": { "WRENCH": 1, "SOLDER": 1 }
+    },
+    {
+      "id": "wall_light",
+      "structure": "wall_light",
+      "on": ["bulkhead"],
+      "seconds": 600,
+      "uses": [
+        { "item": "glass_lens", "count": 1 },
+        { "item": "wire", "count": 2 },
+        { "item": "fasteners", "count": 2 }
+      ],
+      "needs": { "SCREW": 1, "SOLDER": 1 }
+    }
+  ]
+}
