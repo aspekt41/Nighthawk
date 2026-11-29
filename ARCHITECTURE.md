@@ -133,7 +133,7 @@ the same idea for the map loader.
 | `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority, and each powered machine's waste heat and scrubbing (D76–D79). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
 | `interact.rs` | The interact menu's rules and `Blocked` |
-| `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses |
+| `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses, or only those just like the player's pick for a row (D84) |
 | `rng.rs` | Seeded random streams, one per system (D22); never `rand::rng()` or the clock |
 | `hash.rs` | The stable hash behind `state_hash` |
 | `save.rs` | World ⇄ save text, with `SAVE_VERSION` (D23) |
@@ -155,6 +155,7 @@ plays exactly the same game.
 | `ui.rs` | Drawing: the map with overlays, the sidebar, the log, and each screen that takes the map's place. A `View` struct carries what's open |
 | `text.rs` | Every word the player reads: log lines for events, and the reasons for `Blocked` |
 | `help.rs` | The `?` screen, built from the key tables and the content |
+| `choose.rs` | Asking what a craft is made from when there's a choice (D84), in the crafting screen's place |
 | `character.rs` | The character screen (`@`, D83): each need beside what's around you, worded from `World::body_status` |
 | `haul.rs` | The move-items screen (`/`, D81): what's around you beside your pockets, drawn and moved a stack at a time |
 | `title.rs`, `args.rs` | The title menu; `--seed` and other options |

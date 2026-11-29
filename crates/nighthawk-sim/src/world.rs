@@ -97,6 +97,14 @@ pub enum Command {
     /// list of crafts), from what's in your pockets or in furniture within
     /// reach (D56, D57).
     Craft(u16),
+    /// The same, choosing what it's made from (D84): for each row of what
+    /// the craft uses, in order, the kind and material of item to use, or
+    /// `None` to let the world pick as `Craft` does. Rows past
+    /// [`PICK_ROWS`] are always the world's pick.
+    CraftWith {
+        craft: u16,
+        picks: Picks,
+    },
     /// Put the carried item at `item` somewhere else: into the furniture
     /// (a locker, say) covering a tile within [`REACH`] (D57), or into
     /// another of your pockets (D62).
@@ -131,6 +139,14 @@ pub enum Command {
         at: Pos,
     },
 }
+
+/// How many rows of a craft's ingredients can be chosen (D84): as many as
+/// the shipped craft with the most has.
+pub const PICK_ROWS: usize = 4;
+
+/// What to make a craft from, a row at a time: see [`Command::CraftWith`].
+/// A fixed-size array, so a `Command` stays small and can be copied.
+pub type Picks = [Option<ItemRef>; PICK_ROWS];
 
 /// Putting on or taking off clothes (and packs): one thing per slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -870,7 +886,7 @@ impl World {
             Command::Move(dir) => self.walk(dir),
             Command::Climb(way) => self.climb(way),
             Command::Interact { at, action } => self.interact(at, action),
-            Command::Craft(craft) => self.craft(craft),
+            Command::Craft(craft) => self.craft(craft, &[]),
             Command::Build { construction, at } => self.build(construction, at),
             Command::Wait => {
                 let mut events = vec![Event::Waited];
@@ -895,6 +911,7 @@ impl World {
             Command::Power { item, act } => self.power(item, act),
             Command::Dress(dress) => self.dress(dress),
             Command::Take(at) => self.take(at),
+            Command::CraftWith { craft, picks } => self.craft(craft, &picks),
             // `act` sends only the commands above here.
             _ => Vec::new(),
         }
@@ -1034,6 +1051,11 @@ impl World {
     /// don't have enough of something it uses at hand (in their pockets or
     /// furniture within reach), in that order.
     pub fn craft_blocked(&self, craft: u16) -> Option<Blocked> {
+        self.craft_blocked_picked(craft, &[])
+    }
+
+    /// The same, making it from `picks` (see [`Command::CraftWith`]).
+    pub fn craft_blocked_picked(&self, craft: u16, picks: &[Option<ItemRef>]) -> Option<Blocked> {
         let Some(craft) = self.content.crafts().get(usize::from(craft)) else {
             return Some(Blocked::NotPossible);
         };
@@ -1041,7 +1063,21 @@ impl World {
             return Some(Blocked::NotKnown);
         }
         interact::short_of(self, &craft.needs, self.craft_seconds(craft))
-            .or_else(|| self.ingredients(&craft.uses).err())
+            .or_else(|| self.ingredients_picked(&craft.uses, picks).err())
+    }
+
+    /// What could make each row of what craft number `craft` uses (D84):
+    /// every different kind and material of item at hand that there's
+    /// enough of to fill that row by itself, with how many there are. A
+    /// row with two or more is a choice to offer. Empty for no such craft.
+    pub fn craft_choices(&self, craft: u16) -> Vec<Vec<(ItemRef, u32)>> {
+        let Some(craft) = self.content.crafts().get(usize::from(craft)) else {
+            return Vec::new();
+        };
+        let stock = self.stock();
+        let rows = craft.uses.iter();
+        rows.map(|used| ingredients::varieties(&self.content, used, &stock))
+            .collect()
     }
 
     /// The furniture within reach that speeds crafts up the most, if any
@@ -1073,8 +1109,8 @@ impl World {
     /// Makes something by craft number `number`, if nothing blocks it: the
     /// craft's time passes, its items are used up, and what it makes goes
     /// into your pockets, or falls at your feet if there's no room.
-    fn craft(&mut self, number: u16) -> Vec<Event> {
-        if let Some(blocked) = self.craft_blocked(number) {
+    fn craft(&mut self, number: u16, picks: &[Option<ItemRef>]) -> Vec<Event> {
+        if let Some(blocked) = self.craft_blocked_picked(number, picks) {
             return vec![Event::CannotCraft {
                 craft: number,
                 blocked,
@@ -1083,7 +1119,9 @@ impl World {
         let craft = self.content.crafts()[usize::from(number)].clone();
         // Worked out before time passes: the workbench is beside you now.
         let seconds = self.craft_seconds(&craft);
-        let ingredients = self.ingredients(&craft.uses).expect("craft was checked");
+        let ingredients = self
+            .ingredients_picked(&craft.uses, picks)
+            .expect("craft was checked");
         let mut events = Vec::new();
         self.pass_time(u64::from(seconds), &mut events);
         if !self.is_conscious() {
@@ -1337,9 +1375,25 @@ impl World {
     /// Resolve the ingredients before work begins, while the same lockers
     /// that were available in the preview are still within reach.
     pub(crate) fn ingredients(&self, uses: &[Use]) -> Result<Vec<(Stock, usize)>, Blocked> {
+        self.ingredients_picked(uses, &[])
+    }
+
+    /// The same, using for each row of `uses` only items just like its
+    /// pick, where it has one (D84).
+    fn ingredients_picked(
+        &self,
+        uses: &[Use],
+        picks: &[Option<ItemRef>],
+    ) -> Result<Vec<(Stock, usize)>, Blocked> {
         if uses.is_empty() {
             return Ok(Vec::new());
         }
+        ingredients::plan(&self.content, uses, picks, &self.stock())
+    }
+
+    /// Every item at hand, as the ingredients planner sees it: in your
+    /// pockets, then in each piece of furniture within reach.
+    fn stock(&self) -> Vec<Stock> {
         let mut stock: Vec<_> = self
             .carried()
             .into_iter()
@@ -1355,7 +1409,7 @@ impl World {
                 item: item.id(),
             }));
         }
-        ingredients::plan(&self.content, uses, &stock)
+        stock
     }
 
     /// Consume the reserved kinds and materials from their original sources.
@@ -5656,6 +5710,76 @@ mod tests {
         // More of a kind you've had before teaches nothing new.
         world.worn[0].pockets[1].push(scrap);
         assert_eq!(inspired(&world.apply(Command::Wait)), []);
+    }
+
+    /// The repair world with two steel scraps (material 0) and `alloy`
+    /// hard-alloy ones (material 1) in your pocket, steel first.
+    fn mixed_scrap(alloy: usize) -> World {
+        let mut world = repair_world(0);
+        for material in [0, 0].into_iter().chain(std::iter::repeat_n(1, alloy)) {
+            let scrap = Item::new(SCRAP, material, world.item_types());
+            world.worn[0].pockets[0].push(scrap);
+        }
+        world.remember_carried();
+        world
+    }
+
+    const STEEL_SCRAP: ItemRef = ItemRef {
+        kind: SCRAP,
+        material: 0,
+    };
+    const ALLOY_SCRAP: ItemRef = ItemRef {
+        kind: SCRAP,
+        material: 1,
+    };
+
+    #[test]
+    fn with_enough_of_two_kinds_of_scrap_both_are_choices() {
+        let world = mixed_scrap(3);
+        assert_eq!(
+            world.craft_choices(CRAFT_CUTTER),
+            [vec![(STEEL_SCRAP, 2), (ALLOY_SCRAP, 3)]]
+        );
+        // With only one hard-alloy scrap, steel is the only way to fill
+        // a row of two: no choice.
+        let world = mixed_scrap(1);
+        assert_eq!(world.craft_choices(CRAFT_CUTTER), [vec![(STEEL_SCRAP, 2)]]);
+        assert!(world.craft_choices(99).is_empty());
+    }
+
+    #[test]
+    fn crafting_with_a_pick_uses_only_that_kind_and_material() {
+        // Left to itself, the world takes the last scraps put away: alloy.
+        let mut world = mixed_scrap(2);
+        let mut picks = [None; PICK_ROWS];
+        picks[0] = Some(STEEL_SCRAP);
+        let events = world.apply(Command::CraftWith {
+            craft: CRAFT_CUTTER,
+            picks,
+        });
+        let steel_cutter = ItemRef {
+            kind: CUTTER,
+            material: 0,
+        };
+        assert!(events.contains(&Event::Crafted {
+            craft: CRAFT_CUTTER,
+            item: steel_cutter
+        }));
+        assert_eq!(world.carried_count(SCRAP), 2, "the alloy is left");
+        // Picking what isn't at hand is refused, at no cost.
+        let seconds = world.seconds();
+        let events = world.apply(Command::CraftWith {
+            craft: CRAFT_CUTTER,
+            picks,
+        });
+        assert!(matches!(
+            events[..],
+            [Event::CannotCraft {
+                blocked: Blocked::Missing { have: 0, .. },
+                ..
+            }]
+        ));
+        assert_eq!(world.seconds(), seconds);
     }
 
     #[test]

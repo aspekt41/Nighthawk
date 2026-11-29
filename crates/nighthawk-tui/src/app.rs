@@ -11,6 +11,7 @@ use nighthawk_sim::{
 };
 use ratatui::crossterm::event::KeyEvent;
 
+use crate::choose::{self, Choosing, Next};
 use crate::haul::{self, HaulView, Side};
 use crate::help::{self, HelpContext, HelpView};
 use crate::keys::{
@@ -92,6 +93,9 @@ pub struct App {
     pub hauling: Option<HaulView>,
     /// Whether the character screen is open (`@`, decision D83).
     pub character: bool,
+    /// While the crafting screen asks what to make something from (D84),
+    /// the question.
+    pub choosing: Option<Choosing>,
     /// While you're blacked out, which option of the box is highlighted
     /// (see [`ui::blackout_options`]).
     pub blackout: usize,
@@ -127,6 +131,7 @@ impl App {
             wearing: None,
             hauling: None,
             character: false,
+            choosing: None,
             blackout: 0,
             help: None,
         };
@@ -503,6 +508,10 @@ impl App {
     /// closes the screen. The screen stays open after making something, so
     /// you can make another.
     fn on_crafting(&mut self, action: ListAction) {
+        if let Some(choosing) = self.choosing {
+            self.on_choosing(choosing, action);
+            return;
+        }
         let (Screen::Playing(world), Some(selected)) = (&self.screen, self.crafting) else {
             return;
         };
@@ -513,9 +522,48 @@ impl App {
             ListAction::Up => self.crafting = Some(selected.saturating_sub(1)),
             ListAction::Down => self.crafting = Some((selected + 1).min(last)),
             ListAction::Choose => match known.get(selected) {
-                Some(&craft) => self.apply(Command::Craft(craft)),
+                Some(&craft) => {
+                    let next = choose::start(world, craft);
+                    self.on_next(next);
+                }
                 None => self.push_log("You don't know how to make anything yet.".into()),
             },
+        }
+    }
+
+    /// A key while the crafting screen asks what to make something from
+    /// (decision D84): choose an answer, go back to the list, or answer.
+    fn on_choosing(&mut self, choosing: Choosing, action: ListAction) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let last = choose::options(world, choosing).len().saturating_sub(1);
+        let at = |selected| {
+            Some(Choosing {
+                selected,
+                ..choosing
+            })
+        };
+        match action {
+            ListAction::Close => self.choosing = None,
+            ListAction::Up => self.choosing = at(choosing.selected.saturating_sub(1)),
+            ListAction::Down => self.choosing = at((choosing.selected + 1).min(last)),
+            ListAction::Choose => {
+                let next = choose::answer(world, choosing);
+                self.on_next(next);
+            }
+        }
+    }
+
+    /// Asks the next question about what to make something from, or makes
+    /// it, back on the crafting list.
+    fn on_next(&mut self, next: Next) {
+        match next {
+            Next::Ask(choosing) => self.choosing = Some(choosing),
+            Next::Make(command) => {
+                self.choosing = None;
+                self.apply(command);
+            }
         }
     }
 
@@ -907,6 +955,7 @@ impl App {
             self.wearing = None;
             self.hauling = None;
             self.character = false;
+            self.choosing = None;
             self.cursor = None;
             self.asking_direction = None;
             self.blackout = 0;
@@ -2436,5 +2485,52 @@ mod tests {
         app.character = true;
         app.close_screens_if_blacked_out();
         assert!(!app.character, "blacking out closes it");
+    }
+
+    // --- Choosing what to make something from (D84) -------------------
+
+    #[test]
+    fn making_a_shiv_with_several_scraps_at_hand_asks_which_to_use() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter, Esc};
+        let (mut app, _dir) = new_app(Some(1));
+        let world = crate::choose::tests::mixed_world();
+        let shiv = crate::choose::tests::craft(&world, "shiv");
+        let line = world
+            .known_crafts()
+            .iter()
+            .position(|&c| c == shiv)
+            .unwrap();
+        app.screen = Screen::Playing(Box::new(world));
+        app.crafting = Some(line);
+        let before = world_seconds(&app);
+        press_codes(&mut app, &[Enter]);
+        assert_eq!(app.choosing.map(|c| c.craft), Some(shiv));
+        assert_eq!(world_seconds(&app), before, "asking takes no time");
+        // Past the last answer, then back to the list.
+        press_codes(&mut app, &[Char('j'), Char('j'), Char('j'), Char('k')]);
+        assert_eq!(app.choosing.unwrap().selected, 1);
+        press_codes(&mut app, &[Esc]);
+        assert_eq!((app.choosing, app.crafting), (None, Some(line)));
+        // Ask again and choose the glass.
+        press_codes(&mut app, &[Enter, Char('j'), Char('j'), Enter]);
+        assert_eq!(app.choosing, None);
+        assert!(
+            app.log.contains(&"You make a shiv (Glass).".to_string()),
+            "{:?}",
+            app.log
+        );
+        let (mut app, _dir) = airless(false);
+        app.choosing = Some(crate::choose::Choosing {
+            craft: 0,
+            row: 0,
+            picks: [None; nighthawk_sim::PICK_ROWS],
+            selected: 0,
+        });
+        app.close_screens_if_blacked_out();
+        assert_eq!(app.choosing, None, "blacking out closes the question");
+    }
+
+    fn world_seconds(app: &App) -> u64 {
+        world(app).seconds()
     }
 }
