@@ -2236,10 +2236,10 @@ mod tests {
     #[test]
     fn b_lists_what_you_can_build_and_enter_then_a_direction_builds_it() {
         let (mut app, _dir) = in_a_workshop(r#"{ "item": "wrench" },"#);
+        // Plates and fasteners teach several things to build, now the wall
+        // light among them.
         assert!(
-            app.log
-                .iter()
-                .any(|l| l.ends_with("something to build. Press B.")),
+            app.log.iter().any(|l| l.ends_with("to build. Press B.")),
             "{:?}",
             app.log
         );

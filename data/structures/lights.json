@@ -9,6 +9,17 @@
       "material": "steel",
       "colour": "yellow",
       "light": 10
+    },
+    {
+      "id": "wall_light",
+      "name": "wall light",
+      "description": "A salvaged lens over a lamp you soldered into the bulkhead yourself. It throws a clean white light while it has power.",
+      "unpowered_description": "A lamp you soldered into the bulkhead. It's dark: no power reaches it. Run cable through this wall to a powered network (the power overlay, P, shows the runs).",
+      "glyph": "¤",
+      "material": "steel",
+      "colour": "white",
+      "light": 6,
+      "draws_w": 10
     }
   ]
 }

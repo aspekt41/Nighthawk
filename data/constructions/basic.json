@@ -138,6 +138,18 @@
         { "item": "fasteners", "count": 4 }
       ],
       "needs": { "WRENCH": 1, "SOLDER": 1 }
+    },
+    {
+      "id": "wall_light",
+      "structure": "wall_light",
+      "on": ["bulkhead"],
+      "seconds": 600,
+      "uses": [
+        { "item": "glass_lens", "count": 1 },
+        { "item": "wire", "count": 2 },
+        { "item": "fasteners", "count": 2 }
+      ],
+      "needs": { "SCREW": 1, "SOLDER": 1 }
     }
   ]
 }

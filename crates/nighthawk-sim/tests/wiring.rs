@@ -148,3 +148,66 @@ fn cable_laid_through_a_wall_joins_the_light_and_taking_it_up_gives_it_back() {
     assert_eq!(world.map().cable_at(gap), None);
     assert!(events.iter().any(|e| matches!(e, Event::Fell(_))));
 }
+
+/// A dark room with a running generator `G` in its top wall and cable
+/// run along that wall, and at the player's feet what a wall light takes:
+/// a soldering iron, a screwdriver, a glass lens, two lengths of wire and
+/// two fasteners, picked up.
+///
+/// ```text
+/// #G###
+/// #.@.#
+/// #####
+/// ```
+fn dark_room() -> World {
+    let rows = ["#G###", "#.@.#", "#####"];
+    let json = format!(
+        r##"{{ "id": "d", "name": "D", "player_wears": [ {{ "item": "jumpsuit" }} ],
+             "legend": {{ "#": "bulkhead", ".": "deck_plating", "G": "emergency_generator",
+                          "@": {{ "structure": "deck_plating", "items": [
+                              {{ "item": "soldering_iron", "charge_percent": 50 }},
+                              {{ "item": "screwdriver" }},
+                              {{ "item": "glass_lens" }},
+                              {{ "item": "wire", "count": 2 }},
+                              {{ "item": "fasteners", "count": 2 }} ] }} }},
+             "wiring_legend": {{ "=": "cable" }},
+             "decks": [ {{ "rows": {rows:?}, "wiring": [" ===", ""] }} ] }}"##
+    );
+    let mut world = World::new(common::parse(&json), 1);
+    let here = world.player();
+    let pick_up = action(&world, "pick_up");
+    world.apply(Command::Interact {
+        at: here,
+        action: pick_up,
+    });
+    world
+}
+
+#[test]
+fn a_wall_light_built_into_a_wired_bulkhead_lights_up_and_comes_out_again() {
+    let mut world = dark_room();
+    let wall = Pos::new(2, 0, 0);
+    let light = construction(&world, "wall_light");
+    assert!(world.known_constructions().contains(&light));
+    assert_eq!(world.build_blocked_at(light, wall), None);
+    // Not on the floor: only into a bulkhead.
+    assert!(world.build_blocked_at(light, Pos::new(1, 1, 0)).is_some());
+    let events = world.apply(Command::Build {
+        construction: light,
+        at: wall,
+    });
+    assert!(events.contains(&Event::Powered { lights: 1 }), "{events:?}");
+    assert_eq!(world.structure_at(wall).unwrap().id, "wall_light");
+    assert!(!world.is_unpowered(wall));
+    assert!(!world.map().get(wall).unwrap().holds_air(), "still a wall");
+    let dismantle = action(&world, "dismantle");
+    let events = world.apply(Command::Interact {
+        at: wall,
+        action: dismantle,
+    });
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Fell(_))),
+        "{events:?}"
+    );
+    assert_eq!(world.structure_at(wall).unwrap().id, "bulkhead");
+}

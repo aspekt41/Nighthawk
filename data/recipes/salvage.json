@@ -472,6 +472,18 @@
           "count": 2
         }
       ]
+    },
+    {
+      "id": "dismantle_wall_light",
+      "action": "dismantle",
+      "from": "wall_light",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "glass_lens", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
     }
   ]
 }
