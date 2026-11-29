@@ -113,7 +113,9 @@ it into words (`text.rs`).
 `src/world/`, declared with `mod name;` at the top of `world.rs`, like
 `world/build.rs` (building), `world/grid.rs` (which machines have
 power), `world/sleep.rs` (sleep pressure and sleeping) and
-`world/haul.rs` (taking and putting down one item at a time). A child module may use its parent's private fields, so its `impl
+`world/haul.rs` (taking and putting down one item at a time) and
+`world/status.rs` (your needs against your surroundings, for the `@`
+screen). A child module may use its parent's private fields, so its `impl
 World` block works as if it were in `world.rs`. `map_file/wiring.rs` is
 the same idea for the map loader.
 
@@ -126,7 +128,7 @@ the same idea for the map loader.
 | `air.rs`, `space.rs` | Gases per tile, evening out across each connected space each second, venting through breaches; `Survey` sums up each space |
 | `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull, and added by machines (`HEAT_PER_JOULE`). Heat on board plus heat lost equals the start plus heat added, and is tested so |
 | `airlock.rs` | Breach interlocks and airlock cycling |
-| `body.rs`, `suit.rs`, `world/sleep.rs` | Breath and warmth meters; sealed suits fed from canisters; sleep pressure, tiredness and the slowdown it brings (D80) |
+| `body.rs`, `suit.rs`, `world/sleep.rs`, `world/status.rs` | Breath and warmth meters; sealed suits fed from canisters; sleep pressure, tiredness and the slowdown it brings (D80); your body's 100 W of heat into the air (D83) and the `BodyStatus` report of each need |
 | `power.rs` | Cells in joules, tools and lamps drawing watts, chargers |
 | `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority, and each powered machine's waste heat and scrubbing (D76–D79). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
@@ -153,6 +155,7 @@ plays exactly the same game.
 | `ui.rs` | Drawing: the map with overlays, the sidebar, the log, and each screen that takes the map's place. A `View` struct carries what's open |
 | `text.rs` | Every word the player reads: log lines for events, and the reasons for `Blocked` |
 | `help.rs` | The `?` screen, built from the key tables and the content |
+| `character.rs` | The character screen (`@`, D83): each need beside what's around you, worded from `World::body_status` |
 | `haul.rs` | The move-items screen (`/`, D81): what's around you beside your pockets, drawn and moved a stack at a time |
 | `title.rs`, `args.rs` | The title menu; `--seed` and other options |
 

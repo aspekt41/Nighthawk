@@ -329,7 +329,9 @@ precise error and exits with code 1 before entering raw mode.
   50 W at priority 4 with a 25 °C thermostat and a `"scrubber"` drawing
   30 W at priority 7 that scrubs 4 Pa of CO₂ a second (D79). Waste heat
   and breathing change the air and heat, so `Map::heat_added` and
-  `Map::converted` keep the conservation tests balanced. Test rooms are dark
+  `Map::converted` keep the conservation tests balanced. Your body adds
+  100 W to the air of your tile every second (D83, `body::BODY_HEAT_W`),
+  so a small test room warms while you wait in it. Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
   `crates/nighthawk-sim/tests/common/mod.rs`, which loads the real `data/`;

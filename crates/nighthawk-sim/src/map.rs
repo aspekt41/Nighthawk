@@ -333,7 +333,7 @@ impl Map {
     }
 
     /// Heat machines have put into the air so far, as their waste heat
-    /// (D79).
+    /// (D79), and your body has, as you live (D83).
     pub fn heat_added(&self) -> u64 {
         self.heat_added
     }

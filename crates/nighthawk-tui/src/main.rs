@@ -32,6 +32,7 @@ use saves::SaveSlot;
 
 mod app;
 mod args;
+mod character;
 mod content;
 mod haul;
 mod help;

@@ -54,8 +54,8 @@ pub use action::{Action, ActionError, Effect};
 pub use air::{Gas, Mix, TILE_VOLUME_CM3, VENT_SPEED_CM_PER_S, vent_ppm, vented_amount};
 pub use airlock::cycles_first;
 pub use body::{
-    BREATH_FULL, BreathLevel, COMFORT_MK, Cause, HOUR_AWAKE, MOST_PRESSURE, SAFE_O2_PA, Tiredness,
-    VACUUM_FEELS_LIKE_MK, WARMTH_FULL, WarmthLevel, slowdown_percent,
+    BODY_HEAT_W, BREATH_FULL, BreathLevel, COMFORT_MK, Cause, HOUR_AWAKE, MOST_PRESSURE,
+    SAFE_O2_PA, Tiredness, VACUUM_FEELS_LIKE_MK, WARMTH_FULL, WarmthLevel, slowdown_percent,
 };
 pub use calendar::{DateTime, SHIP_START};
 pub use construction::{Builds, Construction, ConstructionError};
@@ -89,8 +89,8 @@ pub use structure::{Structure, StructureError};
 pub use suit::{CanisterType, MAX_CANISTER_ML, SuitAir, SuitAirLevel};
 pub use wiring::{CableError, CableType, NO_NETWORK};
 pub use world::{
-    Budget, CLIMB_SECONDS, CableState, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS, Dress, Event,
-    Gear, ItemAt, Nearby, POCKET_SECONDS, PUT_ON_SECONDS, Place, PowerAct, PowerGrid, REACH,
-    RELOAD_SECONDS, STEP_SECONDS, STORE_SECONDS, SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS,
+    BodyStatus, Budget, CLIMB_SECONDS, CableState, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS,
+    Dress, Event, Gear, ItemAt, Nearby, POCKET_SECONDS, PUT_ON_SECONDS, Place, PowerAct, PowerGrid,
+    REACH, RELOAD_SECONDS, STEP_SECONDS, STORE_SECONDS, SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS,
     TAKE_SECONDS, UNLOAD_SECONDS, WAIT_SECONDS, WAKE_SECONDS, World,
 };

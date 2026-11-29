@@ -95,6 +95,8 @@ pub struct View {
     pub wearing: Option<usize>,
     /// The move-items screen, while it's open (`/`, decision D81).
     pub hauling: Option<HaulView>,
+    /// Whether the character screen is open (`@`, decision D83).
+    pub character: bool,
     /// The highlighted option of the box shown while blacked out.
     pub blackout: usize,
     /// The help screen, while it's open (`?`): it's shown over any of the
@@ -115,6 +117,7 @@ pub fn render(app: &App, frame: &mut Frame) {
         building: app.building,
         wearing: app.wearing,
         hauling: app.hauling,
+        character: app.character,
         blackout: app.blackout,
         help: app.help,
     };
@@ -739,7 +742,7 @@ fn suit_line(world: &World) -> Line<'static> {
 
 /// How much sleep you have left in you (D80): full when rested, empty at
 /// 48 hours awake, when everything takes twice as long.
-fn energy_line(world: &World) -> Line<'static> {
+pub(crate) fn energy_line(world: &World) -> Line<'static> {
     let spent = 48 * HOUR_AWAKE;
     let left = spent - world.sleep_pressure().min(spent);
     // Hours awake fit easily in a u32 once divided down to minutes.
@@ -747,7 +750,7 @@ fn energy_line(world: &World) -> Line<'static> {
     meter_line("Energy", minutes(left), minutes(spent))
 }
 
-fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
+pub(crate) fn meter_line(label: &str, value: u32, full: u32) -> Line<'static> {
     let (percent, blocks, colour) = gauge(value, full);
     Line::styled(
         format!("{label} {percent:>3}% {blocks}"),
@@ -783,7 +786,7 @@ fn temperature_line(mk: Option<u32>) -> Line<'static> {
 }
 
 /// A temperature in mK as °C with one decimal place: 253_150 → "-20.0 °C".
-fn celsius(mk: u32) -> String {
+pub(crate) fn celsius(mk: u32) -> String {
     let tenths = mk_to_tenths_celsius(mk);
     let sign = if tenths < 0 { "-" } else { "" };
     let tenths = tenths.unsigned_abs();
@@ -1253,6 +1256,8 @@ fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> 
         building_panel(world, selected, area)
     } else if let Some(selected) = view.wearing {
         wear_panel(world, selected)
+    } else if view.character {
+        crate::character::panel(world)
     } else {
         return false;
     };
@@ -2698,6 +2703,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -2745,6 +2751,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         }
@@ -2991,6 +2998,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -3267,6 +3275,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -3533,6 +3542,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -3925,6 +3935,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -4006,6 +4017,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout,
             help: None,
         };
@@ -4037,6 +4049,7 @@ mod tests {
             building: None,
             wearing: Some(0),
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -4077,6 +4090,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -4106,6 +4120,7 @@ mod tests {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };

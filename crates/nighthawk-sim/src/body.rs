@@ -26,6 +26,11 @@ pub const SAFE_O2_PA: u32 = 14_000;
 pub const BREATHS_OUT_IN: u64 = 2;
 /// See [`BREATHS_OUT_IN`].
 pub const BREATH_CYCLE_S: u64 = 3;
+/// The heat your body gives off, in watts: about what a person at rest
+/// does (D83). It goes into the air of your tile every second, so a
+/// small sealed room you are in slowly warms. Flat for now; it could
+/// rise with work and fall in sleep later.
+pub const BODY_HEAT_W: u64 = 100;
 /// How fast breath runs down: each second it falls by the oxygen shortfall
 /// (Pa) divided by this. In vacuum that's 28 a second, so a full meter
 /// lasts about 36 seconds; in thin air it lasts minutes.
@@ -179,6 +184,15 @@ pub fn tiredness(pressure: u64) -> Tiredness {
         .rev()
         .find(|&&(hours, _, _)| pressure >= hours * HOUR_AWAKE);
     reached.map_or(Tiredness::Rested, |&(_, level, _)| level)
+}
+
+/// The next level of tiredness past `pressure`, and the sleep pressure
+/// it starts at, or `None` once you're spent.
+pub fn next_tiredness(pressure: u64) -> Option<(Tiredness, u64)> {
+    let ahead = TIREDNESS
+        .iter()
+        .find(|&&(hours, _, _)| pressure < hours * HOUR_AWAKE);
+    ahead.map(|&(hours, level, _)| (level, hours * HOUR_AWAKE))
 }
 
 /// How much longer actions take at `pressure` sleep pressure, as a

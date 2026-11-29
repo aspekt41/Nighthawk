@@ -102,13 +102,17 @@ fn a_space_heater_warms_a_room_and_cuts_out_at_twenty_degrees() {
     let warmer = world.map().temperature(heater).unwrap();
     assert!(warmer > start + 5_000, "a minute: {start} to {warmer} mK");
     assert!(world.map().heat_added() > 0);
-    // Left on, it holds the room near its thermostat.
+    // Left on, it cuts out at its thermostat. In a room this small your
+    // own body heat (100 W, D83) then warms it further by itself.
     for _ in 0..240 {
         world.apply(Command::Wait);
     }
     let held = world.map().temperature(heater).unwrap();
     let twenty = nighthawk_sim::celsius_to_mk(20);
-    assert!(held.abs_diff(twenty) < 2_000, "{held} mK");
+    assert!(held > twenty, "{held} mK");
+    let grid = world.power_grid();
+    let budget = world.network_budget(&grid, Pos::new(1, 0, 0)).unwrap();
+    assert_eq!(budget.used_w, 15, "only the light: the heater idles");
 }
 
 #[test]

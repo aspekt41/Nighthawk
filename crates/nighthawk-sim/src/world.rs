@@ -6,8 +6,10 @@ mod build;
 mod grid;
 mod haul;
 mod sleep;
+mod status;
 
 pub use haul::Nearby;
+pub use status::BodyStatus;
 
 pub use grid::{Budget, CableState, PowerGrid};
 
@@ -2051,6 +2053,9 @@ impl World {
             }
             self.breathe(events);
             self.keep_warm(events);
+            // A resting body gives off about 100 W, which warms the air
+            // around you like a small heater (D83). Out cold, you still do.
+            self.map.add_heat(self.player, body::BODY_HEAT_W);
             self.run_power(events);
             self.run_grid();
             self.tire(events);
@@ -2147,18 +2152,24 @@ impl World {
             return;
         }
         let before = self.warmth;
-        let air_mk = self.map.temperature(self.player);
-        // Beside your stasis chamber, its heater keeps you warm enough.
-        let air_mk = if self.beside_lifepod() {
-            Some(air_mk.map_or(body::COMFORT_MK, |mk| mk.max(body::COMFORT_MK)))
-        } else {
-            air_mk
-        };
-        self.warmth = body::warmth_after(before, air_mk);
+        self.warmth = body::warmth_after(before, Some(self.feels_like_mk()));
         let levels = body::warmth_levels(before, self.warmth);
         events.extend(levels.into_iter().map(Event::Warmth));
         if self.warmth == 0 {
             events.push(Event::BlackedOut(Cause::Cold));
+        }
+    }
+
+    /// The temperature your body feels, in mK: the air on your tile, or
+    /// what vacuum feels like where there's none. Beside your stasis
+    /// chamber, its heater keeps you warm enough.
+    fn feels_like_mk(&self) -> u32 {
+        let air = self.map.temperature(self.player);
+        let air = air.unwrap_or(body::VACUUM_FEELS_LIKE_MK);
+        if self.beside_lifepod() {
+            air.max(body::COMFORT_MK)
+        } else {
+            air
         }
     }
 
@@ -3176,6 +3187,16 @@ mod tests {
     }
 
     #[test]
+    fn your_body_warms_the_air_on_your_tile_by_a_hundred_watts() {
+        let mut world = test_world();
+        let before = world.map.temperature(world.player).unwrap();
+        world.apply(Command::Wait);
+        let joules = WAIT_SECONDS * body::BODY_HEAT_W;
+        assert_eq!(world.map.heat_added(), joules * crate::heat::HEAT_PER_JOULE);
+        assert!(world.map.temperature(world.player).unwrap() > before);
+    }
+
+    #[test]
     fn bitter_cold_chills_you_then_knocks_you_out() {
         let mut world = world_at(-80);
         let mut events = Vec::new();
@@ -3197,9 +3218,10 @@ mod tests {
         );
         assert_eq!(world.blackout_cause(), Some(Cause::Cold));
         assert_eq!(world.breath(), BREATH_FULL, "the air was fine");
-        // About 20 minutes at -80 °C (the room's hull makes it colder still).
+        // About 20 minutes at -80 °C (the room's hull makes it colder
+        // still, and your own body heat warms it a little, D83).
         assert!(
-            (900..=1300).contains(&world.seconds()),
+            (900..=1500).contains(&world.seconds()),
             "{} s",
             world.seconds()
         );

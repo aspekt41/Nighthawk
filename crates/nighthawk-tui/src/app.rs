@@ -90,6 +90,8 @@ pub struct App {
     /// While the move-items screen is open (`/`, decision D81), which
     /// side has the keys and what's highlighted on each.
     pub hauling: Option<HaulView>,
+    /// Whether the character screen is open (`@`, decision D83).
+    pub character: bool,
     /// While you're blacked out, which option of the box is highlighted
     /// (see [`ui::blackout_options`]).
     pub blackout: usize,
@@ -124,6 +126,7 @@ impl App {
             building: None,
             wearing: None,
             hauling: None,
+            character: false,
             blackout: 0,
             help: None,
         };
@@ -165,6 +168,7 @@ impl App {
             || self.on_question_key(key)
             || self.on_help_key(key)
             || self.on_haul_key(key)
+            || self.on_character_key(key)
             || self.on_list_screen_key(key)
             || self.on_cursor_key(key)
     }
@@ -192,6 +196,8 @@ impl App {
         let cursor = self.cursor.map(|c| c.mode);
         if self.hauling.is_some() {
             HelpContext::Hauling
+        } else if self.character {
+            HelpContext::Character
         } else if self.inventory.is_some() {
             HelpContext::Inventory
         } else if self.crafting.is_some() {
@@ -250,6 +256,18 @@ impl App {
             return false;
         };
         self.answer_direction(key, asking);
+        true
+    }
+
+    /// A key for the character screen, if it's open: only closing it does
+    /// anything. Returns whether it took the key.
+    fn on_character_key(&mut self, key: KeyEvent) -> bool {
+        if !self.character {
+            return false;
+        }
+        if keys::character_action(key).is_some() {
+            self.character = false;
+        }
         true
     }
 
@@ -413,6 +431,7 @@ impl App {
             | GameAction::Crafting
             | GameAction::Building
             | GameAction::Haul
+            | GameAction::Character
             | GameAction::Wear => self.change_view(action),
             GameAction::BeginShortcut(action) => {
                 let name = match &self.screen {
@@ -445,6 +464,7 @@ impl App {
             GameAction::Crafting => self.crafting = Some(0),
             GameAction::Building => self.building = Some(0),
             GameAction::Haul => self.hauling = Some(HaulView::default()),
+            GameAction::Character => self.character = true,
             _ => self.wearing = Some(0),
         }
     }
@@ -886,6 +906,7 @@ impl App {
             self.building = None;
             self.wearing = None;
             self.hauling = None;
+            self.character = false;
             self.cursor = None;
             self.asking_direction = None;
             self.blackout = 0;
@@ -2393,5 +2414,27 @@ mod tests {
         assert_eq!(app.seconds(), None);
         app.on_haul(HaulView::default(), HaulAction::Close);
         assert_eq!(app.hauling, None, "no game: nothing to do");
+    }
+
+    // --- The character screen (@) -----------------------------------
+
+    #[test]
+    fn at_opens_the_character_screen_and_only_closing_keys_do_anything() {
+        use ratatui::crossterm::event::KeyCode::{Char, Esc};
+        let (mut app, _dir) = new_app(Some(7));
+        press_codes(&mut app, &[Char('@')]);
+        assert!(app.character);
+        assert_eq!(app.help_context(), HelpContext::Character);
+        press_codes(&mut app, &[Char('j'), Char('.')]);
+        assert!(app.character, "still open");
+        assert_eq!(world(&app).seconds(), 0, "no time passes");
+        press_codes(&mut app, &[Esc]);
+        assert!(!app.character);
+        press_codes(&mut app, &[Char('@'), Char('@')]);
+        assert!(!app.character, "@ closes it too");
+        let (mut app, _dir) = airless(false);
+        app.character = true;
+        app.close_screens_if_blacked_out();
+        assert!(!app.character, "blacking out closes it");
     }
 }

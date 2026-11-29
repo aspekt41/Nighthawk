@@ -62,6 +62,7 @@ pub enum HelpContext {
     Building,
     Wearing,
     Hauling,
+    Character,
 }
 
 /// What the help screen shows, while it's open.
@@ -118,6 +119,7 @@ pub fn key_lines(world: &World, context: HelpContext) -> Vec<KeyLine> {
             line(",", "move the whole stack"),
             line("Esc / q", "close"),
         ],
+        HelpContext::Character => vec![line("Esc @ q", "close")],
     };
     if matches!(context, HelpContext::Looking | HelpContext::Interacting) {
         let stop: Vec<String> = keys::CURSOR_STOP_KEYS.map(String::from).into();
@@ -176,6 +178,7 @@ fn context_title(context: HelpContext) -> &'static str {
         HelpContext::Building => "On the build screen (B):",
         HelpContext::Wearing => "On the wear screen (W):",
         HelpContext::Hauling => "Moving items (/):",
+        HelpContext::Character => "On the character screen (@):",
     }
 }
 
@@ -438,6 +441,8 @@ mod tests {
         assert!(key_lines(&world, HelpContext::Looking).contains(&stop));
         let crafting = key_lines(&world, HelpContext::Crafting);
         assert!(crafting.contains(&line("Enter", "make the highlighted craft")));
+        let you = texts(&keys_tab(&world, HelpContext::Character));
+        assert_eq!(you[0], "On the character screen (@):");
         let hauling = key_lines(&world, HelpContext::Hauling);
         assert!(hauling.contains(&line(",", "move the whole stack")));
         let tab = texts(&keys_tab(&world, HelpContext::Hauling));

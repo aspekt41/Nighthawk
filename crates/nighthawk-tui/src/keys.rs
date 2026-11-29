@@ -45,6 +45,8 @@ pub enum GameAction {
     /// Show what's around you beside what's in your pockets, to move
     /// items between them (`/`, decision D81).
     Haul,
+    /// Show how your body is doing against what's around you (`@`, D83).
+    Character,
 }
 
 /// Something the player wants on the inventory screen.
@@ -188,6 +190,12 @@ pub fn crafting_action(key: KeyEvent) -> Option<ListAction> {
 /// `q` close.
 pub fn building_action(key: KeyEvent) -> Option<ListAction> {
     list_action(key, 'B')
+}
+
+/// The action for a key pressed on the character screen (`@`): Esc, `@`
+/// or `q` close it (it has nothing to choose).
+pub fn character_action(key: KeyEvent) -> Option<ListAction> {
+    list_action(key, '@').filter(|&a| a == ListAction::Close)
 }
 
 /// The action for a key pressed on the wear screen: up and down movement
@@ -365,6 +373,11 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
     ),
     ('W', GameAction::Wear, "wear: put on and take off"),
     ('/', GameAction::Haul, "move items: pick out or put down"),
+    (
+        '@',
+        GameAction::Character,
+        "you: your needs against the air and heat",
+    ),
     (
         'a',
         GameAction::ToggleOverlay(Overlay::Air),
