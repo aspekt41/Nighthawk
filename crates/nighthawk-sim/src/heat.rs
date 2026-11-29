@@ -182,15 +182,24 @@ fn give_inflow(heat: &mut [u64], space: &[usize], before: &[u64], after: &[u64],
 /// pairs of tiles air can move between (see `Map::air_links`).
 ///
 /// Every flow is worked out from the temperatures at the start of the
-/// second, then all are applied, so the order of `links` doesn't matter.
+/// second, so the order of `links` doesn't matter.
+///
+/// Each tile's temperature is worked out once, first, rather than once
+/// for every link it's on (a division each time: the slowest arithmetic
+/// there is). The flows can then be applied as they're found, since none
+/// of them looks at the heat again.
 pub(crate) fn exchange(heat: &mut [u64], pressure: &[u64], links: &[(usize, usize)]) {
-    let flows: Vec<(usize, usize, u64)> = links
+    // `checked_div` gives `None` for vacuum (a pressure of 0).
+    let temperatures: Vec<Option<u64>> = heat
         .iter()
-        .filter_map(|&(a, b)| flow(heat, pressure, a, b))
+        .zip(pressure)
+        .map(|(&h, &pa)| h.checked_div(pa))
         .collect();
-    for (from, to, amount) in flows {
-        heat[from] -= amount;
-        heat[to] += amount;
+    for &(a, b) in links {
+        if let Some((from, to, amount)) = flow(&temperatures, pressure, a, b) {
+            heat[from] -= amount;
+            heat[to] += amount;
+        }
     }
 }
 
@@ -204,15 +213,45 @@ pub(crate) fn exchange(heat: &mut [u64], pressure: &[u64], links: &[(usize, usiz
 /// temperature, not the other way round. It is also at most the smaller
 /// pressure, so a tile can never give away more than 10% of its heat per
 /// neighbour.
-fn flow(heat: &[u64], pressure: &[u64], a: usize, b: usize) -> Option<(usize, usize, u64)> {
-    let (pa, pb) = (pressure[a], pressure[b]);
-    let (ta, tb) = (temperature(heat[a], pa)?, temperature(heat[b], pb)?);
+fn flow(
+    temperatures: &[Option<u64>],
+    pressure: &[u64],
+    a: usize,
+    b: usize,
+) -> Option<(usize, usize, u64)> {
+    let (ta, tb) = (temperatures[a]?, temperatures[b]?);
+    // The same temperature: nothing flows, so skip the arithmetic.
+    if ta == tb {
+        return None;
+    }
     let (from, to) = if ta >= tb { (a, b) } else { (b, a) };
-    let difference = u128::from(ta.abs_diff(tb));
-    let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
-    let amount = difference * capacity * u128::from(MIXING_PER_MILLE) / 1000;
-    let amount = u64::try_from(amount).expect("a flow is less than a tile's heat");
+    let amount = flow_amount(ta.abs_diff(tb), pressure[a], pressure[b]);
     (amount > 0).then_some((from, to, amount))
+}
+
+/// [`MIXING_PER_MILLE`] of a temperature `difference` times the combined
+/// heat capacity of air at `pa` and `pb` pascals, rounded down.
+///
+/// Worked in 64 bits when every step fits, which is nearly always and
+/// much quicker, and in 128 bits otherwise. Both round the same way at
+/// the same steps, so they give exactly the same answer.
+fn flow_amount(difference: u64, pa: u64, pb: u64) -> u64 {
+    // `?` inside the closure gives up (returns `None`) at the first step
+    // that would overflow.
+    let narrow = || {
+        let capacity = pa.checked_mul(pb)? / (pa + pb);
+        Some(
+            difference
+                .checked_mul(capacity)?
+                .checked_mul(MIXING_PER_MILLE)?
+                / 1000,
+        )
+    };
+    narrow().unwrap_or_else(|| {
+        let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
+        let amount = u128::from(difference) * capacity * u128::from(MIXING_PER_MILLE) / 1000;
+        u64::try_from(amount).expect("a flow is less than a tile's heat")
+    })
 }
 
 /// The heat a tile holding `heat` at `pressure` loses in one second
@@ -380,6 +419,32 @@ mod tests {
         }
         assert_eq!(celsius_of(heat[0], 1000), 19);
         assert!(celsius_of(heat[1], 10) > 15, "{}", celsius_of(heat[1], 10));
+    }
+
+    #[test]
+    fn a_flow_is_the_same_worked_in_64_or_128_bits() {
+        // Worked out the plain way, in 128 bits throughout.
+        let wide = |difference: u64, pa: u64, pb: u64| {
+            let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
+            let amount = u128::from(difference) * capacity * u128::from(MIXING_PER_MILLE);
+            u64::try_from(amount / 1000).unwrap()
+        };
+        let cases = [
+            (1, 101_325, 101_325),
+            (300_000, 101_325, 3),
+            (7, 1, 1),
+            // Pressures so high their product overflows 64 bits.
+            (5, 9_000_000_000, 9_000_000_000),
+            // A difference so big that it times the capacity does.
+            (u64::from(u32::MAX), 12_000_000_000, 12_000_000_000),
+        ];
+        for (difference, pa, pb) in cases {
+            assert_eq!(
+                flow_amount(difference, pa, pb),
+                wide(difference, pa, pb),
+                "{difference} mK between {pa} and {pb} Pa"
+            );
+        }
     }
 
     #[test]
