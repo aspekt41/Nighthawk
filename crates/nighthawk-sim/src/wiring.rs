@@ -165,6 +165,10 @@ pub(crate) struct Wiring {
     /// Whether any working structure, on a network or not, supplies
     /// power.
     pub(crate) supplies: bool,
+    /// Every tile with cable on a network, in map order: its tile, its
+    /// network, and whether its structure is one that supplies power
+    /// (working or not). What wears as power flows (D89).
+    pub(crate) cables: Vec<(usize, u32, bool)>,
 }
 
 /// A working structure on a network that supplies or draws power: its

@@ -24,6 +24,7 @@
 //! joule, so a second's flows are exact.
 
 use std::cmp::Reverse;
+use std::sync::Arc;
 
 use crate::heat::mk_to_tenths_celsius;
 use crate::pos::{Dir, Pos};
@@ -53,9 +54,15 @@ pub struct Budget {
 /// the batteries when it's needed, and never saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PowerGrid {
-    /// For each tile, in map order, its network's number, or
-    /// [`NO_NETWORK`].
-    pub(super) network: Vec<u32>,
+    /// The wiring it was worked out on: for each tile, in map order, its
+    /// network's number, or [`NO_NETWORK`], and the rest.
+    ///
+    /// An `Arc` ("atomically reference-counted") is a shared, read-only
+    /// value: cloning it copies only a pointer and adds one to a count,
+    /// and the value is freed when the last clone goes. So each second's
+    /// grid shares the map's kept wiring instead of copying the list of
+    /// every tile's network.
+    pub(super) wiring: Arc<Wiring>,
     /// For each network, by number, its budget.
     pub(super) budgets: Vec<Budget>,
     /// For each machine slot, whether the machine there has power: first
@@ -120,10 +127,10 @@ impl World {
     }
 
     /// Calls `f` with the wiring: the kept one, or one worked out now.
-    fn with_wiring<R>(&self, f: impl FnOnce(&Wiring) -> R) -> R {
+    fn with_wiring<R>(&self, f: impl FnOnce(&Arc<Wiring>) -> R) -> R {
         match self.map.wiring() {
             Some(wiring) => f(wiring),
-            None => f(&self.work_out_wiring()),
+            None => f(&Arc::new(self.work_out_wiring())),
         }
     }
 
@@ -132,12 +139,12 @@ impl World {
     pub(super) fn keep_wiring(&mut self) {
         if self.map.wiring().is_none() {
             let wiring = self.work_out_wiring();
-            self.map.keep_wiring(wiring);
+            self.map.keep_wiring(Arc::new(wiring));
         }
     }
 
     /// The power grid for this second, on `wiring`.
-    fn grid_on(&self, wiring: &Wiring) -> PowerGrid {
+    fn grid_on(&self, wiring: &Arc<Wiring>) -> PowerGrid {
         let mut members: Vec<Members> = (0..wiring.networks).map(|_| Members::default()).collect();
         for machine in &wiring.machines {
             let one = &mut members[machine.network as usize];
@@ -153,7 +160,7 @@ impl World {
         self.gather_furniture(&wiring.network, &mut members);
         let slots = self.map.tile_count() + self.furniture.pieces().len();
         let mut grid = PowerGrid {
-            network: wiring.network.clone(),
+            wiring: Arc::clone(wiring),
             budgets: Vec::new(),
             powered: vec![false; slots],
             drawing: Vec::new(),
@@ -181,6 +188,15 @@ impl World {
             networks: count.map_or(0, |&n| n as usize + 1),
             ..Wiring::default()
         };
+        let supplier = |tile: usize| {
+            let p = self.map.pos_of(tile);
+            self.structure_at(p).is_some_and(|s| s.supplies_w > 0)
+        };
+        let on_network = network
+            .iter()
+            .enumerate()
+            .filter(|&(_, &n)| n != NO_NETWORK);
+        wiring.cables = on_network.map(|(i, &n)| (i, n, supplier(i))).collect();
         for (tile, s) in working {
             wiring.supplies |= s.supplies_w > 0;
             if network[tile] != NO_NETWORK && (s.supplies_w > 0 || s.draws_w > 0) {
@@ -324,7 +340,7 @@ impl World {
 
     /// The budget of the network the cable at `p` is on, in `grid`.
     pub fn network_budget<'a>(&self, grid: &'a PowerGrid, p: Pos) -> Option<&'a Budget> {
-        let on = *grid.network.get(self.map.index_of(p)?)?;
+        let on = *grid.wiring.network.get(self.map.index_of(p)?)?;
         grid.budgets.get(on as usize)
     }
 
@@ -507,7 +523,7 @@ mod tests {
         let mut world = wired(["   ===", "", ""]);
         world.apply(Command::Wait);
         let kept = world.map.wiring().cloned().expect("kept after a command");
-        assert_eq!(kept, world.work_out_wiring());
+        assert_eq!(*kept, world.work_out_wiring());
         assert_eq!(kept.networks, 1);
         let machines: Vec<usize> = kept.machines.iter().map(|m| m.tile).collect();
         assert_eq!(machines, [3, 5], "the generator and the bulb");

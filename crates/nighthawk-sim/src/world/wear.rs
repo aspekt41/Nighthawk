@@ -14,7 +14,6 @@
 use crate::interact::{self, Blocked};
 use crate::pos::Pos;
 use crate::wear::{self, CONDITION_FULL, PERCENT, Upkeep, WARN_AT, Wears};
-use crate::wiring::NO_NETWORK;
 
 use super::{Event, PowerGrid, World};
 
@@ -180,13 +179,15 @@ impl World {
             budget.is_some_and(|b| b.used_w > 0 || b.battery_w != 0)
         };
         let mut parts = Vec::new();
-        for (i, &n) in grid.network.iter().enumerate() {
-            if n == NO_NETWORK || !flowing(n) {
+        // Only the tiles with cable on a network, which the wiring lists,
+        // not every tile on the map.
+        for &(i, n, supplier) in &grid.wiring.cables {
+            if !flowing(n) {
                 continue;
             }
             let p = self.map.pos_of(i);
             parts.push(Part::Cable(p));
-            if self.structure_at(p).is_some_and(|s| s.supplies_w > 0) {
+            if supplier {
                 parts.push(Part::Structure(p));
             }
         }

@@ -8,6 +8,8 @@ use crate::heat::{self, ROOM_TEMPERATURE_MK};
 use crate::pos::{Pos, Vertical};
 use crate::space::Survey;
 use crate::wear::CONDITION_FULL;
+use std::sync::Arc;
+
 use crate::wiring::Wiring;
 
 // The air and heat code as it was before M4.3 made it faster, for the
@@ -217,7 +219,7 @@ pub struct Map {
     /// cable does) and kept until cable, a structure, or whether one is
     /// broken changes. Not saved.
     #[serde(skip)]
-    wiring: layout::Kept<Wiring>,
+    wiring: layout::Kept<Arc<Wiring>>,
 }
 
 /// Marks a tile with no cable in [`Map`]'s list of cables.
@@ -255,12 +257,12 @@ impl Map {
 
     /// The kept wiring, if nothing it depends on has changed since it
     /// was worked out.
-    pub(crate) fn wiring(&self) -> Option<&Wiring> {
+    pub(crate) fn wiring(&self) -> Option<&Arc<Wiring>> {
         self.wiring.0.as_ref()
     }
 
     /// Keeps `wiring`, worked out from the map as it is now.
-    pub(crate) fn keep_wiring(&mut self, wiring: Wiring) {
+    pub(crate) fn keep_wiring(&mut self, wiring: Arc<Wiring>) {
         self.wiring.0 = Some(wiring);
     }
 
