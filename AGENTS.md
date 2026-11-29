@@ -119,8 +119,9 @@ M3.1 session, D75). Read this before your first edit.
   in a game, so nothing else notices.
   After touching per-second code,
   run `scripts/bench.sh` before and after: the time should not grow,
-  and the two state hashes it prints must not change. If
-  `tests/equivalence.rs` fails, the game changed: find out why.
+  and the two state hashes it prints must not change. Then run
+  `agent-tools/compare.py`. If it or `tests/equivalence.rs` fails, the
+  game changed: find out why.
 - **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
   scoping file. To add a decision, read the Decisions tab's table, then
   insert a row after the last one; to change the roadmap, replace the
@@ -202,6 +203,12 @@ Use them by default:
   matches nowhere or twice (pointing at the closest text), and writes all
   edits or none. `--all` replaces every match, for renames; a `...` line
   in OLD stands for everything between its first and last lines.
+- **Check that a change leaves the game as it was with
+  `agent-tools/compare.py`**: it plays random games (both ships, with
+  wear, saves and loads) on an older commit and on the working tree, and
+  says whether every command gave the same events, state hash and save.
+  Run it after any speed-up, refactor or tidy-up (`--base HEAD` for just
+  your uncommitted changes).
 - **Update a snapshot with `agent-tools/bless.py TEST FILE CONST`** when a
   stored copy of some output (like `EXPECTED_SAVE` in `save.rs`) should
   change on purpose: it takes the failing test's actual value and writes

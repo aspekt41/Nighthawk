@@ -306,6 +306,12 @@ biggest numbers say which part of the sim costs most; without it, each
 function's own work. `CARGO_PROFILE_RELEASE_DEBUG=true` adds the debug
 symbols that let it name functions and lines, without changing the code.
 
+To check a speed-up didn't change the game, beyond the two hashes above,
+play random games on the old and new code side by side with
+`agent-tools/compare.py` (see `agent-tools/tool-descriptions.md`): it
+builds an older commit beside the working tree and compares every
+command's events, state hash and save.
+
 ## 11. All checks at once
 
 ```sh

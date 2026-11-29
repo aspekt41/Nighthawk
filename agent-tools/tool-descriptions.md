@@ -140,3 +140,43 @@ agent-tools/play.py --no-seed n                    # start on the title menu, pr
 
 Use it whenever you need to see the game, instead of hand-written tmux
 commands.
+
+## `compare.py`: does an older sim play the same random games?
+
+Plays random games on an older commit and on the working tree, and says
+whether they played exactly the same, command by command (D90). Use it
+whenever a change should leave the game as it was: a speed-up, a
+refactor, tidying up. The tests check scripted games; this checks
+hundreds of random ones in a minute.
+
+```sh
+agent-tools/compare.py                             # against where this branch left master
+agent-tools/compare.py --base 352f537              # against any commit, tag or branch
+agent-tools/compare.py --base HEAD                 # just your uncommitted changes
+agent-tools/compare.py --runs 10 --commands 1000   # more and longer games
+agent-tools/compare.py --ships bench --modes wear,bare --debug
+```
+
+- The games come from `crates/nighthawk-sim/examples/fuzz_play.rs`:
+  walking, waiting, any action the interact menu allows, building,
+  crafting, climbing, sleeping, and saving and loading (sometimes moving
+  the player through the save), on the benchmark ship (`bench`) and
+  today's ship (`today`). Modes: `kit` (a pile of tools and parts at the
+  start), `wear` (every condition at random, so things break and are
+  mended), `bare` (the real start, no kit), or `wear+bare`.
+- After every command both versions print the clock and hashes of the
+  events, the state and the whole save. The first line that differs is
+  shown from both sides. A crash on either side, or a `STALE` line (what
+  the map keeps has gone out of date, from `World::check_kept`), fails
+  too.
+- The base is checked out as a git worktree in `target/compare/base` and
+  kept there with its build, so the next run rebuilds only what changed.
+  The harness is copied in from the working tree, without its lines
+  marked `[new only]` (for bases from before `check_kept`). If the sim's
+  public API has changed since the base, the base won't build: compare
+  with a newer one, or make the harness work with both.
+- Release builds by default; `--debug` is slower but catches arithmetic
+  overflow. Games run several at a time (`--jobs`, default all cores).
+- Exit status 0 if every game matched, 1 if any didn't, 2 if it couldn't
+  build. A difference means the game changed: if you didn't mean it to,
+  find out why before going on.

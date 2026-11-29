@@ -16,6 +16,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import bless
+import compare
 import play
 import replace
 import show
@@ -530,3 +531,60 @@ class PlayInTmuxTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareTests(unittest.TestCase):
+    def test_lines_marked_new_only_are_taken_out_for_an_old_base(self):
+        text = "fn a() {}\n    let x = y(); // [new only]\nfn b() {}\n"
+        self.assertEqual(compare.strip_new_only(text), "fn a() {}\nfn b() {}\n")
+        self.assertEqual(compare.strip_new_only("same\n"), "same\n")
+
+    def test_the_harness_marks_its_check_kept_line_new_only(self):
+        harness = (Path(__file__).parent.parent / compare.HARNESS[0]).read_text()
+        marked = [line for line in harness.splitlines() if compare.NEW_ONLY in line]
+        self.assertEqual(len(marked), 1)
+        self.assertIn("check_kept", marked[0])
+
+    def test_the_first_difference_names_its_line_and_both_sides(self):
+        self.assertIsNone(compare.first_difference("a\nb\n", "a\nb\n"))
+        self.assertEqual(compare.first_difference("a\nb\nc", "a\nx\nc"), (2, "b", "x"))
+        self.assertEqual(compare.first_difference("a\nb", "a"), (2, "b", None))
+        self.assertEqual(compare.first_difference("", "a"), (1, None, "a"))
+
+    def test_notable_events_are_counted_and_the_rest_left_out(self):
+        out = "1 Wait [BrokeDown {..}]\n2 reloaded\n3 [Powered { lights: 1 }, BrokeDown]"
+        self.assertEqual(compare.tally(out), {"BrokeDown": 2, "Powered": 1, "reloaded": 1})
+
+    def test_the_plan_covers_every_ship_mode_and_seed(self):
+        games = compare.plan(["bench", "today"], ["kit", "wear+bare"], 2, 5)
+        self.assertEqual(len(games), 8)
+        self.assertIn(("bench", 6, []), games)
+        self.assertIn(("today", 5, ["wear", "bare"]), games)
+
+    def test_a_game_passes_only_if_both_sides_match_and_nothing_is_stale(self):
+        game = ("bench", 1, ["wear"])
+        ok, line = compare.judge(game, (0, "a\nb\n", ""), (0, "a\nb\n", ""))
+        self.assertTrue(ok)
+        self.assertIn("same bench seed 1 wear", line)
+        ok, line = compare.judge(game, (0, "a\nb\n", ""), (0, "a\nc\n", ""))
+        self.assertFalse(ok)
+        self.assertIn("DIFF bench seed 1 wear at line 2", line)
+        ok, line = compare.judge(game, (0, "x\n", ""), (0, "STALE at step 0: oops\n", ""))
+        self.assertFalse(ok)
+        self.assertIn("line 1", line, "the outputs differ, which is said first")
+        stale = "1 Wait\nSTALE at step 1: the kept layout\n"
+        ok, line = compare.judge(game, (0, stale, ""), (0, stale, ""))
+        self.assertEqual((ok, line), (False, "STALE bench seed 1 wear: STALE at step 1: the kept layout"))
+        ok, line = compare.judge(game, (0, "", ""), (101, "", "thread panicked"))
+        self.assertFalse(ok)
+        self.assertIn("CRASH", line)
+        self.assertIn("new exited 101: thread panicked", line)
+
+    def test_unknown_ships_or_modes_are_usage_errors(self):
+        for argv in (["--ships", "moon"], ["--modes", "kit,fast"], ["--runs", "0"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                compare.parse_args(argv)
+            self.assertEqual(raised.exception.code, 2, argv)
+        args = compare.parse_args(["--ships", "today", "--modes", "wear", "--runs", "3"])
+        self.assertEqual(len(args.games), 3)
+
