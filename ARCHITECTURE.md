@@ -126,7 +126,7 @@ the same idea for the map loader.
 | Module | System |
 |---|---|
 | `pos.rs` | 3D positions (`Pos { x, y, z }`, D8) and the eight directions |
-| `map.rs` | The tile grid: each tile's structure number, material and physical properties (`Tile`), with air and heat per tile |
+| `map.rs`, `map/layout.rs` | The tile grid: each tile's structure number, material and physical properties (`Tile`), with air and heat per tile, and the layout kept between seconds (see below) |
 | `air.rs`, `space.rs` | Gases per tile, evening out across each connected space each second, venting through breaches; `Survey` sums up each space |
 | `heat.rs` | Heat per tile, moving with air and between neighbours, lost through the hull, and added by machines (`HEAT_PER_JOULE`). Heat on board plus heat lost equals the start plus heat added, and is tested so |
 | `airlock.rs` | Breach interlocks and airlock cycling |
@@ -144,6 +144,41 @@ the same idea for the map loader.
 Numbers are whole numbers in real units: seconds, millikelvin, joules,
 watts, millilitres. There's no floating point in the sim, so every machine
 plays exactly the same game.
+
+### What's kept, and what's skipped (D90)
+
+The world runs one second at a time, and a night's sleep is 28,800 of
+them, so the per-second work is kept small. Three rules make it fast
+without changing a single bit of the game:
+
+- **The layout is kept.** Air and heat move along paths that depend only
+  on what each tile *is*: the connected spaces, the links between tiles
+  of air, the hull damage round each space, and the tiles facing the
+  hull. `Map` keeps them in a `Layout` (`map/layout.rs`), worked out
+  when first needed. **`Map::place` throws it away** (so does loading),
+  and the next second works it out again. So anything that changes what
+  a tile is must go through `Map::place`.
+- **So is the wiring.** The networks the cable makes, and the working
+  machines on them, are kept on `Map` as a `Wiring` (`wiring.rs`),
+  worked out by the world (`World::keep_wiring` in `world/grid.rs`)
+  each second before the grid runs and before and after each command.
+  `Map::place`, `Map::set_cable` and loading throw it away, and so does
+  `Map::set_condition` when something breaks or is mended (wearing a
+  little every second doesn't). Furniture (charge, thermostats, the
+  crank) is still read every second.
+- **What's still is skipped.** A space with no hull damage whose air has
+  settled, and that nothing has touched since, would split into exactly
+  the same air again: `spread_air` skips it. A space where no heat moved
+  last second (between its tiles or out through the hull), untouched
+  since, would stay exactly as it is: `spread_heat` skips it. The `Map`
+  methods that change air or heat (`set_air`, `convert_air`,
+  `add_heat`, `set_temperature`) mark the space as touched; they're the
+  only code that can, since the fields are private to `Map`.
+
+None of this is saved (`#[serde(skip)]`), and two maps are equal
+whatever they keep. `scripts/bench.sh` measures the speed;
+`tests/equivalence.rs` and `src/map/reference.rs` prove the game is the
+same.
 
 ## The terminal front-end
 
@@ -181,6 +216,11 @@ whether something is possible, it asks the world.
   - `new_content.rs`: a new mechanic in JSON alone, and no Rust names it.
   - `content.rs`: the shipped data and map are sound.
   - `schemas.rs`: `data/schema/` matches the Rust types.
+  - `equivalence.rs`: scripted games on the benchmark ship
+    (`tests/bench_ship`, five decks built in code) and today's ship give
+    the same events and state hashes as before the sim was made faster
+    (D90). The unit test in `src/map/reference.rs` checks the air and
+    heat against a kept copy of the old, plain code every second.
 - **TUI tests** draw into a test backend (`draw_screen(80, 24, …)`) and
   check the text, including that everything fits 80×24.
 - `scripts/check.sh` runs every gate: format, clippy (warnings are

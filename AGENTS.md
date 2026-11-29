@@ -22,8 +22,9 @@ JSON in `data/`. Design history and every decision are in `docs/`.
    (the M0–M6 table). Starting M3? Read
    [`docs/scoping/04-m3-handoff.md`](docs/scoping/04-m3-handoff.md) first:
    where M2 left the game, a proposed plan and the questions to ask the
-   owner before the first step. Starting M4.3? Its tasks, target and
-   baseline are in [`docs/scoping/05-m4.3-plan.md`](docs/scoping/05-m4.3-plan.md).
+   owner before the first step. M4.3 (a faster sim) is done: its
+   target, baseline, each step's speed-up and the result are in
+   [`docs/scoping/05-m4.3-plan.md`](docs/scoping/05-m4.3-plan.md).
 3. Run `git status` and `scripts/check.sh` so you start from a known-good state.
 4. Read [ARCHITECTURE.md](ARCHITECTURE.md): where the code lives, how a
    command flows through `World::apply`, and what to touch to add a new
@@ -102,6 +103,16 @@ M3.1 session, D75). Read this before your first edit.
   the screen hasn't caught up. To test something deep in the game, copy
   `data/` to your scratch folder, place what you need on the map's `@`
   tile, and pass `--data` that folder.
+- **The sim keeps what rarely changes (D90).** `Map` keeps the layout
+  (spaces, links, hull) and the wiring (networks, machines), and skips
+  air and heat that are still. Anything that changes what a tile is must
+  go through `Map::place`, cable through `Map::set_cable`, conditions
+  through `Map::set_condition`, and air and heat through the `Map`
+  methods that change them, or what's kept goes stale (ARCHITECTURE.md,
+  "What's kept, and what's skipped"). After touching per-second code,
+  run `scripts/bench.sh` before and after: the time should not grow,
+  and the two state hashes it prints must not change. If
+  `tests/equivalence.rs` fails, the game changed: find out why.
 - **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
   scoping file. To add a decision, read the Decisions tab's table, then
   insert a row after the last one; to change the roadmap, replace the
@@ -113,6 +124,7 @@ All from the repository root. The toolchain is pinned in `rust-toolchain.toml`.
 
 ```sh
 scripts/check.sh                                  # ALL gates: fmt, clippy, tests, docs, coverage, complexity
+scripts/bench.sh                                  # how fast the sim is: 8 hours on two ships (D90)
 cargo run -p nighthawk-tui                        # run the game (needs a real terminal; see below)
 cargo test --workspace                            # all tests (run from root, not a crate dir)
 cargo test -p nighthawk-sim <name_fragment>       # a subset of tests
