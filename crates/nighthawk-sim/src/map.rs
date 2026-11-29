@@ -8,6 +8,7 @@ use crate::heat::{self, ROOM_TEMPERATURE_MK};
 use crate::pos::{Pos, Vertical};
 use crate::space::Survey;
 use crate::wear::CONDITION_FULL;
+use crate::wiring::Wiring;
 
 // The air and heat code as it was before M4.3 made it faster, for the
 // tests to check the fast code against (D90).
@@ -210,7 +211,13 @@ pub struct Map {
     /// a tile changes (D90). Not saved: it's worked out again after
     /// loading.
     #[serde(skip)]
-    layout: layout::Kept,
+    layout: layout::Kept<layout::Layout>,
+    /// The networks the cable makes and the machines on them (D90),
+    /// worked out by the world (which knows what each structure and
+    /// cable does) and kept until cable, a structure, or whether one is
+    /// broken changes. Not saved.
+    #[serde(skip)]
+    wiring: layout::Kept<Wiring>,
 }
 
 /// Marks a tile with no cable in [`Map`]'s list of cables.
@@ -242,7 +249,19 @@ impl Map {
             condition: vec![CONDITION_FULL; len],
             cable_condition: vec![CONDITION_FULL; len],
             layout: layout::Kept::default(),
+            wiring: layout::Kept::default(),
         }
+    }
+
+    /// The kept wiring, if nothing it depends on has changed since it
+    /// was worked out.
+    pub(crate) fn wiring(&self) -> Option<&Wiring> {
+        self.wiring.0.as_ref()
+    }
+
+    /// Keeps `wiring`, worked out from the map as it is now.
+    pub(crate) fn keep_wiring(&mut self, wiring: Wiring) {
+        self.wiring.0 = Some(wiring);
     }
 
     /// The condition of the structure at `p` (D89): full unless it wears
@@ -259,13 +278,21 @@ impl Map {
 
     /// Sets the condition of the structure at `p`, or of its cable with
     /// `cable`. Positions off the map are ignored.
+    ///
+    /// Something broken (at 0) neither conducts, supplies nor draws, so
+    /// breaking or mending one changes the wiring: it's worked out again.
+    /// Wearing a little, as things do every second they run, doesn't.
     pub(crate) fn set_condition(&mut self, p: Pos, cable: bool, condition: u32) {
         if let Some(i) = self.index(p) {
             let list = match cable {
                 true => &mut self.cable_condition,
                 false => &mut self.condition,
             };
+            let was_working = list[i] > 0;
             list[i] = condition.min(CONDITION_FULL);
+            if was_working != (list[i] > 0) {
+                self.wiring.0 = None;
+            }
         }
     }
 
@@ -282,6 +309,7 @@ impl Map {
         if let Some(i) = self.index(p) {
             self.cables[i] = kind.unwrap_or(NO_CABLE);
             self.cable_condition[i] = CONDITION_FULL;
+            self.wiring.0 = None;
         }
     }
 

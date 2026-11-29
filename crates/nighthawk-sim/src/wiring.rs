@@ -147,6 +147,37 @@ pub(crate) fn parse_cables(
 /// Marks a tile on no network, in the list of networks the grid works out.
 pub const NO_NETWORK: u32 = u32::MAX;
 
+/// The ship's wiring: what the power grid is built on each second, worked
+/// out from the cable and the structures (D90). It changes only when
+/// cable is laid or taken up, a structure changes, or something breaks or
+/// is mended, so the map keeps it ([`Map::wiring`]) until one of those
+/// happens, rather than the grid finding it every second.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Wiring {
+    /// For each tile, in map order, its cable's network, or [`NO_NETWORK`]
+    /// (see [`find_networks`]).
+    pub(crate) network: Vec<u32>,
+    /// How many networks there are.
+    pub(crate) networks: usize,
+    /// Every working structure on a network that supplies or draws power,
+    /// in map order.
+    pub(crate) machines: Vec<Machine>,
+    /// Whether any working structure, on a network or not, supplies
+    /// power.
+    pub(crate) supplies: bool,
+}
+
+/// A working structure on a network that supplies or draws power: its
+/// tile, network, the watts it supplies and draws, and its priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Machine {
+    pub(crate) tile: usize,
+    pub(crate) network: u32,
+    pub(crate) supplies_w: u32,
+    pub(crate) draws_w: u32,
+    pub(crate) priority: u8,
+}
+
 /// Which network each tile's cable is on, in map order: a number counting
 /// from 0, or [`NO_NETWORK`] for a tile with no cable or one that doesn't
 /// conduct. Networks are numbered in the order their first tile comes in
