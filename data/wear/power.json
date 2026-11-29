@@ -1,0 +1,75 @@
+{
+  "$schema": "../schema/wear.schema.json",
+  "wear": [
+    {
+      "cable": "cable",
+      "days_per_percent": 5,
+      "needs": { "SOLDER": 1 },
+      "seconds": 600,
+      "repair": [ { "item": "insulated_cable", "count": 1 } ]
+    },
+    {
+      "cable": "switch_on",
+      "days_per_percent": 5,
+      "needs": { "SCREW": 1 },
+      "seconds": 300,
+      "repair": [ { "item": "wire", "count": 1 } ]
+    },
+    {
+      "structure": "circuit_light",
+      "days_per_percent": 1,
+      "needs": { "SOLDER": 1 },
+      "seconds": 600,
+      "repair": [ { "item": "glass_lens", "count": 1 } ]
+    },
+    {
+      "structure": "wall_light",
+      "days_per_percent": 1,
+      "needs": { "SOLDER": 1 },
+      "seconds": 600,
+      "repair": [ { "item": "glass_lens", "count": 1 } ]
+    },
+    {
+      "structure": "power_readout",
+      "days_per_percent": 3,
+      "needs": { "SCREW": 1 },
+      "seconds": 600,
+      "repair": [ { "item": "wire", "count": 2 } ]
+    },
+    {
+      "structure": "emergency_generator",
+      "days_per_percent": 2,
+      "needs": { "WRENCH": 1 },
+      "seconds": 1800,
+      "repair": [ { "item": "fuse", "count": 1 } ]
+    },
+    {
+      "furniture": "battery_bank",
+      "days_per_percent": 3,
+      "needs": { "SCREW": 1 },
+      "seconds": 900,
+      "repair": [ { "item": "makeshift_cell", "count": 1 } ]
+    },
+    {
+      "furniture": "hand_crank",
+      "days_per_percent": 1,
+      "needs": { "WRENCH": 1 },
+      "seconds": 600,
+      "repair": [ { "item": "fasteners", "count": 2 } ]
+    },
+    {
+      "furniture": "space_heater",
+      "days_per_percent": 1,
+      "needs": { "SCREW": 1 },
+      "seconds": 900,
+      "repair": [ { "item": "wire", "count": 2 } ]
+    },
+    {
+      "furniture": "oxygen_scrubber",
+      "days_per_percent": 1,
+      "needs": { "WRENCH": 1 },
+      "seconds": 1200,
+      "repair": [ { "item": "circuit_board", "count": 1 } ]
+    }
+  ]
+}

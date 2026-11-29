@@ -577,6 +577,7 @@ fn cut_into_pieces(
             turned: furnish.turned,
             contents: furnish.contents.clone(),
             stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         // `HashSet::insert` returns false if the tile was already there.
         if let Some(needs) = piece

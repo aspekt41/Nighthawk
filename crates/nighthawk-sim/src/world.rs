@@ -8,9 +8,11 @@ mod haul;
 mod sleep;
 mod status;
 mod unease;
+mod wear;
 
 pub use haul::Nearby;
 pub use status::BodyStatus;
+pub use wear::{Part, PartKind};
 
 pub use grid::{Budget, CableState, PowerGrid};
 
@@ -377,6 +379,25 @@ pub enum Event {
     },
     /// The player is too frightened to sleep (D88). No time passes.
     TooFrightenedToSleep,
+    /// Something running, of kind `kind`, at `at`, has worn down past
+    /// `percent` of its condition (D89).
+    Worn {
+        kind: PartKind,
+        at: Pos,
+        percent: u32,
+    },
+    /// Something running at `at` has worn out and broken (D89).
+    BrokeDown {
+        kind: PartKind,
+        at: Pos,
+    },
+    /// The player maintained the thing at `at`, which is as good as new;
+    /// `repaired` if it was broken (D89).
+    Maintained {
+        kind: PartKind,
+        at: Pos,
+        repaired: bool,
+    },
     /// The player worked the hand crank at `at` for `seconds` (D78).
     Cranked {
         at: Pos,
@@ -1258,6 +1279,7 @@ impl World {
             Effect::PickUp => self.pick_up(at, seconds),
             Effect::TakeOut => self.take_out(at, seconds),
             Effect::Crank => self.crank(at, seconds),
+            Effect::Maintain => self.maintain(at),
         }
     }
 
@@ -2149,7 +2171,9 @@ impl World {
             // around you like a small heater (D83). Out cold, you still do.
             self.map.add_heat(self.player, body::BODY_HEAT_W);
             self.run_power(events);
-            self.run_grid();
+            if let Some(grid) = self.run_grid() {
+                self.wear_running(&grid, events);
+            }
             self.tire(events);
             self.feel_uneasy(events);
             if !self.is_conscious() {
@@ -2865,6 +2889,7 @@ mod tests {
             turned: false,
             contents: Vec::new(),
             stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         world.furniture = Furnishings::new(vec![piece], &world.map, world.content.furniture());
         assert_eq!(

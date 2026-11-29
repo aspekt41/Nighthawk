@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 36;
+pub const SAVE_VERSION: u32 = 37;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -126,8 +126,8 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        // Version 36 (D88) adds unease, as 35 (D80) added sleep pressure,
-        // so older saves no longer fit.
+        // Version 37 (D89) adds each thing's condition, as 36 (D88) added
+        // unease, so older saves no longer fit.
         Some(SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
@@ -191,13 +191,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 36"#));
+        assert!(text.contains(r#""version": 37"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 36,
+  "version": 37,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -242,6 +242,14 @@ mod tests {
       "cables": [
         65535,
         65535
+      ],
+      "condition": [
+        1000000000,
+        1000000000
+      ],
+      "cable_condition": [
+        1000000000,
+        1000000000
       ]
     },
     "player": {
@@ -350,7 +358,8 @@ mod tests {
       ],
       "recipes": [],
       "crafts": [],
-      "constructions": []
+      "constructions": [],
+      "wear": []
     },
     "floor_items": [],
     "furniture": {
@@ -466,7 +475,7 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 36,", "");
+        let text = save_with("\"version\": 37,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
@@ -474,12 +483,12 @@ mod tests {
     fn saves_from_other_versions_are_rejected_clearly() {
         // A save from before sleep: exactly what an old save
         // file on disk looks like after this build is installed.
-        let text = save_with(r#""version": 36"#, r#""version": 35"#);
+        let text = save_with(r#""version": 37"#, r#""version": 36"#);
         let err = load_from_str(&text).unwrap_err();
-        assert!(matches!(err, SaveError::UnsupportedVersion { found: 35 }));
+        assert!(matches!(err, SaveError::UnsupportedVersion { found: 36 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 35, but this build reads only version 36"
+            "save file is version 36, but this build reads only version 37"
         );
     }
 

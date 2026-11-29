@@ -395,6 +395,9 @@ pub struct Piece {
     pub contents: Vec<Item>,
     /// The energy it holds, in joules, if it's a battery bank (D78).
     pub stored_j: u64,
+    /// Its condition (D89): from [`crate::CONDITION_FULL`] down to 0,
+    /// broken. Only furniture whose content says it wears ever changes.
+    pub condition: u32,
 }
 
 impl Piece {
@@ -416,6 +419,7 @@ impl Piece {
             .i32(self.at.z)
             .u8(u8::from(self.turned))
             .u64(self.stored_j)
+            .u64(u64::from(self.condition))
             .u64(self.contents.len() as u64);
         for item in &self.contents {
             item.hash_into(h);
@@ -570,6 +574,12 @@ impl Furnishings {
                     kind.name, piece.at
                 ));
             }
+            if piece.condition > crate::wear::CONDITION_FULL {
+                return Err(format!(
+                    "the {} at {:?} is in better than new condition",
+                    kind.name, piece.at
+                ));
+            }
             if piece.stored_j > kind.capacity_j() {
                 return Err(format!(
                     "the {} at {:?} holds more charge than it can",
@@ -684,6 +694,7 @@ pub(crate) mod tests {
             turned: false,
             contents: Vec::new(),
             stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         let tiles: Vec<Pos> = along.tiles(bench).collect();
         assert_eq!(tiles, [Pos::new(3, 4, 1), Pos::new(4, 4, 1)]);
@@ -847,6 +858,7 @@ pub(crate) mod tests {
             at: Pos::new(x, 1, 0),
             turned,
             stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
             contents: Vec::new(),
         };
         let pieces = vec![bench(1, false), bench(4, true)];

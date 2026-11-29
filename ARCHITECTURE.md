@@ -47,6 +47,7 @@ thing: no Rust outside tests may name an id like `"door"`
 | `recipes/` | `recipe.rs` | How a structure, furniture or cable becomes something else (cut, repair, smash, dismantle, flip) |
 | `crafts/` | `craft.rs` | How items become items (the `C` screen) |
 | `constructions/` | `construction.rs` | What you can build on a tile (the `B` screen) |
+| `wear/` | `wear.rs` | What wears out while it runs, how fast, and the tools and parts that keep it going (D89) |
 | `maps/` | `map_file.rs` (+ `map_file/wiring.rs`) | The ship: decks of rows, a legend, items and furniture placed, and the wiring drawn over them |
 
 `content.rs` loads them all, in the order of `CONTENT_FOLDERS` (a kind may
@@ -115,7 +116,8 @@ it into words (`text.rs`).
 power), `world/sleep.rs` (sleep pressure and sleeping) and
 `world/haul.rs` (taking and putting down one item at a time) and
 `world/status.rs` (your needs against your surroundings, for the `@`
-screen) and `world/unease.rs` (how the dark wears on your nerves). A child module may use its parent's private fields, so its `impl
+screen), `world/unease.rs` (how the dark wears on your nerves) and
+`world/wear.rs` (wear on what runs, and maintaining it). A child module may use its parent's private fields, so its `impl
 World` block works as if it were in `world.rs`. `map_file/wiring.rs` is
 the same idea for the map loader.
 
@@ -130,7 +132,7 @@ the same idea for the map loader.
 | `airlock.rs` | Breach interlocks and airlock cycling |
 | `body.rs`, `suit.rs`, `world/sleep.rs`, `world/status.rs` | Breath and warmth meters; sealed suits fed from canisters; sleep pressure, tiredness and the slowdown it brings (D80); your body's 100 W of heat into the air (D83) and the `BodyStatus` report of each need; unease from the dark tiles in view, counted with the view in `sight.rs` (D88) |
 | `power.rs` | Cells in joules, tools and lamps drawing watts, chargers |
-| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority, and each powered machine's waste heat and scrubbing (D76–D79). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state |
+| `wiring.rs`, `world/grid.rs` | The cable layer (kept on `Map`), networks found by flood fill, and each second's budget per network: supply against draw, batteries charged or drained, brown-outs by priority, and each powered machine's waste heat and scrubbing (D76–D79). Worked out when needed, never saved; only battery charge (on each furniture `Piece`) is state. Each second the grid runs, what's running wears (`world/wear.rs`, D89): conditions live on `Map` (a structure's and a cable's, per tile) and on each `Piece` |
 | `fov.rs`, `light.rs`, `sight.rs` | What's lit, what you can see, and what you remember |
 | `interact.rs` | The interact menu's rules and `Blocked` |
 | `ingredients.rs` | Choosing which carried or nearby items a craft or recipe uses, or only those just like the player's pick for a row (D84) |

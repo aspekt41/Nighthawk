@@ -156,10 +156,10 @@ pub const NO_NETWORK: u32 = u32::MAX;
 /// it the next number and spread that number to every conducting cable
 /// joined to it, by keeping a list of tiles still to visit.
 pub(crate) fn find_networks(map: &Map, kinds: &[CableType]) -> Vec<u32> {
+    // Cable worn to nothing conducts nothing either (D89).
     let conducts = |p: Pos| {
-        map.cable_at(p)
-            .and_then(|k| kinds.get(usize::from(k)))
-            .is_some_and(|k| k.conducts)
+        let kind = map.cable_at(p).and_then(|k| kinds.get(usize::from(k)));
+        kind.is_some_and(|k| k.conducts) && map.cable_condition(p) > 0
     };
     let mut network = vec![NO_NETWORK; map.tile_count()];
     let mut next = 0;

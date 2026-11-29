@@ -1644,7 +1644,42 @@ fn seen_description(world: &World, at: Pos) -> String {
     });
     let charge = charge_here(world, at);
     let machine = machine_here(world, at);
-    format!("{items}{machine}{standing} {inside}{charge}{wiring}{material}")
+    let condition = condition_here(world, at);
+    format!("{items}{condition}{machine}{standing} {inside}{charge}{wiring}{material}")
+}
+
+/// For each thing at `at` that wears (D89), how worn it is: "Emergency
+/// light: 64%. ", or once it's broken, what repairing it takes: "Power
+/// cable: broken; repairing it takes 1 insulated cable. " First, since it's
+/// what you'd come to look for. Nothing for anything new, or that doesn't
+/// wear.
+fn condition_here(world: &World, at: Pos) -> String {
+    // As good as new isn't worth saying.
+    let worn = world.wearing_at(at).into_iter();
+    let worn = worn.filter(|&(_, c)| c < nighthawk_sim::CONDITION_FULL);
+    let said = worn.filter_map(|(part, condition)| {
+        let (kind, _) = world.part_kind(part)?;
+        let name = capitalised(&text::part_name(world, kind));
+        Some(match condition {
+            0 => {
+                let parts = world.repair_parts(part).into_iter();
+                let named: Vec<String> = parts
+                    .map(|(item, count)| {
+                        let name = &world.item_types()[usize::from(item)].name;
+                        format!("{count} {name}")
+                    })
+                    .collect();
+                match named.is_empty() {
+                    true => format!("{name}: broken. "),
+                    false => {
+                        format!("{name}: broken; repairing it takes {}. ", named.join(", "))
+                    }
+                }
+            }
+            c => format!("{name}: {}%. ", nighthawk_sim::percent(c)),
+        })
+    });
+    said.collect()
 }
 
 /// For a furniture machine at `at`, like a heater: whether it has power,
@@ -3783,6 +3818,39 @@ mod tests {
         });
         assert!(screen.contains("[power: green on, yellow battery, red off]"));
         assert_eq!(cable_here(&world, Pos::new(2, 1, 0)), None);
+    }
+
+    #[test]
+    fn look_mode_says_how_worn_things_are_and_what_a_broken_one_needs() {
+        // The heater and scrubber room, wired to the generator, saved with
+        // the scrubber worn to nothing and the heater to 64% (D89).
+        let rows = ["#G##l#", "#HS@.#", "######"];
+        let json = format!(
+            r##"{{ "id": "h", "name": "H",
+                 "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
+                              "G": "emergency_generator", "l": "circuit_light",
+                              "H": {{ "structure": "deck_plating", "furniture": "space_heater" }},
+                              "S": {{ "structure": "deck_plating", "furniture": "oxygen_scrubber" }} }},
+                 "wiring_legend": {{ "=": "cable" }},
+                 "decks": [ {{ "rows": {rows:?}, "wiring": [" =  =", " ===="] }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let world = World::new(nighthawk_sim::parse_map(&json, &content).unwrap(), 1);
+        let full = r#""condition": 1000000000"#;
+        let text = nighthawk_sim::save_to_string(&world)
+            .replacen(full, r#""condition": 640000000"#, 1)
+            .replacen(full, r#""condition": 0"#, 1);
+        let world = nighthawk_sim::load_from_str(&text).unwrap();
+        let (heater, scrubber) = (Pos::new(1, 1, 0), Pos::new(2, 1, 0));
+        assert!(seen_description(&world, heater).starts_with("Space heater: 64%. "));
+        let broken = seen_description(&world, scrubber);
+        assert!(
+            broken.starts_with("Oxygen scrubber: broken; repairing it takes 1 circuit board. "),
+            "{broken}"
+        );
+        let new = seen_description(&world, Pos::new(4, 0, 0));
+        assert!(!new.contains('%'), "nothing said while it's new: {new}");
     }
 
     #[test]

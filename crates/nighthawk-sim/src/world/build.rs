@@ -169,6 +169,7 @@ impl World {
             turned: false,
             contents: Vec::new(),
             stored_j: 0,
+            condition: crate::wear::CONDITION_FULL,
         };
         Some((kind, piece))
     }

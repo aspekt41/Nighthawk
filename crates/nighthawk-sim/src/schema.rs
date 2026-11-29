@@ -26,6 +26,7 @@ use crate::material::MaterialsFile;
 use crate::quality::QualitiesFile;
 use crate::recipe::RecipesFile;
 use crate::structure::StructuresFile;
+use crate::wear::WearFile;
 use crate::wiring::CablesFile;
 
 /// Each data schema: its file name in `data/schema/` (like
@@ -45,8 +46,9 @@ pub fn data_schemas() -> Vec<(String, String)> {
         recipes,
         crafts,
         constructions,
+        wear,
     ] = CONTENT_FOLDERS;
-    let schemas: [(&str, Schema); 11] = [
+    let schemas: [(&str, Schema); 12] = [
         (qualities, schema_for!(QualitiesFile)),
         (actions, schema_for!(ActionsFile)),
         (materials, schema_for!(MaterialsFile)),
@@ -57,6 +59,7 @@ pub fn data_schemas() -> Vec<(String, String)> {
         (recipes, schema_for!(RecipesFile)),
         (crafts, schema_for!(CraftsFile)),
         (constructions, schema_for!(ConstructionsFile)),
+        (wear, schema_for!(WearFile)),
         ("map", schema_for!(MapFile)),
     ];
     schemas

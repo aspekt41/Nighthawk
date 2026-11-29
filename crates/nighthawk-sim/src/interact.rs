@@ -138,6 +138,7 @@ fn applies(world: &World, at: Pos, action: &Action) -> bool {
             .furniture_at(at)
             .is_some_and(|piece| !piece.contents.is_empty()),
         Effect::Crank => world.furniture_kind_at(at).is_some_and(|k| k.crank_w > 0),
+        Effect::Maintain => world.maintain_target(at).is_some(),
     }
 }
 
@@ -154,6 +155,15 @@ fn rules(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
         .or_else(|| interlocked(world, at, action))
         .or_else(|| tool_needed(world, at, action))
         .or_else(|| missing(world, at, action))
+        .or_else(|| maintain_needs(world, at, action))
+}
+
+/// For maintaining (D89): the tools, and the parts if it's broken, that
+/// the thing's wear entry needs.
+fn maintain_needs(world: &World, at: Pos, action: &Action) -> Option<Blocked> {
+    (action.effect == Effect::Maintain)
+        .then(|| world.maintain_blocked(at))
+        .flatten()
 }
 
 /// `Interlocked` if the recipe for `action` would open a pressure door

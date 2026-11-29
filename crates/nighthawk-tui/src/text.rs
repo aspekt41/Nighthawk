@@ -1,7 +1,7 @@
 //! The words the game shows the player: log lines for sim events.
 
 use nighthawk_sim::{
-    Action, Blocked, BreathLevel, Builds, Cause, DateTime, Event, ItemRef, Pos, Sound,
+    Action, Blocked, BreathLevel, Builds, Cause, DateTime, Event, ItemRef, PartKind, Pos, Sound,
     SuitAirLevel, Tiredness, Unease, Vertical, WarmthLevel, World,
 };
 
@@ -29,6 +29,7 @@ pub fn describe_in(world: &World, event: Event) -> Option<String> {
         _ => item_event_text(world, event)
             .or_else(|| build_text(Some(world), event))
             .or_else(|| grid_text(Some(world), event))
+            .or_else(|| wear_text(Some(world), event))
             .or_else(|| power_text(Some(world), event))
             .or_else(|| dress_text(Some(world), event))
             .or_else(|| describe(event)),
@@ -248,6 +249,39 @@ fn grid_text(world: Option<&World>, event: Event) -> Option<String> {
         },
         _ => return None,
     })
+}
+
+/// Log lines for wear (D89): something wearing out, breaking down, or
+/// maintained. `world`, if given, names it. `None` for any other event.
+fn wear_text(world: Option<&World>, event: Event) -> Option<String> {
+    let name = |kind| world.map_or_else(|| "machine".to_string(), |w| part_name(w, kind));
+    Some(match event {
+        Event::Worn { kind, percent, .. } => format!(
+            "The {} is wearing out: {percent}% left. Maintain it (M) before it breaks.",
+            name(kind)
+        ),
+        Event::BrokeDown { kind, .. } => format!(
+            "The {} has broken down. Repairing it (M) takes parts now.",
+            name(kind)
+        ),
+        Event::Maintained { kind, repaired, .. } => match repaired {
+            true => format!("You repair the {}. It's as good as new.", name(kind)),
+            false => format!("You maintain the {}. It's as good as new.", name(kind)),
+        },
+        _ => return None,
+    })
+}
+
+/// The name of a kind of structure, cable or furniture, like "power
+/// cable" or "emergency light".
+pub fn part_name(world: &World, kind: PartKind) -> String {
+    let content = world.content();
+    let name = match kind {
+        PartKind::Structure(n) => content.structures().get(usize::from(n)).map(|s| &s.name),
+        PartKind::Cable(n) => content.cables().get(usize::from(n)).map(|c| &c.name),
+        PartKind::Furniture(n) => content.furniture().get(usize::from(n)).map(|f| &f.name),
+    };
+    name.cloned().unwrap_or_else(|| "machine".into())
 }
 
 /// Log lines for tiredness and sleep (D80): growing more tired, sleeping,
@@ -493,6 +527,7 @@ fn storing_text(event: Event) -> String {
             .or_else(|| dress_text(None, event))
             .or_else(|| build_text(None, event))
             .or_else(|| grid_text(None, event))
+            .or_else(|| wear_text(None, event))
             .or_else(|| sleep_text(event))
             .or_else(|| suit_text(event))
             .unwrap_or_else(|| movement_text(event).into()),
@@ -1648,6 +1683,42 @@ mod tests {
         let said = describe_in(&world, beside).unwrap();
         assert!(said.ends_with("down to the south-west."), "{said}");
         assert_eq!(describe(beside).unwrap(), "You put it down beside you.");
+    }
+
+    #[test]
+    fn wearing_out_breaking_down_and_maintaining_each_have_a_line() {
+        let world = real_world();
+        let light = world.content().structure_index("circuit_light").unwrap();
+        let kind = PartKind::Structure(light);
+        let at = Pos::new(1, 1, 0);
+        let said = |event| describe_in(&world, event).unwrap();
+        assert_eq!(
+            said(Event::Worn {
+                kind,
+                at,
+                percent: 20
+            }),
+            "The emergency light is wearing out: 20% left. Maintain it (M) before it breaks."
+        );
+        assert!(
+            said(Event::BrokeDown { kind, at }).starts_with("The emergency light has broken down.")
+        );
+        let fixed = |repaired| said(Event::Maintained { kind, at, repaired });
+        assert_eq!(
+            fixed(true),
+            "You repair the emergency light. It's as good as new."
+        );
+        assert_eq!(
+            fixed(false),
+            "You maintain the emergency light. It's as good as new."
+        );
+        let unnamed = describe(Event::BrokeDown { kind, at }).unwrap();
+        assert!(unnamed.starts_with("The machine has broken down."));
+        let cable = world.content().cable_index("cable").unwrap();
+        assert_eq!(part_name(&world, PartKind::Cable(cable)), "power cable");
+        let locker = world.content().furniture_index("locker").unwrap();
+        assert_eq!(part_name(&world, PartKind::Furniture(locker)), "locker");
+        assert_eq!(part_name(&world, PartKind::Furniture(999)), "machine");
     }
 
     #[test]

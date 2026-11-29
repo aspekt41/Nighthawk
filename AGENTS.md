@@ -280,8 +280,8 @@ precise error and exits with code 1 before entering raw mode.
   `crate::map_file::parse_map_for_tests as parse_map`: it parses with a
   small test set (`Content::for_tests()`) of qualities (`LASER`, `WELD`,
   `SCREW`), actions (open, close, cut, repair, pick up, weld, take out,
-  smash, dismantle, and crank, 60 s, D78; their numbers are `OPEN`,
-  `CLOSE`, `CUT`… `DISMANTLE`, `CRANK` in `crate::action::tests`), materials (steel and a hard
+  smash, dismantle, crank, 60 s, D78, and maintain, D89; their numbers are `OPEN`,
+  `CLOSE`, `CUT`… `DISMANTLE`, `CRANK`, `MAINTAIN` in `crate::action::tests`), materials (steel and a hard
   alloy, both tagged `metal`),
   structures (one for each kind of tile, named for it
   it: `"wall"`, `"floor"`, `"door"`, `"open_door"`…, plus `"frame"`, a
@@ -334,7 +334,11 @@ precise error and exits with code 1 before entering raw mode.
   and breathing change the air and heat, so `Map::heat_added` and
   `Map::converted` keep the conservation tests balanced. Your body adds
   100 W to the air of your tile every second (D83, `body::BODY_HEAT_W`),
-  so a small test room warms while you wait in it. Test rooms are dark
+  so a small test room warms while you wait in it. Test wear (D89):
+  the `"bulb"` (SCREW 1, repaired with 1 scrap), the `"heater"` (no
+  tools) and `"cable"` (SCREW 1, 1 scrap) wear while running; the
+  generator never does. To set a condition from outside the sim (TUI or
+  integration tests), edit a save's text (see `tests/wear.rs`). Test rooms are dark
   (you see only the tiles beside you) unless their map has a light: put a
   `*` in a wall with `"*": "lamp"` in the legend. Integration tests share
   `crates/nighthawk-sim/tests/common/mod.rs`, which loads the real `data/`;

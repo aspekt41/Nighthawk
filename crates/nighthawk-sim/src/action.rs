@@ -34,6 +34,10 @@ pub enum Effect {
     /// Work the hand crank there for the action's `seconds`, putting its
     /// watts into the network of the cable under it (D78).
     Crank,
+    /// Maintain the most worn thing there that wears (D89), with the tools
+    /// its wear entry needs, and its parts if it's broken. How long it
+    /// takes comes from the entry, not the action.
+    Maintain,
 }
 
 impl Effect {
@@ -46,6 +50,7 @@ impl Effect {
             Effect::PickUp => 1,
             Effect::TakeOut => 4,
             Effect::Crank => 5,
+            Effect::Maintain => 6,
         }
     }
 }
@@ -211,8 +216,8 @@ impl fmt::Display for ActionError {
             }
             ActionError::Seconds { action } => write!(
                 f,
-                "action {action:?}: a recipe action takes its time from the recipe, and any other \
-                 needs \"seconds\" of at least 1"
+                "action {action:?}: a recipe action takes its time from the recipe, and a \
+                 maintain action from what it maintains; any other needs \"seconds\" of at least 1"
             ),
             ActionError::Done { action } => write!(
                 f,
@@ -271,8 +276,10 @@ fn check_one(action: &Action) -> Result<(), ActionError> {
         return Err(ActionError::NoReach { action: named() });
     }
     let recipe = action.effect == Effect::Recipe;
+    // Recipes, and maintaining (D89), take their time from elsewhere.
+    let timed_elsewhere = recipe || action.effect == Effect::Maintain;
     let timed = action.seconds.is_some_and(|s| s > 0);
-    if recipe == action.seconds.is_some() || (!recipe && !timed) {
+    if timed_elsewhere == action.seconds.is_some() || (!timed_elsewhere && !timed) {
         return Err(ActionError::Seconds { action: named() });
     }
     if recipe != action.done.is_some() {
@@ -310,7 +317,9 @@ pub(crate) mod tests {
         { "id": "dismantle", "name": "Dismantle", "key": "d", "reach": 1,
           "done": "You take the {was} apart." },
         { "id": "crank", "name": "Crank", "key": "m", "reach": 1, "effect": "crank",
-          "seconds": 60 }
+          "seconds": 60 },
+        { "id": "maintain", "name": "Maintain", "key": "M", "reach": 1, "on_own_tile": true,
+          "effect": "maintain" }
     ] }"#;
 
     /// The test actions' numbers, for tests that name one.
@@ -324,6 +333,7 @@ pub(crate) mod tests {
     pub(crate) const SMASH: u16 = 7;
     pub(crate) const DISMANTLE: u16 = 8;
     pub(crate) const CRANK: u16 = 9;
+    pub(crate) const MAINTAIN: u16 = 10;
 
     #[test]
     fn the_named_numbers_match_the_test_actions() {
@@ -335,7 +345,8 @@ pub(crate) mod tests {
             ("smash", SMASH),
             ("dismantle", DISMANTLE),
         ];
-        let more = more.into_iter().chain(rest).chain([("crank", CRANK)]);
+        let last = [("crank", CRANK), ("maintain", MAINTAIN)];
+        let more = more.into_iter().chain(rest).chain(last);
         for (id, number) in named.into_iter().chain(more) {
             assert_eq!(actions.index_of(id), Some(number), "{id}");
         }
@@ -368,7 +379,8 @@ pub(crate) mod tests {
                 "take_out",
                 "smash",
                 "dismantle",
-                "crank"
+                "crank",
+                "maintain"
             ]
         );
         assert_eq!(actions.index_of("cut"), Some(2));

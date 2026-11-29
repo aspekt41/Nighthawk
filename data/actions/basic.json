@@ -94,6 +94,14 @@
       "reach": 1,
       "effect": "crank",
       "seconds": 300
+    },
+    {
+      "id": "maintain",
+      "name": "Maintain",
+      "key": "M",
+      "reach": 1,
+      "on_own_tile": true,
+      "effect": "maintain"
     }
   ]
 }

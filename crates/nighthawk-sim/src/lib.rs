@@ -47,6 +47,7 @@ mod sight;
 mod space;
 mod structure;
 mod suit;
+mod wear;
 mod wiring;
 mod world;
 
@@ -88,10 +89,14 @@ pub use sight::Remembered;
 pub use space::{Space, Survey};
 pub use structure::{Structure, StructureError};
 pub use suit::{CanisterType, MAX_CANISTER_ML, SuitAir, SuitAirLevel};
+pub use wear::{
+    CONDITION_FULL, PERCENT, Upkeep, WearError, WearList, Wears, maintain_seconds, percent,
+};
 pub use wiring::{CableError, CableType, NO_NETWORK};
 pub use world::{
     BodyStatus, Budget, CLIMB_SECONDS, CableState, Command, DIAGONAL_STEP_SECONDS, DROP_SECONDS,
-    Dress, Event, Gear, ItemAt, Nearby, PICK_ROWS, POCKET_SECONDS, PUT_ON_SECONDS, Picks, Place,
-    PowerAct, PowerGrid, REACH, RELOAD_SECONDS, STEP_SECONDS, STORE_SECONDS, SWITCH_SECONDS, Sound,
-    TAKE_OFF_SECONDS, TAKE_SECONDS, UNLOAD_SECONDS, WAIT_SECONDS, WAKE_SECONDS, World,
+    Dress, Event, Gear, ItemAt, Nearby, PICK_ROWS, POCKET_SECONDS, PUT_ON_SECONDS, Part, PartKind,
+    Picks, Place, PowerAct, PowerGrid, REACH, RELOAD_SECONDS, STEP_SECONDS, STORE_SECONDS,
+    SWITCH_SECONDS, Sound, TAKE_OFF_SECONDS, TAKE_SECONDS, UNLOAD_SECONDS, WAIT_SECONDS,
+    WAKE_SECONDS, World,
 };

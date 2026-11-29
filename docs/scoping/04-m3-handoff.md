@@ -35,10 +35,10 @@ should be corrected.
 
 Facts you'll need along the way:
 
-- **Next decision number:** D89. Add each new row at the end of the
+- **Next decision number:** D90. Add each new row at the end of the
   table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D88 now).
-- **Save layout version:** 36 (reads only 36) (`SAVE_VERSION` in
+  why, areas), and update the range in `CONTRIBUTING.md` (D1–D89 now).
+- **Save layout version:** 37 (reads only 37) (`SAVE_VERSION` in
   `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
   (a new field on a content type or on `World`), bump it, update the two
   version tests in `save.rs` (the "version N" asserts and the old-save

@@ -100,8 +100,8 @@ usually following a recipe (below). The menu lists actions in file order.
 | `on_own_tile` | Optional. It can be done to the tile you stand on (picking up). Otherwise you're told to step out first. |
 | `clear_of_items` | Optional. Items lying on the tile block it (they'd end up inside a repair). |
 | `tool_from_material` | Optional. It needs a tool at the level the tile's **material** lists for this action in `worked_by` (an aluminium door: `LASER 1` or `SAW 2` to cut). A material that lists none can't have it done at all. |
-| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) Or `crank`: work the hand crank there (furniture with `crank_w`) for the action's `seconds`, its watts going into its network every second. |
-| `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe. |
+| `effect` | Optional. `recipe` (the default): follow this action's recipe for the structure there. Or a built-in one: `pick_up` (the items lying there) or `take_out` (what's inside the furniture there, like a locker's contents). (Opening and closing doors are recipes: `recipes/doors.json`.) Or `crank`: work the hand crank there (furniture with `crank_w`) for the action's `seconds`, its watts going into its network every second. Or `maintain`: put the most worn thing on the tile back to new, with the tools its entry in `wear/` needs, and its parts too if it's broken; it takes its time from that entry, so give no `seconds`. |
+| `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe, and a `maintain` action from what it maintains. |
 | `done` | Only for recipe actions, and required: the log line when it's done. `{was}` is the structure's name before, `{now}` after: "You cut through the {was}." |
 | `on_bump` | Optional. Walking into a solid tile does this action, if it can be done there (walking into a shut door opens it). |
 | `shortcut` | Optional. Its key also works while playing, followed by a direction (`c` then `l` closes the door to the east). It may not be a key the game already uses while playing (`a t V e i S q Q`). |
@@ -331,6 +331,31 @@ lies on it; the log says which. Taking a built thing down is an ordinary
 recipe: `dismantle_partition_wall` in `recipes/salvage.json` turns a
 partition wall back into deck plating, and lockers and workbenches
 already have dismantling recipes.
+
+## Wear (`wear/*.json`)
+
+What wears out while it runs, and how it's kept going (decision D89).
+Loaded last, since each entry names a thing of an earlier kind. Anything
+without an entry never wears, like your stasis chamber.
+
+```json
+{ "wear": [
+  { "structure": "circuit_light", "days_per_percent": 1,
+    "needs": { "SOLDER": 1 }, "seconds": 600,
+    "repair": [ { "item": "glass_lens", "count": 1 } ] } ] }
+```
+
+| Field | Meaning |
+|---|---|
+| `structure`, `furniture` or `cable` | Exactly one: the id of what wears. |
+| `days_per_percent` | How many days of running it takes to lose its first 1% when new. It wears twice as fast for every tenth it has lost, so from a fifth left it's gone within hours. *Running* means: cable on a network power is flowing through, a machine drawing power, a generator supplying a network that uses it, a battery bank charging or draining, a crank being worked. |
+| `needs` | Optional. Tool levels the `maintain` action (`M` in the interact menu) takes, all of them. |
+| `seconds` | How long maintaining it takes when it's worn right out; in proportion to how worn it is, but never under a tenth of this. |
+| `repair` | Optional. Parts it takes as well once it's broken (worn to nothing), like `uses` in a recipe. Broken cable conducts nothing; a broken machine neither draws nor supplies power. |
+
+Look mode says how worn anything is, once it isn't new, and what a broken
+one needs. The log warns as it falls past half and a fifth, and when it
+breaks.
 
 ## Cables (`cables/*.json`)
 

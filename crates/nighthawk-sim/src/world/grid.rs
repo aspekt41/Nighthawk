@@ -55,18 +55,18 @@ pub struct Budget {
 pub struct PowerGrid {
     /// For each tile, in map order, its network's number, or
     /// [`NO_NETWORK`].
-    network: Vec<u32>,
+    pub(super) network: Vec<u32>,
     /// For each network, by number, its budget.
-    budgets: Vec<Budget>,
+    pub(super) budgets: Vec<Budget>,
     /// For each machine slot, whether the machine there has power: first
     /// one per tile, in map order (a structure that draws power), then one
     /// per piece of furniture, by number. A machine idling on its
     /// thermostat has power while its network has any.
     powered: Vec<bool>,
     /// The machines drawing power this second: their slots and watts.
-    drawing: Vec<(usize, u32)>,
+    pub(super) drawing: Vec<(usize, u32)>,
     /// Joules each battery (by piece number) gains, or gives if negative.
-    flows: Vec<(usize, i64)>,
+    pub(super) flows: Vec<(usize, i64)>,
 }
 
 /// What the cable in a tile is doing, for the power overlay and look mode.
@@ -142,7 +142,9 @@ impl World {
         // with its tile number and network in one go.
         let structures = self.map.positions().enumerate();
         let structures = structures.filter_map(|(tile, p)| Some((tile, self.structure_at(p)?)));
-        for (tile, s) in structures {
+        // Something broken (worn to nothing, D89) neither supplies nor draws.
+        let working = structures.filter(|&(tile, _)| self.map.condition(self.map.pos_of(tile)) > 0);
+        for (tile, s) in working {
             let Some(one) = members.get_mut(network[tile] as usize) else {
                 continue;
             };
@@ -162,6 +164,8 @@ impl World {
     fn gather_furniture(&self, network: &[u32], members: &mut [Members]) {
         let kinds = self.content.furniture();
         let pieces = self.furniture.pieces().iter().enumerate();
+        // Broken furniture (D89) does nothing.
+        let pieces = pieces.filter(|(_, piece)| piece.condition > 0);
         let pieces =
             pieces.filter_map(|(n, piece)| Some((n, piece, kinds.get(usize::from(piece.kind))?)));
         for (number, piece, kind) in pieces {
@@ -214,11 +218,12 @@ impl World {
     /// Whether anything on the ship could give power this second: a
     /// structure supplying it, a battery bank holding charge, or a crank
     /// being worked. If not, the grid has nothing to do.
-    fn grid_has_power(&self) -> bool {
-        let charged = self.furniture.pieces().iter().any(|p| p.stored_j > 0);
+    pub(super) fn grid_has_power(&self) -> bool {
+        let pieces = self.furniture.pieces().iter();
+        let charged = pieces.filter(|p| p.condition > 0).any(|p| p.stored_j > 0);
         let supplies = || {
-            let positions = self.map.positions();
-            positions
+            let working = self.map.positions().filter(|&p| self.map.condition(p) > 0);
+            working
                 .filter_map(|p| self.structure_at(p))
                 .any(|s| s.supplies_w > 0)
         };
@@ -229,9 +234,11 @@ impl World {
     /// network's budget says, every machine drawing power warms the air
     /// beside it by what it draws, and each scrubber with power turns CO₂
     /// back into O₂ (D79).
-    pub(super) fn run_grid(&mut self) {
+    /// Returns the grid it ran, if anything could give power, for wear
+    /// (D89) to use.
+    pub(super) fn run_grid(&mut self) -> Option<PowerGrid> {
         if !self.grid_has_power() {
-            return;
+            return None;
         }
         let grid = self.power_grid();
         for &(number, joules) in &grid.flows {
@@ -242,6 +249,7 @@ impl World {
         for &(slot, watts) in &grid.drawing {
             self.work_machine(slot, watts);
         }
+        Some(grid)
     }
 
     /// One second of the machine in `slot` drawing `watts`: their heat goes
@@ -320,7 +328,8 @@ impl World {
     /// What the cable at `p` is doing, if there's cable there.
     pub fn cable_state(&self, grid: &PowerGrid, p: Pos) -> Option<CableState> {
         let kind = self.map.cable_at(p)?;
-        let conducts = self.content.cables().get(usize::from(kind))?.conducts;
+        let conducts = self.content.cables().get(usize::from(kind))?.conducts
+            && self.map.cable_condition(p) > 0;
         let budget = self.network_budget(grid, p).copied().unwrap_or_default();
         Some(
             match (conducts, budget.battery_w < 0, budget.supply_w > 0) {

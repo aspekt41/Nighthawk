@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WearFile",
+  "description": "The JSON shape of one file in `data/wear/`.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional: the JSON Schema this file follows, so editors can check\nit as you type (`\"$schema\": \"../schema/wear.schema.json\"`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "wear": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Upkeep"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "wear"
+  ],
+  "$defs": {
+    "Upkeep": {
+      "description": "How a thing wears and is kept going.",
+      "type": "object",
+      "properties": {
+        "cable": {
+          "description": "The id of the kind of cable that wears, like `\"cable\"`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "days_per_percent": {
+          "description": "How many days of running it takes to lose its first 1%, when new.\nIt wears twice as fast for every tenth it has lost.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "furniture": {
+          "description": "The id of the kind of furniture that wears, like `\"space_heater\"`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "needs": {
+          "description": "Tool levels it takes to maintain, all of them, like\n`{ \"SOLDER\": 1 }`. Optional.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          },
+          "default": {}
+        },
+        "repair": {
+          "description": "The parts it takes to repair once it's broken (worn to 0), as well\nas the tools. Optional.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Use"
+          }
+        },
+        "seconds": {
+          "description": "How long maintaining it takes when it's worn right out, in\nseconds; less the less worn it is.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "structure": {
+          "description": "The id of the structure that wears, like `\"circuit_light\"`. (Or\ngive `furniture` or `cable` instead.)",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "days_per_percent",
+        "seconds"
+      ]
+    },
+    "Use": {
+      "description": "Some items a recipe uses up: `count` of the item type `item`, made of\nany material, or only of materials with the tag `tag`.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "item": {
+          "type": "string"
+        },
+        "tag": {
+          "description": "Only items made of a material with this tag count, like `\"metal\"`:\nbone scrap won't patch the hull. Optional: any material.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "count"
+      ]
+    }
+  }
+}

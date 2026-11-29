@@ -7,6 +7,7 @@ use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
 use crate::pos::{Dir, Pos, Vertical};
 use crate::space::{Space, Survey};
+use crate::wear::CONDITION_FULL;
 
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
@@ -190,6 +191,12 @@ pub struct Map {
     /// `tiles`: an index into the world's list of cable kinds, or
     /// [`NO_CABLE`].
     cables: Vec<u16>,
+    /// The condition of each tile's structure and of its cable (D89),
+    /// from [`CONDITION_FULL`] down to 0 (broken). Only things whose
+    /// content says they wear ever change from full; a new structure or
+    /// cable starts full.
+    condition: Vec<u32>,
+    cable_condition: Vec<u32>,
 }
 
 /// Marks a tile with no cable in [`Map`]'s list of cables.
@@ -218,6 +225,32 @@ impl Map {
             made_of: vec![0; len],
             structure: vec![0; len],
             cables: vec![NO_CABLE; len],
+            condition: vec![CONDITION_FULL; len],
+            cable_condition: vec![CONDITION_FULL; len],
+        }
+    }
+
+    /// The condition of the structure at `p` (D89): full unless it wears
+    /// and has run. Off the map, full.
+    pub fn condition(&self, p: Pos) -> u32 {
+        self.index(p).map_or(CONDITION_FULL, |i| self.condition[i])
+    }
+
+    /// The condition of the cable at `p`, the same way.
+    pub fn cable_condition(&self, p: Pos) -> u32 {
+        self.index(p)
+            .map_or(CONDITION_FULL, |i| self.cable_condition[i])
+    }
+
+    /// Sets the condition of the structure at `p`, or of its cable with
+    /// `cable`. Positions off the map are ignored.
+    pub(crate) fn set_condition(&mut self, p: Pos, cable: bool, condition: u32) {
+        if let Some(i) = self.index(p) {
+            let list = match cable {
+                true => &mut self.cable_condition,
+                false => &mut self.condition,
+            };
+            list[i] = condition.min(CONDITION_FULL);
         }
     }
 
@@ -233,6 +266,7 @@ impl Map {
     pub(crate) fn set_cable(&mut self, p: Pos, kind: Option<u16>) {
         if let Some(i) = self.index(p) {
             self.cables[i] = kind.unwrap_or(NO_CABLE);
+            self.cable_condition[i] = CONDITION_FULL;
         }
     }
 
@@ -275,6 +309,7 @@ impl Map {
         if let Some(i) = self.index(p) {
             self.structure[i] = structure;
             self.tiles[i] = tile;
+            self.condition[i] = CONDITION_FULL;
         }
     }
 
@@ -708,15 +743,23 @@ impl Map {
         self.check_stairs().map_err(|e| e.to_string())
     }
 
-    /// A cable entry for every tile.
+    /// A cable entry, and a condition for its structure and cable, for
+    /// every tile, and no condition over full.
     fn check_cables(&self) -> Result<(), String> {
-        let n = self.cables.len();
-        match n == self.tiles.len() {
-            true => Ok(()),
-            false => Err(format!(
-                "map has {} tiles but cable for {n}",
-                self.tiles.len()
-            )),
+        let tiles = self.tiles.len();
+        for (what, n) in [
+            ("cable", self.cables.len()),
+            ("conditions", self.condition.len()),
+            ("cable conditions", self.cable_condition.len()),
+        ] {
+            if n != tiles {
+                return Err(format!("map has {tiles} tiles but {what} for {n}"));
+            }
+        }
+        let all = self.condition.iter().chain(&self.cable_condition);
+        match all.copied().find(|&c| c > CONDITION_FULL) {
+            Some(c) => Err(format!("a condition of {c} is over full")),
+            None => Ok(()),
         }
     }
 
@@ -774,6 +817,9 @@ impl Map {
         }
         for &cable in &self.cables {
             h.u64(u64::from(cable));
+        }
+        for &condition in self.condition.iter().chain(&self.cable_condition) {
+            h.u64(u64::from(condition));
         }
         for &heat in &self.heat {
             h.u64(heat);
