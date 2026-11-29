@@ -42,6 +42,9 @@ pub enum GameAction {
     Building,
     /// Show what you wear and what you could put on (`W`).
     Wear,
+    /// Show what's around you beside what's in your pockets, to move
+    /// items between them (`/`, decision D81).
+    Haul,
 }
 
 /// Something the player wants on the inventory screen.
@@ -209,6 +212,40 @@ fn list_action(key: KeyEvent, own: char) -> Option<ListAction> {
     }
 }
 
+/// Something the player wants on the move-items screen (`/`, D81).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HaulAction {
+    /// Highlight the line above or below, on the active side.
+    Up,
+    Down,
+    /// Give the keys to the other side.
+    Switch,
+    /// Move the highlighted item to the other side.
+    Move,
+    /// Move every item in the highlighted stack.
+    MoveAll,
+    Close,
+}
+
+/// The action for a key pressed on the move-items screen: up and down
+/// choose, Tab, `h`, `l` or the left and right arrows switch sides, Enter
+/// moves one, `,` the whole stack, and Esc, `/` or `q` close.
+pub fn haul_action(key: KeyEvent) -> Option<HaulAction> {
+    if !is_press(key) {
+        return None;
+    }
+    match (key.code, direction(key)) {
+        (KeyCode::Esc | KeyCode::Char('q' | '/'), _) => Some(HaulAction::Close),
+        (KeyCode::Tab | KeyCode::BackTab, _) => Some(HaulAction::Switch),
+        (_, Some(Dir::West | Dir::East)) => Some(HaulAction::Switch),
+        (KeyCode::Enter, _) => Some(HaulAction::Move),
+        (KeyCode::Char(','), _) => Some(HaulAction::MoveAll),
+        (_, Some(Dir::North)) => Some(HaulAction::Up),
+        (_, Some(Dir::South)) => Some(HaulAction::Down),
+        _ => None,
+    }
+}
+
 /// Something the player wants while the look or interact cursor is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorAction {
@@ -327,6 +364,7 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
         "sleep until rested (faster beside a bunk)",
     ),
     ('W', GameAction::Wear, "wear: put on and take off"),
+    ('/', GameAction::Haul, "move items: pick out or put down"),
     (
         'a',
         GameAction::ToggleOverlay(Overlay::Air),
@@ -841,6 +879,29 @@ mod tests {
             assert_eq!(crafting_action(press(code)), action, "{code:?}");
         }
         assert_eq!(crafting_action(release(KeyCode::Enter)), None);
+    }
+
+    #[test]
+    fn the_move_items_screen_has_its_own_keys() {
+        let cases = [
+            (KeyCode::Char('/'), Some(HaulAction::Close)),
+            (KeyCode::Esc, Some(HaulAction::Close)),
+            (KeyCode::Char('q'), Some(HaulAction::Close)),
+            (KeyCode::Tab, Some(HaulAction::Switch)),
+            (KeyCode::BackTab, Some(HaulAction::Switch)),
+            (KeyCode::Char('h'), Some(HaulAction::Switch)),
+            (KeyCode::Right, Some(HaulAction::Switch)),
+            (KeyCode::Enter, Some(HaulAction::Move)),
+            (KeyCode::Char(','), Some(HaulAction::MoveAll)),
+            (KeyCode::Char('k'), Some(HaulAction::Up)),
+            (KeyCode::Down, Some(HaulAction::Down)),
+            (KeyCode::Char('y'), None),
+        ];
+        for (code, action) in cases {
+            assert_eq!(haul_action(press(code)), action, "{code:?}");
+        }
+        assert_eq!(haul_action(release(KeyCode::Enter)), None);
+        assert_eq!(game(press(KeyCode::Char('/'))), Some(GameAction::Haul));
     }
 
     #[test]

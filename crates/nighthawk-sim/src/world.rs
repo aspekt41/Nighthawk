@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 mod build;
 mod grid;
+mod haul;
 mod sleep;
+
+pub use haul::Nearby;
 
 pub use grid::{Budget, CableState, PowerGrid};
 
@@ -115,6 +118,9 @@ pub enum Command {
     /// Sleep where you are until you're rested, or something wakes you
     /// (D80).
     Sleep,
+    /// Take the one item at `.0`, lying or inside furniture within reach,
+    /// into the first of your pockets it fits in (D81).
+    Take(ItemAt),
     /// Build construction number `construction` (its place in the world's
     /// list of constructions) with its first tile at `at`, beside you
     /// (D75).
@@ -161,6 +167,9 @@ pub enum Place {
     Furniture(Pos),
     /// Into pocket number `pocket` of worn item number `worn`.
     Pocket { worn: usize, pocket: usize },
+    /// Onto the floor of the tile at `.0`: your own, or one beside you
+    /// that you could stand on (D81).
+    Floor(Pos),
 }
 
 /// What to do with something that runs on a power cell, or breathes from
@@ -258,6 +267,12 @@ pub enum Event {
     Dropped(ItemRef),
     /// There's no item where a drop asked for one. No time passes.
     NothingToDrop,
+    /// The player put this item down on the floor of the tile at `at`,
+    /// beside them (D81).
+    DroppedBeside {
+        item: ItemRef,
+        at: Pos,
+    },
     /// The player put this item into a piece of furniture of kind number
     /// `into` (a locker, say).
     Stored {
@@ -454,6 +469,9 @@ pub const WAIT_SECONDS: u64 = 5;
 pub const DROP_SECONDS: u64 = 1;
 /// Putting an item into a locker or another container.
 pub const STORE_SECONDS: u64 = 2;
+/// Taking one item from the floor or out of a container (D81): as long as
+/// the shipped pick-up and take-out actions take for each item.
+pub const TAKE_SECONDS: u64 = 2;
 /// Moving an item from one of your pockets to another.
 pub const POCKET_SECONDS: u64 = 2;
 /// Loading a cell into something, swapping out the old one.
@@ -874,6 +892,7 @@ impl World {
             Command::Store { item, into } => self.store(item, into),
             Command::Power { item, act } => self.power(item, act),
             Command::Dress(dress) => self.dress(dress),
+            Command::Take(at) => self.take(at),
             // `act` sends only the commands above here.
             _ => Vec::new(),
         }
@@ -1440,6 +1459,7 @@ impl World {
         match into {
             Place::Furniture(at) => self.store_in_furniture(path, at),
             Place::Pocket { worn, pocket } => self.move_to_pocket(path, worn, pocket),
+            Place::Floor(at) => self.drop_onto(path, at),
         }
     }
 

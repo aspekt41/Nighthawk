@@ -327,6 +327,11 @@ fn item_event_text(world: &World, event: Event) -> Option<String> {
             Some(item_text(event, &item_name(world, id)))
         }
         Event::TookOut { item, from } => Some(took_out_text(world, item, from)),
+        Event::DroppedBeside { item, at } => Some(format!(
+            "You put the {} down to the {}.",
+            item_name(world, item),
+            crate::haul::way_to(world, at)
+        )),
         Event::Crafted { item, .. } => {
             Some(format!("You make {}.", a_or_an(&item_name(world, item))))
         }
@@ -462,6 +467,7 @@ fn storing_text(event: Event) -> String {
     match event {
         Event::Stored { .. } => "You put it away.".into(),
         Event::Pocketed { .. } => "You move it to another pocket.".into(),
+        Event::DroppedBeside { .. } => "You put it down beside you.".into(),
         Event::CannotStore(blocked) => cannot_store_text(blocked),
         _ => power_text(None, event)
             .or_else(|| dress_text(None, event))
@@ -1611,6 +1617,17 @@ mod tests {
             assert_eq!(describe_in(&world, event).as_deref(), Some(line));
             assert_eq!(describe(event).as_deref(), Some(line));
         }
+    }
+
+    #[test]
+    fn putting_something_down_beside_you_says_which_way() {
+        let world = real_world();
+        let item = world.worn()[0].id();
+        let at = world.player().step(nighthawk_sim::Dir::SouthWest);
+        let beside = Event::DroppedBeside { item, at };
+        let said = describe_in(&world, beside).unwrap();
+        assert!(said.ends_with("down to the south-west."), "{said}");
+        assert_eq!(describe(beside).unwrap(), "You put it down beside you.");
     }
 
     #[test]

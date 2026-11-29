@@ -11,10 +11,11 @@ use nighthawk_sim::{
 };
 use ratatui::crossterm::event::KeyEvent;
 
+use crate::haul::{self, HaulView, Side};
 use crate::help::{self, HelpContext, HelpView};
 use crate::keys::{
-    self, BlackoutAction, CursorAction, GameAction, HelpAction, InventoryAction, ListAction,
-    TitleAction,
+    self, BlackoutAction, CursorAction, GameAction, HaulAction, HelpAction, InventoryAction,
+    ListAction, TitleAction,
 };
 use crate::saves::SaveSlot;
 use crate::text;
@@ -86,6 +87,9 @@ pub struct App {
     /// While the wear screen is open (`W`), which line is highlighted
     /// (see [`ui::wear_entries`]).
     pub wearing: Option<usize>,
+    /// While the move-items screen is open (`/`, decision D81), which
+    /// side has the keys and what's highlighted on each.
+    pub hauling: Option<HaulView>,
     /// While you're blacked out, which option of the box is highlighted
     /// (see [`ui::blackout_options`]).
     pub blackout: usize,
@@ -119,6 +123,7 @@ impl App {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -159,6 +164,7 @@ impl App {
         self.on_blackout_key(key)
             || self.on_question_key(key)
             || self.on_help_key(key)
+            || self.on_haul_key(key)
             || self.on_list_screen_key(key)
             || self.on_cursor_key(key)
     }
@@ -184,7 +190,9 @@ impl App {
     /// that's open, else playing.
     fn help_context(&self) -> HelpContext {
         let cursor = self.cursor.map(|c| c.mode);
-        if self.inventory.is_some() {
+        if self.hauling.is_some() {
+            HelpContext::Hauling
+        } else if self.inventory.is_some() {
             HelpContext::Inventory
         } else if self.crafting.is_some() {
             HelpContext::Crafting
@@ -243,6 +251,89 @@ impl App {
         };
         self.answer_direction(key, asking);
         true
+    }
+
+    /// A key for the move-items screen, if it's open. Returns whether it
+    /// took the key.
+    fn on_haul_key(&mut self, key: KeyEvent) -> bool {
+        let Some(view) = self.hauling else {
+            return false;
+        };
+        if let Some(action) = keys::haul_action(key) {
+            self.on_haul(view, action);
+        }
+        true
+    }
+
+    /// Moves a highlight, switches sides, closes the screen, or moves the
+    /// highlighted item (or its whole stack) to the other side. The
+    /// screen stays open after moving things, so you can move more.
+    fn on_haul(&mut self, view: HaulView, action: HaulAction) {
+        let Screen::Playing(world) = &self.screen else {
+            return;
+        };
+        let rows = match view.side {
+            Side::Around => haul::around_rows(world).len(),
+            Side::OnYou => haul::on_you_rows(world).len(),
+        };
+        let line = match view.side {
+            Side::Around => view.around,
+            Side::OnYou => view.on_you,
+        };
+        let moved = |line: usize| match view.side {
+            Side::Around => HaulView {
+                around: line,
+                ..view
+            },
+            Side::OnYou => HaulView {
+                on_you: line,
+                ..view
+            },
+        };
+        self.hauling = match action {
+            HaulAction::Close => None,
+            HaulAction::Up => Some(moved(line.saturating_sub(1))),
+            HaulAction::Down => Some(moved((line + 1).min(rows.saturating_sub(1)))),
+            HaulAction::Switch => Some(HaulView {
+                side: match view.side {
+                    Side::Around => Side::OnYou,
+                    Side::OnYou => Side::Around,
+                },
+                ..view
+            }),
+            HaulAction::Move | HaulAction::MoveAll => {
+                let all = action == HaulAction::MoveAll;
+                self.haul(haul::moves(world, view, all));
+                return;
+            }
+        };
+    }
+
+    /// Sends each of `moves` to the world in turn, stopping at the first
+    /// that's refused (it takes no time; its reason is in the log) or if
+    /// you black out, then keeps the screen's highlights on their lists.
+    fn haul(&mut self, moves: Vec<Command>) {
+        if moves.is_empty() {
+            self.push_log("There's nothing there to move.".into());
+        }
+        for command in moves {
+            let before = self.seconds();
+            self.apply(command);
+            if self.seconds() == before || self.hauling.is_none() {
+                break;
+            }
+        }
+        if let (Screen::Playing(world), Some(view)) = (&self.screen, self.hauling) {
+            self.hauling = Some(haul::clamped(world, view));
+        }
+    }
+
+    /// The game clock, while playing.
+    fn seconds(&self) -> Option<u64> {
+        match &self.screen {
+            Screen::Playing(world) => Some(world.seconds()),
+            Screen::Title(_) => None,
+        }
     }
 
     /// A key for the inventory, crafting, build or wear screen, whichever
@@ -321,6 +412,7 @@ impl App {
             | GameAction::Inventory
             | GameAction::Crafting
             | GameAction::Building
+            | GameAction::Haul
             | GameAction::Wear => self.change_view(action),
             GameAction::BeginShortcut(action) => {
                 let name = match &self.screen {
@@ -352,6 +444,7 @@ impl App {
             }
             GameAction::Crafting => self.crafting = Some(0),
             GameAction::Building => self.building = Some(0),
+            GameAction::Haul => self.hauling = Some(HaulView::default()),
             _ => self.wearing = Some(0),
         }
     }
@@ -792,6 +885,7 @@ impl App {
             self.crafting = None;
             self.building = None;
             self.wearing = None;
+            self.hauling = None;
             self.cursor = None;
             self.asking_direction = None;
             self.blackout = 0;
@@ -2209,5 +2303,80 @@ mod tests {
         assert_eq!(app.help, None, "only in a game");
         app.on_help(HelpView::new(HelpContext::Playing), HelpAction::Down);
         assert_eq!(app.help, None, "no game: ignored");
+    }
+
+    // --- Moving items (/) --------------------------------------------
+
+    /// An app playing the haul screen's pile world (see `haul::tests`).
+    fn hauling_app() -> (App, tempfile::TempDir) {
+        let (mut app, dir) = new_app(Some(1));
+        app.screen = Screen::Playing(Box::new(crate::haul::tests::pile_world()));
+        (app, dir)
+    }
+
+    fn press_codes(app: &mut App, codes: &[ratatui::crossterm::event::KeyCode]) {
+        use ratatui::crossterm::event::KeyModifiers;
+        for &code in codes {
+            app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+    }
+
+    #[test]
+    fn slash_opens_the_move_items_screen_and_its_keys_move_things() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter, Esc, Tab};
+        let (mut app, _dir) = hauling_app();
+        press_codes(&mut app, &[Char('/')]);
+        assert_eq!(app.hauling, Some(HaulView::default()));
+        assert_eq!(app.help_context(), HelpContext::Hauling);
+        // Down to the steel stack, and take one.
+        press_codes(&mut app, &[Char('j'), Enter]);
+        let picked = "You pick up the scrap (Steel).".to_string();
+        assert!(app.log.contains(&picked), "{:?}", app.log);
+        assert_eq!(world(&app).floor_items().len(), 2);
+        // Take the rest of the stack, then go up past the top.
+        press_codes(&mut app, &[Char(','), Char('k'), Char('k')]);
+        assert_eq!(world(&app).floor_items().len(), 1);
+        assert_eq!(app.hauling.unwrap().around, 0);
+        // To your pockets, then down past the bottom: one stack there.
+        press_codes(&mut app, &[Tab, Char('j'), Char('j')]);
+        let view = app.hauling.unwrap();
+        assert_eq!((view.side, view.on_you), (Side::OnYou, 0));
+        // Put the whole stack down at your feet (here is highlighted).
+        press_codes(&mut app, &[Char(',')]);
+        assert_eq!(world(&app).floor_items().len(), 3);
+        press_codes(&mut app, &[Char('l'), Esc]);
+        assert_eq!(app.hauling, None);
+    }
+
+    #[test]
+    fn moving_a_stack_stops_at_the_first_refusal() {
+        use ratatui::crossterm::event::KeyCode::{Char, Enter};
+        let (mut app, _dir) = hauling_app();
+        // Out of the jumpsuit, you have no pockets.
+        app.apply(Command::Dress(Dress::TakeOff(0)));
+        let seconds = world(&app).seconds();
+        let lines = app.log.len();
+        press_codes(
+            &mut app,
+            &[Char('/'), Char('j'), Char(','), Char('k'), Enter],
+        );
+        assert_eq!(world(&app).seconds(), seconds, "refused: no time");
+        let said: Vec<&String> = app.log[lines..].iter().collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("There's no room in your pockets"));
+        assert_eq!(said[1], "There's nothing there to move.");
+    }
+
+    #[test]
+    fn blacking_out_closes_the_move_items_screen() {
+        let (mut app, _dir) = airless(false);
+        app.hauling = Some(HaulView::default());
+        app.close_screens_if_blacked_out();
+        assert_eq!(app.hauling, None);
+        assert_eq!(app.seconds(), Some(world(&app).seconds()));
+        app.screen = Screen::Title(TitleMenu::new(false));
+        assert_eq!(app.seconds(), None);
+        app.on_haul(HaulView::default(), HaulAction::Close);
+        assert_eq!(app.hauling, None, "no game: nothing to do");
     }
 }

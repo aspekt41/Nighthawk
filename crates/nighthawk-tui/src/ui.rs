@@ -27,6 +27,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 
 use crate::app::{App, Screen};
+use crate::haul::{self, HaulView};
 use crate::help::{self, HelpView};
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
@@ -92,6 +93,8 @@ pub struct View {
     pub building: Option<usize>,
     /// The highlighted line, while the wear screen is open.
     pub wearing: Option<usize>,
+    /// The move-items screen, while it's open (`/`, decision D81).
+    pub hauling: Option<HaulView>,
     /// The highlighted option of the box shown while blacked out.
     pub blackout: usize,
     /// The help screen, while it's open (`?`): it's shown over any of the
@@ -111,6 +114,7 @@ pub fn render(app: &App, frame: &mut Frame) {
         crafting: app.crafting,
         building: app.building,
         wearing: app.wearing,
+        hauling: app.hauling,
         blackout: app.blackout,
         help: app.help,
     };
@@ -1038,7 +1042,7 @@ fn solid_or_open(tile: Tile) -> &'static str {
 }
 
 /// "ladder up" → "Ladder up".
-fn capitalised(text: &str) -> String {
+pub(crate) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -1233,6 +1237,10 @@ fn slot_of(world: &World, item: &Item) -> String {
 fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
     if let Some(help) = view.help {
         help::render_help(world, help, area, frame);
+        return true;
+    }
+    if let Some(hauling) = view.hauling {
+        haul::render(world, hauling, area, frame);
         return true;
     }
     // `if let … else if let …` tries each screen in turn; the first open
@@ -2689,6 +2697,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -2735,6 +2744,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         }
@@ -2980,6 +2990,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -3255,6 +3266,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -3520,6 +3532,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -3898,6 +3911,7 @@ mod tests {
             crafting: Some(0),
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -3978,6 +3992,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout,
             help: None,
         };
@@ -4008,6 +4023,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: Some(0),
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -4047,6 +4063,7 @@ mod tests {
             crafting: Some(0),
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
@@ -4075,6 +4092,7 @@ mod tests {
             crafting: None,
             building: None,
             wearing: None,
+            hauling: None,
             blackout: 0,
             help: None,
         };
