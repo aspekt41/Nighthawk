@@ -48,7 +48,7 @@ thing: no Rust outside tests may name an id like `"door"`
 | `crafts/` | `craft.rs` | How items become items (the `C` screen) |
 | `constructions/` | `construction.rs` | What you can build on a tile (the `B` screen) |
 | `wear/` | `wear.rs` | What wears out while it runs, how fast, and the tools and parts that keep it going (D89) |
-| `maps/` | `map_file.rs` (+ `map_file/wiring.rs`) | The ship: decks of rows, a legend, items and furniture placed, and the wiring drawn over them |
+| `maps/` | `map_file.rs` (+ `map_file/wiring.rs`) | The ships: decks of rows, a legend (and each deck's own additions), items and furniture placed, and the wiring drawn over them. `aft_ring` starts a new game; `nighthawk` is the big ship, chosen with `--ship` (D91) |
 
 `content.rs` loads them all, in the order of `CONTENT_FOLDERS` (a kind may
 refer only to kinds before it), into one `Content`. Each module has the

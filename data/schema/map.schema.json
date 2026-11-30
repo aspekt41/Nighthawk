@@ -65,6 +65,13 @@
     "DeckFile": {
       "type": "object",
       "properties": {
+        "legend": {
+          "description": "Optional: more legend entries for this deck only, added to the\nmap's `legend`. An entry here for a character the map's legend\nalso has wins on this deck. A big ship keeps each deck's own\nlockers and crates next to the deck that uses them.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/LegendEntry"
+          }
+        },
         "name": {
           "description": "Shown as the map panel's title while you're on this deck. Optional:\nwithout it the deck is called \"Deck 0\", \"Deck 1\" and so on.",
           "type": [

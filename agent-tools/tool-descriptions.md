@@ -125,7 +125,8 @@ agent-tools/play.py 'V{h*4}' '{Esc}' l             # named keys: {Esc} {Enter} {
 agent-tools/play.py 'lelg{h*3}ehhx' --grep 'cut through|Pos'   # only the lines you need
 agent-tools/play.py lll --lines 19:23              # only screen rows 19 to 23
 agent-tools/play.py lll --twice                    # same keys twice: identical screens?
-agent-tools/play.py --seed 7 --size 100x30 ...     # another ship or terminal size
+agent-tools/play.py --seed 7 --size 100x30 ...     # another seed or terminal size
+agent-tools/play.py --ship nighthawk ...           # new game on the big ship (D91)
 agent-tools/play.py --data /tmp/bad                # point at a bad data folder
 agent-tools/play.py --no-seed n                    # start on the title menu, press n
 ```

@@ -11,6 +11,17 @@
       "thermal_conductivity": 320,
       "hardness": 40,
       "tags": ["organic", "rigid"]
+    },
+    {
+      "id": "plant_matter",
+      "name": "Plant matter",
+      "description": "Dead stems, leaves and roots, dried brown and brittle.",
+      "colour": "green",
+      "density": 600,
+      "specific_heat": 1700,
+      "thermal_conductivity": 120,
+      "hardness": 5,
+      "tags": ["organic"]
     }
   ]
 }

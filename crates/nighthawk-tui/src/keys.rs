@@ -549,13 +549,13 @@ mod tests {
 
     /// The shipped actions, from `data/actions/`.
     fn actions() -> Vec<Action> {
-        let map = crate::content::load_start_map().unwrap();
+        let map = crate::content::load_start_map(None).unwrap();
         map.content.actions().to_vec()
     }
 
     /// The number of the shipped action with this id.
     fn number(id: &str) -> u16 {
-        let map = crate::content::load_start_map().unwrap();
+        let map = crate::content::load_start_map(None).unwrap();
         map.content.action_index(id).unwrap()
     }
 

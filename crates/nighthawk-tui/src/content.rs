@@ -138,13 +138,14 @@ pub fn load_map(data_dir: &Path, map_id: &str) -> Result<LoadedMap, LoadError> {
     parse_map(&text, &content).map_err(|source| LoadError::Map { path, source })
 }
 
-/// Finds the data folder and loads the map every new game starts on.
-pub fn load_start_map() -> Result<LoadedMap, LoadError> {
+/// Finds the data folder and loads the map new games start on: `ship`
+/// (a file name in `data/maps/` without `.json`), or [`START_MAP`].
+pub fn load_start_map(ship: Option<&str>) -> Result<LoadedMap, LoadError> {
     let candidates = data_dir_candidates();
     let dir = find_data_dir(&candidates).ok_or_else(|| LoadError::NoDataDir {
         tried: candidates.clone(),
     })?;
-    load_map(dir, START_MAP)
+    load_map(dir, ship.unwrap_or(START_MAP))
 }
 
 #[cfg(test)]
@@ -189,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_start_world_loads_from_the_default_locations() {
-        let map = load_start_map().unwrap();
+        let map = load_start_map(None).unwrap();
         assert_eq!(map.name, "Aft habitation ring");
         assert_eq!(map.deck_names[0], "Stasis bay");
     }

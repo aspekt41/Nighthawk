@@ -413,6 +413,9 @@ class PlayOutputTests(unittest.TestCase):
         no_seed = play.game_command(Path("/repo"), self.args("--no-seed", "--data", "/d"), "/s")
         self.assertIn("NIGHTHAWK_DATA='/d'", no_seed)
         self.assertNotIn("--seed", no_seed)
+        self.assertNotIn("--ship", command)
+        big = play.game_command(Path("/repo"), self.args("--ship", "nighthawk"), "/s")
+        self.assertIn("--seed 42 --ship 'nighthawk';", big)
 
     def test_quoting_survives_single_quotes(self):
         self.assertEqual(play.sh_quote("it's"), "'it'\\''s'")

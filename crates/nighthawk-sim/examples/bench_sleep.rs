@@ -6,11 +6,12 @@
 //! cargo run --release -p nighthawk-sim --example bench_sleep -- bench 1
 //! ```
 //!
-//! With no arguments it runs both ships: the benchmark ship
-//! (`tests/bench_ship`), sleeping a full night in its bunk room, and
-//! today's ship (`data/maps/aft_ring.json`), waiting out the same 8 hours
-//! 5 seconds at a time. The first argument picks one (`bench` or
-//! `today`), and a second runs only that many hours (at least 1: you
+//! With no arguments it runs every ship: the benchmark ship
+//! (`tests/bench_ship`), sleeping a full night in its bunk room, today's
+//! ship (`data/maps/aft_ring.json`) and the big ship being built in M4.4
+//! (`data/maps/nighthawk.json`), each waiting out the same 8 hours 5
+//! seconds at a time. The first argument picks one (`bench`, `today` or
+//! `nighthawk`), and a second runs only that many hours (at least 1: you
 //! must be 2 hours tired to fall asleep, and a bed halves that), which is
 //! quicker under a profiler (see TOOLING.md).
 //!
@@ -38,16 +39,21 @@ const BED_RECOVERY: u64 = 4;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let ship = args.first().map_or("both", String::as_str);
+    let ship = args.first().map_or("all", String::as_str);
     let seconds = match args.get(1) {
         Some(hours) => hours.parse::<u64>().expect("hours is a number").max(1) * 3600,
         None => NIGHT_S,
     };
-    if matches!(ship, "both" | "bench") {
+    if matches!(ship, "all" | "bench") {
         run("benchmark ship, sleeping", || sleep_on_bench_ship(seconds));
     }
-    if matches!(ship, "both" | "today") {
-        run("today's ship, waiting", || wait_on_todays_ship(seconds));
+    if matches!(ship, "all" | "today") {
+        run("today's ship, waiting", || {
+            wait_out(common::start_world(1), seconds)
+        });
+    }
+    if matches!(ship, "all" | "nighthawk") {
+        run("the Nighthawk, waiting", || wait_out(nighthawk(), seconds));
     }
 }
 
@@ -84,9 +90,15 @@ fn sleep_on_bench_ship(seconds: u64) -> (World, u64) {
     (world, slept)
 }
 
-/// Today's ship from a fresh start, waiting out `seconds`.
-fn wait_on_todays_ship(seconds: u64) -> (World, u64) {
-    let mut world = common::start_world(1);
+/// A new game on the Nighthawk, the big ship (M4.4).
+fn nighthawk() -> World {
+    let path = common::data_dir().join("maps/nighthawk.json");
+    let text = std::fs::read_to_string(path).expect("the Nighthawk is readable");
+    World::new(common::parse(&text), 1)
+}
+
+/// `world`, from a fresh start, waiting out `seconds`.
+fn wait_out(mut world: World, seconds: u64) -> (World, u64) {
     for _ in 0..seconds / WAIT_S {
         world.apply(Command::Wait);
     }

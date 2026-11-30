@@ -70,19 +70,23 @@ fn every_shipped_map_id_matches_its_file_name() {
 }
 
 #[test]
-fn the_starting_map_has_no_way_off_its_edges() {
+fn no_shipped_map_has_a_way_off_its_edges() {
     // The player must not be able to walk off the map. Edge tiles are hull:
     // plain bulkhead, or damaged hull (cracks and breaches leak air, but
-    // they're solid).
-    let text = fs::read_to_string(maps_dir().join("aft_ring.json")).unwrap();
-    let loaded = load(&text).unwrap();
-    let map = &loaded.map;
-    let on_edge =
-        |p: &Pos| p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
-    for p in map.positions().filter(on_edge) {
-        let structure = map.structure_index(p).unwrap();
-        let name = &loaded.content.structures()[usize::from(structure)].name;
-        assert!(!passable(&loaded, p), "{p:?} is a {name}");
+    // they're solid), or a viewport.
+    for (path, loaded) in shipped_maps() {
+        let map = &loaded.map;
+        let on_edge =
+            |p: &Pos| p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
+        for p in map.positions().filter(on_edge) {
+            let structure = map.structure_index(p).unwrap();
+            let name = &loaded.content.structures()[usize::from(structure)].name;
+            assert!(
+                !passable(&loaded, p),
+                "{}: {p:?} is a {name}",
+                path.display()
+            );
+        }
     }
 }
 
@@ -136,7 +140,15 @@ fn the_starting_map_has_hull_damage_to_vent_through() {
     );
 }
 
-/// Every map file in `data/maps`, loaded.
+/// A new game on every map file in `data/maps`.
+fn shipped_worlds() -> Vec<World> {
+    shipped_maps()
+        .into_iter()
+        .map(|(_, loaded)| World::new(loaded, 1))
+        .collect()
+}
+
+/// Every map file in `data/maps`, loaded, in file-name order.
 fn shipped_maps() -> Vec<(PathBuf, LoadedMap)> {
     let mut maps = Vec::new();
     for entry in fs::read_dir(maps_dir()).expect("data/maps exists") {
@@ -146,6 +158,7 @@ fn shipped_maps() -> Vec<(PathBuf, LoadedMap)> {
             maps.push((path, loaded));
         }
     }
+    maps.sort_by(|a, b| a.0.cmp(&b.0));
     maps
 }
 
@@ -206,13 +219,18 @@ fn the_starting_map_has_more_than_one_deck() {
 }
 
 #[test]
-fn the_hull_is_nanocarbon_hull_structures_and_the_inside_is_neither() {
+fn every_ship_has_a_hull_of_nanocarbon_hull_structures_and_the_inside_is_neither() {
+    for world in shipped_worlds() {
+        check_hull(&world);
+    }
+}
+
+fn check_hull(world: &World) {
     // Every tile on the map's border is a hull structure (plating, a crack
     // or a breach), made of Nanocarbon Alloy. Inside the ship, hull only
     // thickens the border where it touches it (as at the generator
     // passage's breach, which sits one tile in, D64); everything else
     // inside is neither.
-    let world = common::start_world(1);
     let map = world.map();
     let on_edge =
         |p: Pos| p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
@@ -236,20 +254,22 @@ fn the_hull_is_nanocarbon_hull_structures_and_the_inside_is_neither() {
 }
 
 #[test]
-fn every_shipped_structure_is_on_the_starting_map_or_made_by_a_recipe_or_construction() {
+fn every_shipped_structure_is_on_a_shipped_map_or_made_by_a_recipe_or_construction() {
     // A structure nothing uses is probably a typo in a map's legend, a
     // recipe or a construction.
-    let world = common::start_world(1);
+    let worlds = shipped_worlds();
     let content = common::content();
-    let mut used: HashSet<&str> = world
-        .map()
-        .positions()
-        .map(|p| world.structure_at(p).unwrap().id.as_str())
+    let mut used: HashSet<&str> = worlds
+        .iter()
+        .flat_map(|world| {
+            let at = move |p| world.structure_at(p).unwrap().id.as_str();
+            world.map().positions().map(at)
+        })
         .collect();
     used.extend(content.recipes().iter().filter_map(|r| r.to.as_deref()));
     let built = content.constructions().iter();
     used.extend(built.filter_map(|c| c.structure.as_deref()));
-    for structure in world.structures() {
+    for structure in content.structures() {
         assert!(
             used.contains(structure.id.as_str()),
             "{} is unused",
@@ -380,12 +400,15 @@ fn bones_and_torn_padding_lie_about_the_stasis_bay() {
 }
 
 #[test]
-fn every_kind_of_furniture_is_somewhere_in_the_ship_or_can_be_built() {
+fn every_kind_of_furniture_is_somewhere_on_a_ship_or_can_be_built() {
+    let worlds = shipped_worlds();
     let world = common::start_world(1);
     let built = world.content().constructions().iter();
     let buildable: Vec<&str> = built.filter_map(|c| c.furniture.as_deref()).collect();
     for (kind, furniture) in (0..).zip(world.content().furniture()) {
-        let placed = world.furniture().iter().any(|p| p.kind == kind);
+        let placed = worlds
+            .iter()
+            .any(|w| w.furniture().iter().any(|p| p.kind == kind));
         let can_build = buildable.contains(&furniture.id.as_str());
         assert!(placed || can_build, "no {} anywhere", furniture.id);
     }
@@ -531,6 +554,37 @@ fn beside_the_gear_locker_its_tools_are_at_hand_and_things_can_go_back_in() {
     assert_eq!(world.furniture_at(GEAR_LOCKER).unwrap().contents.len(), 1);
 }
 
+/// The tool that takes a kind of furniture apart. Heavy things bolted to
+/// the deck and plumbing take a wrench, a dead plant is cut out of its
+/// pot, and the rest is screwed together.
+fn dismantling_tool(id: &str) -> &'static str {
+    const BOLTED: [&str; 18] = [
+        "bunk",
+        "locker",
+        "workbench",
+        "hand_crank",
+        "oxygen_station",
+        "toilet",
+        "sink",
+        "shower",
+        "exercise_bike",
+        "storage_rack",
+        "tool_cabinet",
+        "freight_container",
+        "debris",
+        "water_tank",
+        "lab_bench",
+        "lathe",
+        "drill_press",
+        "coolant_pump",
+    ];
+    match id {
+        "potted_plant" => "CUT",
+        id if BOLTED.contains(&id) => "WRENCH",
+        _ => "SCREW",
+    }
+}
+
 #[test]
 fn every_kind_of_furniture_can_be_smashed_or_dismantled_with_a_tool() {
     let world = common::start_world(1);
@@ -544,11 +598,7 @@ fn every_kind_of_furniture_can_be_smashed_or_dismantled_with_a_tool() {
                 .unwrap_or_else(|| panic!("no {action} recipe for {}", furniture.id))
         };
         assert!(recipe("smash").needs.is_empty(), "smashing needs no tool");
-        // Bunks, lockers, the workbench and the hand crank are bolted to
-        // the deck; the rest are screwed together.
-        let bolted = ["bunk", "locker", "workbench", "hand_crank"];
-        let bolted = bolted.contains(&furniture.id.as_str());
-        let tool = if bolted { "WRENCH" } else { "SCREW" };
+        let tool = dismantling_tool(&furniture.id);
         let needs: Vec<(&str, u8)> = recipe("dismantle")
             .needs
             .iter()
@@ -776,14 +826,18 @@ fn two_scraps_repair_the_cut_side_room_door() {
 }
 
 #[test]
-fn every_shipped_item_can_be_had_on_the_ship() {
+fn every_shipped_item_can_be_had_on_a_ship() {
     // Lying about, inside furniture, worn at the start (and whatever is in
     // their pockets and slots), given by salvage, or made by a craft:
     // an item nothing provides is probably a typo or a forgotten source.
+    let worlds = shipped_worlds();
     let world = common::start_world(1);
-    let mut placed: Vec<&nighthawk_sim::Item> = world.worn().iter().collect();
-    placed.extend(world.floor_items().iter().map(|f| &f.item));
-    placed.extend(world.furniture().iter().flat_map(|p| p.contents.iter()));
+    let mut placed: Vec<&nighthawk_sim::Item> = Vec::new();
+    for w in &worlds {
+        placed.extend(w.worn().iter());
+        placed.extend(w.floor_items().iter().map(|f| &f.item));
+        placed.extend(w.furniture().iter().flat_map(|p| p.contents.iter()));
+    }
     let mut had: HashSet<String> = HashSet::new();
     while let Some(item) = placed.pop() {
         had.insert(world.item_types()[usize::from(item.kind)].id.clone());
@@ -804,7 +858,7 @@ fn every_shipped_item_can_be_had_on_the_ship() {
 }
 
 #[test]
-fn the_crew_bunks_are_the_only_beds_and_are_on_the_ship() {
+fn the_beds_are_bunks_couches_and_medical_beds_and_every_ship_has_one() {
     let world = common::start_world(1);
     let kinds = world.content().furniture();
     let beds: Vec<&str> = kinds
@@ -812,11 +866,14 @@ fn the_crew_bunks_are_the_only_beds_and_are_on_the_ship() {
         .filter(|k| k.bed)
         .map(|k| k.id.as_str())
         .collect();
-    assert_eq!(beds, ["bunk"], "sleeping beside one is faster (D80)");
-    let bunk = kinds.iter().position(|k| k.bed).unwrap();
-    let placed = world
-        .furniture()
-        .iter()
-        .any(|p| usize::from(p.kind) == bunk);
-    assert!(placed, "there's a bunk to sleep in");
+    assert_eq!(
+        beds,
+        ["bunk", "couch", "med_bed"],
+        "sleeping beside one is faster (D80)"
+    );
+    for world in shipped_worlds() {
+        let bed = |p: &Piece| kinds[usize::from(p.kind)].bed;
+        let placed = world.furniture().iter().any(bed);
+        assert!(placed, "there's a bed to sleep in on {}", world.area_name());
+    }
 }

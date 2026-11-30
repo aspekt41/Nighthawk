@@ -2004,24 +2004,34 @@ fn item_facts(world: &World, item: &Item) -> Vec<String> {
 }
 
 /// Where a canister refills (D69): "Its canister refills beside a stasis
-/// chamber." `None` if nothing on this ship refills one.
+/// chamber." Only the kinds of furniture on this ship count. `None` if
+/// nothing on this ship refills one.
 fn refill_fact(world: &World, loose: bool) -> Option<String> {
-    let refillers: Vec<&str> = world
-        .content()
-        .furniture()
-        .iter()
-        .filter(|k| k.refills_ml_per_s > 0)
-        .map(|k| k.name.as_str())
+    let on_ship = |kind: usize| {
+        world
+            .furniture()
+            .iter()
+            .any(|p| usize::from(p.kind) == kind)
+    };
+    let refillers: Vec<&str> = (world.content().furniture().iter().enumerate())
+        .filter(|&(kind, k)| k.refills_ml_per_s > 0 && on_ship(kind))
+        .map(|(_, k)| k.name.as_str())
         .collect();
     let (first, rest) = refillers.split_first()?;
     let names = rest
         .iter()
-        .fold(format!("a {first}"), |all, n| format!("{all} or a {n}"));
+        .fold(a_or_an(first), |all, n| format!("{all} or {}", a_or_an(n)));
     Some(if loose {
         format!("Put it inside {names} to refill it.")
     } else {
         format!("Its canister refills beside {names} while you wear it, or inside with the suit.")
     })
+}
+
+/// "a stasis chamber", "an oxygen station": the article for a name.
+fn a_or_an(name: &str) -> String {
+    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+    format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
 /// What a sealed suit breathes from (D67): "Sealed, it breathes 36 ml of
@@ -2363,7 +2373,7 @@ mod tests {
 
     #[test]
     fn render_draws_whichever_screen_the_app_is_on() {
-        let map = crate::content::load_start_map().unwrap();
+        let map = crate::content::load_start_map(None).unwrap();
         let on_title = crate::app::App::new(map.clone(), None, None, || 1);
         assert!(draw_screen(80, 24, |f| render(&on_title, f)).contains("N I G H T H A W K"));
         let playing = crate::app::App::new(map, None, Some(5), || 1);
@@ -2623,7 +2633,7 @@ mod tests {
 
     #[test]
     fn the_real_map_shows_its_ladder_and_deck_name() {
-        let map = crate::content::load_start_map().unwrap();
+        let map = crate::content::load_start_map(None).unwrap();
         let mut world = World::new(map, 1);
         // Walk to the ladder at (27, 2) and look at the screen there.
         for _ in 0..5 {
@@ -2746,7 +2756,7 @@ mod tests {
 
     #[test]
     fn the_heat_overlay_shows_the_cold_crew_deck_and_is_labelled() {
-        let map = crate::content::load_start_map().unwrap();
+        let map = crate::content::load_start_map(None).unwrap();
         let mut world = World::new(map, 1);
         let heat = View {
             overlay: Some(Overlay::Heat),
@@ -2938,7 +2948,7 @@ mod tests {
     // --- Look mode and materials -----------------------------------------------
 
     fn real_world() -> World {
-        World::new(crate::content::load_start_map().unwrap(), 1)
+        World::new(crate::content::load_start_map(None).unwrap(), 1)
     }
 
     /// The real world, after taking the gear (the cutter and the lamp)
@@ -3101,13 +3111,22 @@ mod tests {
     /// You, wearing the jumpsuit and the rescue suit (its canister full),
     /// in a lit room with no air on the real content (D67).
     fn suited() -> World {
-        let rows = ["HHHEHHH", "H.....H", "H..@..H", "HHHHHHH"];
+        // A stasis chamber (P) in the far corner, out of reach, refills
+        // canisters: the hints name it.
+        let rows = [
+            "HHHHEHHHH",
+            "HPP.....H",
+            "H.......H",
+            "H.....@.H",
+            "HHHHHHHHH",
+        ];
         let json = format!(
             r##"{{ "id": "t", "name": "T",
                  "player_wears": [ {{ "item": "jumpsuit" }},
                                    {{ "item": "rescue_suit", "charge_percent": 100 }} ],
                  "legend": {{ "H": "hull_plating", ".": "deck_plating", "@": "deck_plating",
-                             "E": "emergency_light" }},
+                             "E": "emergency_light",
+                             "P": {{ "structure": "deck_plating", "furniture": "your_stasis_chamber" }} }},
                  "decks": [ {{ "rows": {rows:?}, "pressure": 0 }} ] }}"##
         );
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
@@ -3146,6 +3165,16 @@ mod tests {
         let refill = "Its canister refills beside a stasis chamber while you wear it, or inside with the suit.".to_string();
         assert!(said.contains(&refill), "{said:?}");
         assert!(said.contains(&"r load a canister   u take it out".to_string()));
+    }
+
+    #[test]
+    fn the_refill_hint_names_what_is_on_this_ship_with_the_right_article() {
+        let map = crate::content::load_start_map(Some("nighthawk")).unwrap();
+        let world = World::new(map, 1);
+        assert_eq!(
+            refill_fact(&world, true).as_deref(),
+            Some("Put it inside an oxygen station or a stasis chamber to refill it.")
+        );
     }
 
     #[test]
@@ -3577,7 +3606,7 @@ mod tests {
     fn the_app_draws_its_inventory_in_whichever_face_it_is_in() {
         use crate::keys::GameAction;
         let mut app = crate::app::App::new(
-            crate::content::load_start_map().unwrap(),
+            crate::content::load_start_map(None).unwrap(),
             None,
             Some(7),
             || 7,

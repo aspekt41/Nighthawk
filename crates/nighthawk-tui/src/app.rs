@@ -1099,7 +1099,7 @@ mod tests {
     fn new_app(seed: Option<u64>) -> (App, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(
-            load_start_map().unwrap(),
+            load_start_map(None).unwrap(),
             Some(SaveSlot::in_dir(dir.path())),
             seed,
             fixed_seed,
@@ -1276,7 +1276,12 @@ mod tests {
         let blocker = dir.path().join("file_not_folder");
         std::fs::write(&blocker, "").unwrap();
         let slot = SaveSlot::in_dir(&blocker);
-        let mut app = App::new(load_start_map().unwrap(), Some(slot), Some(7), fixed_seed);
+        let mut app = App::new(
+            load_start_map(None).unwrap(),
+            Some(slot),
+            Some(7),
+            fixed_seed,
+        );
 
         app.on_game(ToTitle);
         assert!(
@@ -1323,7 +1328,7 @@ mod tests {
 
     #[test]
     fn without_a_save_folder_you_can_still_play_and_leave() {
-        let mut app = App::new(load_start_map().unwrap(), None, None, fixed_seed);
+        let mut app = App::new(load_start_map(None).unwrap(), None, None, fixed_seed);
         assert!(!menu(&app).can_continue());
         app.on_title(TitleAction::Choose);
         assert!(app.log.iter().any(|l| l.contains("won't be saved")));
@@ -1337,7 +1342,7 @@ mod tests {
     fn continue_without_a_save_folder_explains() {
         // Can't normally be reached (Continue is greyed out), but `choose`
         // must still handle it.
-        let mut app = App::new(load_start_map().unwrap(), None, None, fixed_seed);
+        let mut app = App::new(load_start_map(None).unwrap(), None, None, fixed_seed);
         app.choose(MenuItem::Continue);
         assert_eq!(
             menu(&app).message(),

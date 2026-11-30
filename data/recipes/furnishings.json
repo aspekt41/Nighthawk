@@ -1,0 +1,990 @@
+{
+  "$schema": "../schema/recipes.schema.json",
+  "recipes": [
+    {
+      "id": "smash_med_bed",
+      "action": "smash",
+      "furniture": "med_bed",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "polyester",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_med_bed",
+      "action": "dismantle",
+      "furniture": "med_bed",
+      "seconds": 180,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 3 },
+        { "item": "scrap", "material": "polyester", "count": 2 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_wall_cabinet",
+      "action": "smash",
+      "furniture": "wall_cabinet",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": [0, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_wall_cabinet",
+      "action": "dismantle",
+      "furniture": "wall_cabinet",
+      "seconds": 90,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": 2
+        },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_surgical_table",
+      "action": "smash",
+      "furniture": "surgical_table",
+      "seconds": 90,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 3]
+        },
+        {
+          "item": "metal_pipe",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_surgical_table",
+      "action": "dismantle",
+      "furniture": "surgical_table",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 3 },
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "glass_lens", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_diagnostic_scanner",
+      "action": "smash",
+      "furniture": "diagnostic_scanner",
+      "seconds": 60,
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 1 },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": [0, 1]
+        },
+        {
+          "item": "salvaged_circuitry",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_diagnostic_scanner",
+      "action": "dismantle",
+      "furniture": "diagnostic_scanner",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 2 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "circuit_board", "count": 1 },
+        { "item": "wire", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_oxygen_station",
+      "action": "smash",
+      "furniture": "oxygen_station",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "metal_pipe",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_oxygen_station",
+      "action": "dismantle",
+      "furniture": "oxygen_station",
+      "seconds": 300,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 2 },
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "sealant_tape", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_footlocker",
+      "action": "smash",
+      "furniture": "footlocker",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_footlocker",
+      "action": "dismantle",
+      "furniture": "footlocker",
+      "seconds": 60,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 2 },
+        { "item": "fasteners", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_desk",
+      "action": "smash",
+      "furniture": "desk",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": [1, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_desk",
+      "action": "dismantle",
+      "furniture": "desk",
+      "seconds": 90,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": 3
+        },
+        { "item": "fasteners", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_couch",
+      "action": "smash",
+      "furniture": "couch",
+      "seconds": 45,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "polyester",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_couch",
+      "action": "dismantle",
+      "furniture": "couch",
+      "seconds": 120,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "polyester", "count": 3 },
+        { "item": "scrap", "material": "steel", "count": 1 },
+        { "item": "fasteners", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_galley_stove",
+      "action": "smash",
+      "furniture": "galley_stove",
+      "seconds": 90,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 3]
+        },
+        {
+          "item": "wire",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_galley_stove",
+      "action": "dismantle",
+      "furniture": "galley_stove",
+      "seconds": 600,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "wire", "count": 4 },
+        { "item": "circuit_board", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_refrigerator",
+      "action": "smash",
+      "furniture": "refrigerator",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "wire",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_refrigerator",
+      "action": "dismantle",
+      "furniture": "refrigerator",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 1 },
+        { "item": "wire", "count": 2 },
+        { "item": "metal_pipe", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_galley_counter",
+      "action": "smash",
+      "furniture": "galley_counter",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_galley_counter",
+      "action": "dismantle",
+      "furniture": "galley_counter",
+      "seconds": 180,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 3 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_washing_machine",
+      "action": "smash",
+      "furniture": "washing_machine",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "wire",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_washing_machine",
+      "action": "dismantle",
+      "furniture": "washing_machine",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 1 },
+        { "item": "wire", "count": 3 },
+        { "item": "metal_pipe", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_toilet",
+      "action": "smash",
+      "furniture": "toilet",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "ceramic",
+          "count": [1, 3]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_toilet",
+      "action": "dismantle",
+      "furniture": "toilet",
+      "seconds": 120,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "ceramic", "count": 3 },
+        { "item": "metal_pipe", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_sink",
+      "action": "smash",
+      "furniture": "sink",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "ceramic",
+          "count": [1, 2]
+        },
+        {
+          "item": "metal_pipe",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_sink",
+      "action": "dismantle",
+      "furniture": "sink",
+      "seconds": 120,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "ceramic", "count": 2 },
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_shower",
+      "action": "smash",
+      "furniture": "shower",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [0, 1]
+        },
+        {
+          "item": "metal_pipe",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_shower",
+      "action": "dismantle",
+      "furniture": "shower",
+      "seconds": 120,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 1 },
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_vending_machine",
+      "action": "smash",
+      "furniture": "vending_machine",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": [1, 2]
+        },
+        {
+          "item": "salvaged_circuitry",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_vending_machine",
+      "action": "dismantle",
+      "furniture": "vending_machine",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 2 },
+        { "item": "circuit_board", "count": 1 },
+        { "item": "wire", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_exercise_bike",
+      "action": "smash",
+      "furniture": "exercise_bike",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "copper",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_exercise_bike",
+      "action": "dismantle",
+      "furniture": "exercise_bike",
+      "seconds": 300,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 2 },
+        { "item": "wire", "count": 4 },
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_games_table",
+      "action": "smash",
+      "furniture": "games_table",
+      "seconds": 45,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": [1, 3]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_games_table",
+      "action": "dismantle",
+      "furniture": "games_table",
+      "seconds": 90,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": 4
+        }
+      ]
+    },
+    {
+      "id": "smash_potted_plant",
+      "action": "smash",
+      "furniture": "potted_plant",
+      "seconds": 15,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "plant_matter",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "ceramic",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_potted_plant",
+      "action": "dismantle",
+      "furniture": "potted_plant",
+      "seconds": 60,
+      "needs": { "CUT": 1 },
+      "gives": [
+        { "item": "scrap", "material": "plant_matter", "count": 3 },
+        { "item": "scrap", "material": "ceramic", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_cargo_crate",
+      "action": "smash",
+      "furniture": "cargo_crate",
+      "seconds": 45,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": [1, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_cargo_crate",
+      "action": "dismantle",
+      "furniture": "cargo_crate",
+      "seconds": 120,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": 3
+        },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_storage_rack",
+      "action": "smash",
+      "furniture": "storage_rack",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 3]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_storage_rack",
+      "action": "dismantle",
+      "furniture": "storage_rack",
+      "seconds": 300,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 4 },
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_tool_cabinet",
+      "action": "smash",
+      "furniture": "tool_cabinet",
+      "seconds": 45,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_tool_cabinet",
+      "action": "dismantle",
+      "furniture": "tool_cabinet",
+      "seconds": 180,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 3 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_cable_spool",
+      "action": "smash",
+      "furniture": "cable_spool",
+      "seconds": 45,
+      "gives": [
+        {
+          "item": "wire",
+          "count": [1, 3]
+        },
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_cable_spool",
+      "action": "dismantle",
+      "furniture": "cable_spool",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "insulated_cable", "count": 4 },
+        { "item": "wire", "count": 2 },
+        { "item": "scrap", "material": "steel", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_freight_container",
+      "action": "smash",
+      "furniture": "freight_container",
+      "seconds": 120,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [2, 4]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_freight_container",
+      "action": "dismantle",
+      "furniture": "freight_container",
+      "seconds": 900,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 3 },
+        { "item": "fasteners", "count": 4 },
+        { "item": "scrap", "material": "steel", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_debris",
+      "action": "smash",
+      "furniture": "debris",
+      "seconds": 120,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 3]
+        },
+        {
+          "item": "wire",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_debris",
+      "action": "dismantle",
+      "furniture": "debris",
+      "seconds": 300,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 3 },
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_grow_tray",
+      "action": "smash",
+      "furniture": "grow_tray",
+      "seconds": 45,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": [1, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "plant_matter",
+          "count": [0, 2]
+        },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_grow_tray",
+      "action": "dismantle",
+      "furniture": "grow_tray",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "aluminium_alloy",
+          "count": 3
+        },
+        { "item": "scrap", "material": "plant_matter", "count": 2 },
+        { "item": "wire", "count": 2 },
+        { "item": "glass_lens", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_water_tank",
+      "action": "smash",
+      "furniture": "water_tank",
+      "seconds": 120,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [2, 4]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_water_tank",
+      "action": "dismantle",
+      "furniture": "water_tank",
+      "seconds": 900,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 3 },
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "fasteners", "count": 4 }
+      ]
+    },
+    {
+      "id": "smash_lab_bench",
+      "action": "smash",
+      "furniture": "lab_bench",
+      "seconds": 90,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 3]
+        },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_lab_bench",
+      "action": "dismantle",
+      "furniture": "lab_bench",
+      "seconds": 600,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 4 },
+        { "item": "glass_lens", "count": 1 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "metal_pipe", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_lathe",
+      "action": "smash",
+      "furniture": "lathe",
+      "seconds": 120,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [2, 4]
+        },
+        {
+          "item": "wire",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_lathe",
+      "action": "dismantle",
+      "furniture": "lathe",
+      "seconds": 900,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "metal_pipe", "count": 2 },
+        { "item": "wire", "count": 4 },
+        { "item": "circuit_board", "count": 1 },
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_drill_press",
+      "action": "smash",
+      "furniture": "drill_press",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_drill_press",
+      "action": "dismantle",
+      "furniture": "drill_press",
+      "seconds": 300,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 2 },
+        { "item": "wire", "count": 2 },
+        { "item": "metal_pipe", "count": 1 }
+      ]
+    },
+    {
+      "id": "smash_coolant_pump",
+      "action": "smash",
+      "furniture": "coolant_pump",
+      "seconds": 120,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [2, 3]
+        },
+        {
+          "item": "wire",
+          "count": [0, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_coolant_pump",
+      "action": "dismantle",
+      "furniture": "coolant_pump",
+      "seconds": 900,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 2 },
+        { "item": "metal_pipe", "count": 3 },
+        { "item": "wire", "count": 4 },
+        { "item": "fasteners", "count": 4 }
+      ]
+    },
+    {
+      "id": "smash_server_rack",
+      "action": "smash",
+      "furniture": "server_rack",
+      "seconds": 60,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [1, 2]
+        },
+        {
+          "item": "salvaged_circuitry",
+          "count": [1, 2]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_server_rack",
+      "action": "dismantle",
+      "furniture": "server_rack",
+      "seconds": 600,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "metal_plate", "count": 1 },
+        { "item": "circuit_board", "count": 2 },
+        { "item": "salvaged_circuitry", "count": 2 },
+        { "item": "wire", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_console",
+      "action": "smash",
+      "furniture": "console",
+      "seconds": 45,
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 1 },
+        {
+          "item": "scrap",
+          "material": "glass",
+          "count": [0, 1]
+        },
+        {
+          "item": "salvaged_circuitry",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_console",
+      "action": "dismantle",
+      "furniture": "console",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 1 },
+        { "item": "circuit_board", "count": 1 },
+        { "item": "glass_lens", "count": 1 },
+        { "item": "wire", "count": 2 }
+      ]
+    },
+    {
+      "id": "smash_command_chair",
+      "action": "smash",
+      "furniture": "command_chair",
+      "seconds": 30,
+      "gives": [
+        {
+          "item": "scrap",
+          "material": "steel",
+          "count": [0, 1]
+        },
+        {
+          "item": "scrap",
+          "material": "polyester",
+          "count": [0, 1]
+        }
+      ]
+    },
+    {
+      "id": "dismantle_command_chair",
+      "action": "dismantle",
+      "furniture": "command_chair",
+      "seconds": 60,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "scrap", "material": "steel", "count": 1 },
+        { "item": "scrap", "material": "polyester", "count": 1 },
+        { "item": "fasteners", "count": 1 }
+      ]
+    }
+  ]
+}

@@ -272,13 +272,15 @@ To reproduce a game by hand, run with the seed from its sidebar:
 
 The sim must stay fast enough that a night's sleep on a big ship doesn't
 mean a minute of waiting (decision D90). `scripts/bench.sh` builds in
-release mode and times 8 hours of game time on two ships: the benchmark
+release mode and times 8 hours of game time on three ships: the benchmark
 ship (`crates/nighthawk-sim/tests/bench_ship`, five decks of 64 × 32 built
-in code, standing in for the bigger ship to come), sleeping a full night
-in its bunk room, and today's ship, waiting the night out 5 s at a time.
+in code), sleeping a full night in its bunk room, and today's ship and the
+Nighthawk (`data/maps/nighthawk.json`, the hand-drawn big ship of M4.4,
+D91), each waiting the night out 5 s at a time.
 
 ```sh
-scripts/bench.sh               # both ships, a full night
+scripts/bench.sh               # every ship, a full night
+scripts/bench.sh nighthawk     # just the Nighthawk
 scripts/bench.sh bench         # just the benchmark ship
 scripts/bench.sh today 2       # just today's ship, for 2 hours
 ```

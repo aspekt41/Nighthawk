@@ -1,0 +1,131 @@
+{
+  "$schema": "../schema/wear.schema.json",
+  "wear": [
+    {
+      "structure": "strip_light",
+      "days_per_percent": 1,
+      "needs": { "SOLDER": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "glass_lens", "count": 1 }
+      ]
+    },
+    {
+      "structure": "auxiliary_generator",
+      "days_per_percent": 2,
+      "needs": { "WRENCH": 1 },
+      "seconds": 1800,
+      "repair": [
+        { "item": "metal_pipe", "count": 1 }
+      ]
+    },
+    {
+      "structure": "fuel_cell_stack",
+      "days_per_percent": 2,
+      "needs": { "SCREW": 1 },
+      "seconds": 1200,
+      "repair": [
+        { "item": "battery_paste", "count": 1 }
+      ]
+    },
+    {
+      "furniture": "galley_stove",
+      "days_per_percent": 1,
+      "needs": { "SCREW": 1 },
+      "seconds": 900,
+      "repair": [
+        { "item": "wire", "count": 2 }
+      ]
+    },
+    {
+      "furniture": "refrigerator",
+      "days_per_percent": 2,
+      "needs": { "SCREW": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "furniture": "washing_machine",
+      "days_per_percent": 1,
+      "needs": { "WRENCH": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "furniture": "vending_machine",
+      "days_per_percent": 2,
+      "needs": { "SCREW": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "furniture": "exercise_bike",
+      "days_per_percent": 1,
+      "needs": { "WRENCH": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "fasteners", "count": 2 }
+      ]
+    },
+    {
+      "furniture": "grow_tray",
+      "days_per_percent": 1,
+      "needs": { "SCREW": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "glass_lens", "count": 1 }
+      ]
+    },
+    {
+      "furniture": "diagnostic_scanner",
+      "days_per_percent": 2,
+      "needs": { "SCREW": 1 },
+      "seconds": 900,
+      "repair": [
+        { "item": "circuit_board", "count": 1 }
+      ]
+    },
+    {
+      "furniture": "lathe",
+      "days_per_percent": 1,
+      "needs": { "WRENCH": 1 },
+      "seconds": 1200,
+      "repair": [
+        { "item": "wire", "count": 2 }
+      ]
+    },
+    {
+      "furniture": "coolant_pump",
+      "days_per_percent": 1,
+      "needs": { "WRENCH": 1 },
+      "seconds": 1200,
+      "repair": [
+        { "item": "fasteners", "count": 4 }
+      ]
+    },
+    {
+      "furniture": "server_rack",
+      "days_per_percent": 3,
+      "needs": { "SCREW": 1 },
+      "seconds": 900,
+      "repair": [
+        { "item": "circuit_board", "count": 1 }
+      ]
+    },
+    {
+      "furniture": "console",
+      "days_per_percent": 3,
+      "needs": { "SCREW": 1 },
+      "seconds": 600,
+      "repair": [
+        { "item": "wire", "count": 1 }
+      ]
+    }
+  ]
+}

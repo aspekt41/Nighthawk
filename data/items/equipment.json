@@ -1,0 +1,96 @@
+{
+  "$schema": "../schema/items.schema.json",
+  "items": [
+    {
+      "id": "crowbar",
+      "name": "crowbar",
+      "description": "A long steel crowbar with a flattened claw, heavy enough to lever a blast door and to knock things into shape.",
+      "glyph": "\\",
+      "material": "steel",
+      "volume_ml": 700,
+      "solid_percent": 80,
+      "qualities": { "PRY": 2, "HAMMER": 1 }
+    },
+    {
+      "id": "socket_set",
+      "name": "socket set",
+      "description": "A roll of chrome sockets with a ratchet, an extension and a set of screwdriver bits. It turns anything on this ship.",
+      "glyph": "}",
+      "material": "steel",
+      "volume_ml": 500,
+      "solid_percent": 50,
+      "qualities": { "WRENCH": 2, "SCREW": 1 }
+    },
+    {
+      "id": "multitool",
+      "name": "multitool",
+      "description": "A folding multitool: pliers, a blade and two screwdrivers in a steel handle.",
+      "glyph": ";",
+      "material": "steel",
+      "volume_ml": 80,
+      "solid_percent": 70,
+      "qualities": { "SCREW": 1, "CUT": 1 }
+    },
+    {
+      "id": "industrial_laser_cutter",
+      "name": "industrial laser cutter",
+      "description": "A shipyard cutting laser with a two-handed grip and a long focusing barrel. It cuts steel, and it drinks a power cell in a few minutes of work.",
+      "glyph": "(",
+      "material": "steel",
+      "volume_ml": 1500,
+      "solid_percent": 50,
+      "qualities": { "LASER": 2 },
+      "power": { "watts": 2000, "cell": "power_cell" }
+    },
+    {
+      "id": "head_lamp",
+      "name": "head lamp",
+      "description": "A bright lamp on an elastic strap, the kind the maintenance crews wore. It takes a standard power cell.",
+      "glyph": "!",
+      "material": "polyester",
+      "volume_ml": 250,
+      "solid_percent": 40,
+      "light": 5,
+      "power": { "watts": 15, "cell": "power_cell" }
+    },
+    {
+      "id": "high_capacity_cell",
+      "name": "high-capacity cell",
+      "description": "A long-life power cell with a gold band, four times the charge of a standard one in nearly the same size. It fits anything a standard cell does.",
+      "glyph": "&",
+      "material": "aluminium_alloy",
+      "volume_ml": 180,
+      "solid_percent": 80,
+      "cell": { "capacity_kj": 1200, "fits": "power_cell" }
+    },
+    {
+      "id": "tool_belt",
+      "name": "tool belt",
+      "description": "A webbing tool belt with three pouches, worn at the waist.",
+      "glyph": "[",
+      "material": "polyester",
+      "volume_ml": 800,
+      "solid_percent": 30,
+      "wear": {
+        "slot": "waist",
+        "pockets": [
+          {
+            "name": "left pouch",
+            "volume_ml": 600,
+            "max_mass_g": 2000
+          },
+          {
+            "name": "middle pouch",
+            "volume_ml": 600,
+            "max_mass_g": 2000
+          },
+          {
+            "name": "right pouch",
+            "volume_ml": 600,
+            "max_mass_g": 2000
+          }
+        ]
+      }
+    }
+  ]
+}
