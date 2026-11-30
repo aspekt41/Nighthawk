@@ -24,10 +24,11 @@
 //! joule, so a second's flows are exact.
 
 use std::cmp::Reverse;
+use std::sync::Arc;
 
 use crate::heat::mk_to_tenths_celsius;
 use crate::pos::{Dir, Pos};
-use crate::wiring::{self, NO_NETWORK};
+use crate::wiring::{self, Machine, NO_NETWORK, Wiring};
 
 use super::{Event, World};
 
@@ -53,9 +54,15 @@ pub struct Budget {
 /// the batteries when it's needed, and never saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PowerGrid {
-    /// For each tile, in map order, its network's number, or
-    /// [`NO_NETWORK`].
-    pub(super) network: Vec<u32>,
+    /// The wiring it was worked out on: for each tile, in map order, its
+    /// network's number, or [`NO_NETWORK`], and the rest.
+    ///
+    /// An `Arc` ("atomically reference-counted") is a shared, read-only
+    /// value: cloning it copies only a pointer and adds one to a count,
+    /// and the value is freed when the last clone goes. So each second's
+    /// grid shares the map's kept wiring instead of copying the list of
+    /// every tile's network.
+    pub(super) wiring: Arc<Wiring>,
     /// For each network, by number, its budget.
     pub(super) budgets: Vec<Budget>,
     /// For each machine slot, whether the machine there has power: first
@@ -112,18 +119,66 @@ struct Members {
 }
 
 impl World {
-    /// Works out the power grid as it is now, for the coming second.
+    /// Works out the power grid as it is now, for the coming second, from
+    /// the wiring the map keeps (or, if it's out of date, from the wiring
+    /// worked out again just for this).
     pub fn power_grid(&self) -> PowerGrid {
-        let network = wiring::find_networks(&self.map, self.content.cables());
-        let count = network.iter().filter(|&&n| n != NO_NETWORK).max();
-        let mut members: Vec<Members> = (0..count.map_or(0, |&n| n as usize + 1))
-            .map(|_| Members::default())
-            .collect();
-        self.gather_structures(&network, &mut members);
-        self.gather_furniture(&network, &mut members);
+        self.with_wiring(|wiring| self.grid_on(wiring))
+    }
+
+    /// Calls `f` with the wiring: the kept one, or one worked out now.
+    fn with_wiring<R>(&self, f: impl FnOnce(&Arc<Wiring>) -> R) -> R {
+        match self.map.wiring() {
+            Some(wiring) => f(wiring),
+            None => f(&Arc::new(self.work_out_wiring())),
+        }
+    }
+
+    /// Makes sure the map keeps the wiring as it is now, so the grid
+    /// needn't work it out again this second (D90).
+    pub(super) fn refresh_wiring(&mut self) {
+        if self.map.wiring().is_none() {
+            let wiring = self.work_out_wiring();
+            self.map.keep_wiring(Arc::new(wiring));
+        }
+    }
+
+    /// Checks that what the map keeps is what would be worked out afresh
+    /// now: its layout, settled air and still heat (see `Map`'s "What a
+    /// map keeps"), and the wiring (D90). For tests: the equivalence test
+    /// calls it after every command, so a change that forgets to tell the
+    /// map what it changed fails there, naming what went stale. It's
+    /// `pub` only so integration tests can call it, and hidden from the
+    /// docs, since a game never needs it.
+    #[doc(hidden)]
+    pub fn check_kept(&self) -> Result<(), String> {
+        self.map.check_kept()?;
+        match self.map.wiring() {
+            Some(kept) if **kept != self.work_out_wiring() => {
+                Err("the kept wiring isn't what the map gives now".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The power grid for this second, on `wiring`.
+    fn grid_on(&self, wiring: &Arc<Wiring>) -> PowerGrid {
+        let mut members: Vec<Members> = (0..wiring.networks).map(|_| Members::default()).collect();
+        for machine in &wiring.machines {
+            let one = &mut members[machine.network as usize];
+            one.supply += machine.supplies_w;
+            if machine.draws_w > 0 {
+                one.loads.push(Load {
+                    slot: machine.tile,
+                    watts: machine.draws_w,
+                    priority: machine.priority,
+                });
+            }
+        }
+        self.gather_furniture(&wiring.network, &mut members);
         let slots = self.map.tile_count() + self.furniture.pieces().len();
         let mut grid = PowerGrid {
-            network,
+            wiring: Arc::clone(wiring),
             budgets: Vec::new(),
             powered: vec![false; slots],
             drawing: Vec::new(),
@@ -136,27 +191,44 @@ impl World {
         grid
     }
 
-    /// Adds every structure that supplies or draws power to its network.
-    fn gather_structures(&self, network: &[u32], members: &mut [Members]) {
+    /// Works the wiring out from the map: the networks the cable makes,
+    /// and every working structure on one that supplies or draws power.
+    fn work_out_wiring(&self) -> Wiring {
+        let network = wiring::find_networks(&self.map, self.content.cables());
+        let count = network.iter().filter(|&&n| n != NO_NETWORK).max();
         // Every tile has a structure; `filter_map` with `?` pairs each
-        // with its tile number and network in one go.
+        // with its tile number in one go.
         let structures = self.map.positions().enumerate();
         let structures = structures.filter_map(|(tile, p)| Some((tile, self.structure_at(p)?)));
         // Something broken (worn to nothing, D89) neither supplies nor draws.
         let working = structures.filter(|&(tile, _)| self.map.condition(self.map.pos_of(tile)) > 0);
+        let mut wiring = Wiring {
+            networks: count.map_or(0, |&n| n as usize + 1),
+            ..Wiring::default()
+        };
+        let supplier = |tile: usize| {
+            let p = self.map.pos_of(tile);
+            self.structure_at(p).is_some_and(|s| s.supplies_w > 0)
+        };
+        let on_network = network
+            .iter()
+            .enumerate()
+            .filter(|&(_, &n)| n != NO_NETWORK);
+        wiring.cables = on_network.map(|(i, &n)| (i, n, supplier(i))).collect();
         for (tile, s) in working {
-            let Some(one) = members.get_mut(network[tile] as usize) else {
-                continue;
-            };
-            one.supply += s.supplies_w;
-            if s.draws_w > 0 {
-                one.loads.push(Load {
-                    slot: tile,
-                    watts: s.draws_w,
+            wiring.supplies |= s.supplies_w > 0;
+            if network[tile] != NO_NETWORK && (s.supplies_w > 0 || s.draws_w > 0) {
+                wiring.machines.push(Machine {
+                    tile,
+                    network: network[tile],
+                    supplies_w: s.supplies_w,
+                    draws_w: s.draws_w,
                     priority: s.priority,
                 });
             }
         }
+        wiring.network = network;
+        wiring
     }
 
     /// Adds every battery bank, and the crank being worked, to the network
@@ -221,13 +293,7 @@ impl World {
     pub(super) fn grid_has_power(&self) -> bool {
         let pieces = self.furniture.pieces().iter();
         let charged = pieces.filter(|p| p.condition > 0).any(|p| p.stored_j > 0);
-        let supplies = || {
-            let working = self.map.positions().filter(|&p| self.map.condition(p) > 0);
-            working
-                .filter_map(|p| self.structure_at(p))
-                .any(|s| s.supplies_w > 0)
-        };
-        charged || self.cranking.is_some() || supplies()
+        charged || self.cranking.is_some() || self.with_wiring(|w| w.supplies)
     }
 
     /// Runs the grid for one second: each battery gains or gives what its
@@ -237,6 +303,7 @@ impl World {
     /// Returns the grid it ran, if anything could give power, for wear
     /// (D89) to use.
     pub(super) fn run_grid(&mut self) -> Option<PowerGrid> {
+        self.refresh_wiring();
         if !self.grid_has_power() {
             return None;
         }
@@ -291,7 +358,7 @@ impl World {
 
     /// The budget of the network the cable at `p` is on, in `grid`.
     pub fn network_budget<'a>(&self, grid: &'a PowerGrid, p: Pos) -> Option<&'a Budget> {
-        let on = *grid.network.get(self.map.index_of(p)?)?;
+        let on = *grid.wiring.network.get(self.map.index_of(p)?)?;
         grid.budgets.get(on as usize)
     }
 
@@ -345,10 +412,16 @@ impl World {
     /// pieces of furniture, by where they stand.
     pub(super) fn powered_machines(&self) -> Vec<Pos> {
         let grid = self.power_grid();
-        let pieces = self.furniture.pieces().iter().map(|p| p.at);
-        let places = self.map.positions().chain(pieces);
-        let powered = places.zip(grid.powered);
-        powered.filter(|&(_, on)| on).map(|(p, _)| p).collect()
+        let tiles = self.map.tile_count();
+        let pieces = self.furniture.pieces();
+        // Only the slots with power are turned into places: a slot below
+        // `tiles` is a tile, the rest are pieces of furniture by number.
+        let on = grid.powered.iter().enumerate().filter(|&(_, &on)| on);
+        on.map(|(slot, _)| match slot.checked_sub(tiles) {
+            None => self.map.pos_of(slot),
+            Some(number) => pieces[number].at,
+        })
+        .collect()
     }
 
     /// A `Powered` event if machines that had no power `before` have it
@@ -470,6 +543,46 @@ mod tests {
     const BULB: Pos = Pos::new(5, 0, 0);
 
     #[test]
+    fn the_wiring_is_kept_until_cable_a_structure_or_a_breakdown_changes_it() {
+        let mut world = wired(["   ===", "", ""]);
+        world.apply(Command::Wait);
+        let kept = world.map.wiring().cloned().expect("kept after a command");
+        assert_eq!(*kept, world.work_out_wiring());
+        assert_eq!(kept.networks, 1);
+        let machines: Vec<usize> = kept.machines.iter().map(|m| m.tile).collect();
+        assert_eq!(machines, [3, 5], "the generator and the bulb");
+        assert!(kept.supplies);
+        // Wearing a little leaves it; breaking or mending changes it.
+        world.map.set_condition(BULB, false, 500);
+        assert!(world.map.wiring().is_some());
+        world.map.set_condition(BULB, false, 0);
+        assert!(world.map.wiring().is_none(), "the bulb broke");
+        assert!(world.is_unpowered(BULB), "worked out again without it");
+        world.refresh_wiring();
+        world.map.set_condition(BULB, false, 10);
+        assert!(world.map.wiring().is_none(), "mended");
+        world.refresh_wiring();
+        world.map.set_cable(Pos::new(4, 0, 0), None);
+        assert!(world.map.wiring().is_none(), "cable taken up");
+        world.refresh_wiring();
+        let lamp = world.map.get(Pos::new(1, 0, 0)).unwrap();
+        world.map.place(GENERATOR, 0, lamp);
+        assert!(world.map.wiring().is_none(), "a structure changed");
+        assert!(!world.grid_has_power(), "the generator is gone");
+    }
+
+    #[test]
+    fn kept_wiring_that_does_not_match_the_map_is_caught() {
+        let mut world = wired(["   ===", "", ""]);
+        world.apply(Command::Wait);
+        assert_eq!(world.check_kept(), Ok(()));
+        // As if cable had changed without the map being told.
+        world.map.keep_wiring(Arc::new(Wiring::default()));
+        let err = world.check_kept().unwrap_err();
+        assert!(err.contains("the kept wiring"), "{err}");
+    }
+
+    #[test]
     fn a_bulb_on_the_generators_network_has_power_and_one_cut_off_has_none() {
         let world = wired(["   ===", "       ", "       "]);
         assert!(!world.is_unpowered(BULB));
@@ -564,7 +677,8 @@ mod tests {
     }
 
     /// Sets how many watts every bulb draws, and the lamp, with its
-    /// priority (the lamp draws nothing in the test content).
+    /// priority (the lamp draws nothing in the test content). The kept
+    /// wiring was worked out with the old watts, so it's thrown away.
     fn draws(world: &mut World, bulb_w: u32, lamp: (u32, u8)) {
         let structures = world.content.structures.list_mut();
         for s in structures.iter_mut() {
@@ -574,6 +688,7 @@ mod tests {
                 _ => {}
             }
         }
+        world.map.forget_kept();
     }
 
     #[test]
@@ -785,6 +900,7 @@ mod tests {
                 s.supplies_w = 60;
             }
         }
+        world.map.forget_kept(); // worked out with the old supply
         // 60 W: the scrubber (30 W, priority 7) fits; the heater (50 W,
         // priority 4) doesn't.
         let grid = world.power_grid();

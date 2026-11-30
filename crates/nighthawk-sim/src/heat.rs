@@ -177,21 +177,46 @@ fn give_inflow(heat: &mut [u64], space: &[usize], before: &[u64], after: &[u64],
     }
 }
 
-/// Lets neighbouring tiles even out their temperatures a little, for one
-/// second. `pressure` is each tile's air pressure, and `links` are the
-/// pairs of tiles air can move between (see `Map::air_links`).
+/// Lets neighbouring tiles of one space even out their temperatures a
+/// little, for one second, and returns whether any heat moved.
+/// `pressure` is each tile's air pressure, and `links` are the pairs of
+/// tiles air can move between (see `Map::air_links`), all between
+/// `tiles`. `temperatures` is room to work in, as long as `heat`.
 ///
 /// Every flow is worked out from the temperatures at the start of the
-/// second, then all are applied, so the order of `links` doesn't matter.
-pub(crate) fn exchange(heat: &mut [u64], pressure: &[u64], links: &[(usize, usize)]) {
-    let flows: Vec<(usize, usize, u64)> = links
-        .iter()
-        .filter_map(|&(a, b)| flow(heat, pressure, a, b))
-        .collect();
-    for (from, to, amount) in flows {
-        heat[from] -= amount;
-        heat[to] += amount;
+/// second, so the order of `links` doesn't matter.
+///
+/// Each tile's temperature is worked out once, first, rather than once
+/// for every link it's on (a division each time: the slowest arithmetic
+/// there is). The flows can then be applied as they're found, since none
+/// of them looks at the heat again.
+///
+/// One accepted difference from the code before M4.3 (D90): that code
+/// stopped the game with a panic if a linked tile's temperature didn't
+/// fit in a `u32` (over about 4.3 million K, which only far too much
+/// heat in nearly empty air could reach). These temperatures are `u64`,
+/// so heat goes on moving instead. Everywhere a game can really reach,
+/// the two give exactly the same answers.
+pub(crate) fn exchange(
+    heat: &mut [u64],
+    pressure: &[u64],
+    temperatures: &mut [Option<u64>],
+    tiles: &[usize],
+    links: &[(usize, usize)],
+) -> bool {
+    for &i in tiles {
+        // `checked_div` gives `None` for vacuum (a pressure of 0).
+        temperatures[i] = heat[i].checked_div(pressure[i]);
     }
+    let mut moved = false;
+    for &(a, b) in links {
+        if let Some((from, to, amount)) = flow(temperatures, pressure, a, b) {
+            heat[from] -= amount;
+            heat[to] += amount;
+            moved = true;
+        }
+    }
+    moved
 }
 
 /// The heat that flows between tiles `a` and `b` in one second, as
@@ -204,15 +229,45 @@ pub(crate) fn exchange(heat: &mut [u64], pressure: &[u64], links: &[(usize, usiz
 /// temperature, not the other way round. It is also at most the smaller
 /// pressure, so a tile can never give away more than 10% of its heat per
 /// neighbour.
-fn flow(heat: &[u64], pressure: &[u64], a: usize, b: usize) -> Option<(usize, usize, u64)> {
-    let (pa, pb) = (pressure[a], pressure[b]);
-    let (ta, tb) = (temperature(heat[a], pa)?, temperature(heat[b], pb)?);
+fn flow(
+    temperatures: &[Option<u64>],
+    pressure: &[u64],
+    a: usize,
+    b: usize,
+) -> Option<(usize, usize, u64)> {
+    let (ta, tb) = (temperatures[a]?, temperatures[b]?);
+    // The same temperature: nothing flows, so skip the arithmetic.
+    if ta == tb {
+        return None;
+    }
     let (from, to) = if ta >= tb { (a, b) } else { (b, a) };
-    let difference = u128::from(ta.abs_diff(tb));
-    let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
-    let amount = difference * capacity * u128::from(MIXING_PER_MILLE) / 1000;
-    let amount = u64::try_from(amount).expect("a flow is less than a tile's heat");
+    let amount = flow_amount(ta.abs_diff(tb), pressure[a], pressure[b]);
     (amount > 0).then_some((from, to, amount))
+}
+
+/// [`MIXING_PER_MILLE`] of a temperature `difference` times the combined
+/// heat capacity of air at `pa` and `pb` pascals, rounded down.
+///
+/// Worked in 64 bits when every step fits, which is nearly always and
+/// much quicker, and in 128 bits otherwise. Both round the same way at
+/// the same steps, so they give exactly the same answer.
+fn flow_amount(difference: u64, pa: u64, pb: u64) -> u64 {
+    // `?` inside the closure gives up (returns `None`) at the first step
+    // that would overflow.
+    let narrow = || {
+        let capacity = pa.checked_mul(pb)? / (pa + pb);
+        Some(
+            difference
+                .checked_mul(capacity)?
+                .checked_mul(MIXING_PER_MILLE)?
+                / 1000,
+        )
+    };
+    narrow().unwrap_or_else(|| {
+        let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
+        let amount = u128::from(difference) * capacity * u128::from(MIXING_PER_MILLE) / 1000;
+        u64::try_from(amount).expect("a flow is less than a tile's heat")
+    })
 }
 
 /// The heat a tile holding `heat` at `pressure` loses in one second
@@ -235,6 +290,14 @@ mod tests {
     /// Heat for `pressure` pascals of air at `celsius`.
     fn heat_at(pressure: u64, celsius: i32) -> u64 {
         pressure * u64::from(celsius_to_mk(celsius))
+    }
+
+    /// One second of exchange along `links` between all the tiles, as
+    /// if they were one space. Returns whether any heat moved.
+    fn exchange_all(heat: &mut [u64], pressure: &[u64], links: &[(usize, usize)]) -> bool {
+        let tiles: Vec<usize> = (0..heat.len()).collect();
+        let mut temperatures = vec![None; heat.len()];
+        exchange(heat, pressure, &mut temperatures, &tiles, links)
     }
 
     fn celsius_of(heat: u64, pressure: u64) -> i32 {
@@ -353,7 +416,7 @@ mod tests {
     fn neighbours_even_out_a_little_each_second() {
         let mut heat = vec![heat_at(100, 20), heat_at(100, -20)];
         let total: u64 = heat.iter().sum();
-        exchange(&mut heat, &[100, 100], &[(0, 1)]);
+        assert!(exchange_all(&mut heat, &[100, 100], &[(0, 1)]));
         assert_eq!(heat.iter().sum::<u64>(), total, "moved, not lost");
         // 10% of the 40 K gap times half the pressure moves: each side
         // shifts by 2 K.
@@ -365,8 +428,8 @@ mod tests {
     fn mixing_is_the_same_whichever_way_round_a_link_is_listed() {
         let start = vec![heat_at(100, 20), heat_at(100, -20)];
         let (mut forward, mut backward) = (start.clone(), start);
-        exchange(&mut forward, &[100, 100], &[(0, 1)]);
-        exchange(&mut backward, &[100, 100], &[(1, 0)]);
+        exchange_all(&mut forward, &[100, 100], &[(0, 1)]);
+        exchange_all(&mut backward, &[100, 100], &[(1, 0)]);
         assert_eq!(forward, backward);
     }
 
@@ -376,18 +439,45 @@ mod tests {
         // the room barely cools.
         let mut heat = vec![heat_at(1000, 20), heat_at(10, -20)];
         for _ in 0..30 {
-            exchange(&mut heat, &[1000, 10], &[(0, 1)]);
+            exchange_all(&mut heat, &[1000, 10], &[(0, 1)]);
         }
         assert_eq!(celsius_of(heat[0], 1000), 19);
         assert!(celsius_of(heat[1], 10) > 15, "{}", celsius_of(heat[1], 10));
     }
 
     #[test]
+    fn a_flow_is_the_same_worked_in_64_or_128_bits() {
+        // Worked out the plain way, in 128 bits throughout.
+        let wide = |difference: u64, pa: u64, pb: u64| {
+            let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
+            let amount = u128::from(difference) * capacity * u128::from(MIXING_PER_MILLE);
+            u64::try_from(amount / 1000).unwrap()
+        };
+        let cases = [
+            (1, 101_325, 101_325),
+            (300_000, 101_325, 3),
+            (7, 1, 1),
+            // Pressures so high their product overflows 64 bits.
+            (5, 9_000_000_000, 9_000_000_000),
+            // A difference so big that it times the capacity does.
+            (u64::from(u32::MAX), 12_000_000_000, 12_000_000_000),
+        ];
+        for (difference, pa, pb) in cases {
+            assert_eq!(
+                flow_amount(difference, pa, pb),
+                wide(difference, pa, pb),
+                "{difference} mK between {pa} and {pb} Pa"
+            );
+        }
+    }
+
+    #[test]
     fn vacuum_and_equal_temperatures_exchange_nothing() {
         let mut heat = vec![heat_at(100, 20), 0, heat_at(50, 20)];
         let start = heat.clone();
-        exchange(&mut heat, &[100, 0, 50], &[(0, 1), (0, 2)]);
+        let moved = exchange_all(&mut heat, &[100, 0, 50], &[(0, 1), (0, 2)]);
         assert_eq!(heat, start);
+        assert!(!moved);
     }
 
     #[test]
@@ -396,7 +486,7 @@ mod tests {
         let mut heat = vec![heat_at(100, 200), 1, 1, 1, 1, 1];
         let links: Vec<(usize, usize)> = (1..6).map(|n| (0, n)).collect();
         for _ in 0..100 {
-            exchange(&mut heat, &[100, 100, 100, 100, 100, 100], &links);
+            exchange_all(&mut heat, &[100, 100, 100, 100, 100, 100], &links);
         }
         assert!(heat.iter().all(|&h| h > 0));
     }

@@ -645,8 +645,20 @@ impl World {
             asleep: None,
         };
         world.remember_carried();
+        world.refresh_kept();
         world.refresh_view();
         world
+    }
+
+    /// Works out what the map keeps (the layout and the wiring, D90) if
+    /// either is missing, so that between commands both are always there:
+    /// the screen's surveys and power checks then read them rather than
+    /// each working them out again. Done when a world is made or loaded,
+    /// and at the end of every command (one that changes a tile throws
+    /// them away). It's the work the next second would do anyway.
+    fn refresh_kept(&mut self) {
+        self.refresh_wiring();
+        self.map.refresh_layout();
     }
 
     /// Works out what the player can see from where they stand now, and
@@ -905,6 +917,10 @@ impl World {
     /// moves forward (decision D7). An action that fails, like bumping a
     /// wall, costs no time.
     pub fn apply(&mut self, command: Command) -> Vec<Event> {
+        // The grid is worked out several times a command (which machines
+        // had power before and after, the lights): keep the wiring for
+        // all of them, and again after the command changes anything.
+        self.refresh_wiring();
         let powered_before = self.powered_machines();
         // A blacked-out player can only wake up.
         let mut events = if self.is_conscious() {
@@ -914,6 +930,7 @@ impl World {
         } else {
             return Vec::new();
         };
+        self.refresh_kept();
         events.extend(self.power_changes(&powered_before));
         events.extend(self.remember_carried());
         self.refresh_view();
@@ -2404,6 +2421,7 @@ impl World {
             self.item_types().len(),
         ];
         self.view.check(self.map.tile_count(), counts)?;
+        self.refresh_kept();
         self.refresh_view();
         Ok(())
     }
@@ -4139,6 +4157,18 @@ mod tests {
         let floor = world.content().structure_index("floor").unwrap();
         assert_eq!(world.remembered(beyond).unwrap().structure, floor);
         assert_eq!(world.remembered(DOOR).unwrap().structure, SHUT);
+    }
+
+    #[test]
+    fn after_a_command_changes_a_tile_the_layout_is_already_worked_out() {
+        // Opening the door takes its time first, then changes the tile:
+        // the layout the seconds used is thrown away, and worked out
+        // again before the command ends, so surveys needn't.
+        let mut world = door_world();
+        world.apply(Command::Move(Dir::East));
+        assert_eq!(world.map.structure_index(DOOR), Some(OPENED));
+        assert!(world.map.has_layout());
+        assert_eq!(world.check_kept(), Ok(()));
     }
 
     #[test]

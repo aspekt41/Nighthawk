@@ -22,8 +22,9 @@ JSON in `data/`. Design history and every decision are in `docs/`.
    (the M0–M6 table). Starting M3? Read
    [`docs/scoping/04-m3-handoff.md`](docs/scoping/04-m3-handoff.md) first:
    where M2 left the game, a proposed plan and the questions to ask the
-   owner before the first step. Starting M4.3? Its tasks, target and
-   baseline are in [`docs/scoping/05-m4.3-plan.md`](docs/scoping/05-m4.3-plan.md).
+   owner before the first step. M4.3 (a faster sim) is done: its
+   target, baseline, each step's speed-up and the result are in
+   [`docs/scoping/05-m4.3-plan.md`](docs/scoping/05-m4.3-plan.md).
 3. Run `git status` and `scripts/check.sh` so you start from a known-good state.
 4. Read [ARCHITECTURE.md](ARCHITECTURE.md): where the code lives, how a
    command flows through `World::apply`, and what to touch to add a new
@@ -102,6 +103,25 @@ M3.1 session, D75). Read this before your first edit.
   the screen hasn't caught up. To test something deep in the game, copy
   `data/` to your scratch folder, place what you need on the map's `@`
   tile, and pass `--data` that folder.
+- **The sim keeps what rarely changes (D90).** `Map` keeps the layout
+  (spaces, links, hull) and the wiring (networks, machines), and skips
+  air and heat that are still. Outside `map.rs` and `map/` you can't get
+  this wrong: the fields are private, so you change tiles with
+  `Map::place`, cable with `Map::set_cable`, wear with
+  `Map::set_condition` and air and heat with their `Map` methods, and
+  each keeps what's kept right. *Inside* the map module, new code that
+  writes those fields must give the matching notice (`tiles_changed`,
+  `air_changed`, `heat_changed`, `wiring_changed`): the table under
+  "What a map keeps" on `Map` says which. `tests/equivalence.rs` checks
+  after every command that what's kept matches a fresh working-out. A
+  unit test that changes a world's *content* after making it (a bulb's
+  watts, say) must call `world.map.forget_kept()`: content never changes
+  in a game, so nothing else notices.
+  After touching per-second code,
+  run `scripts/bench.sh` before and after: the time should not grow,
+  and the two state hashes it prints must not change. Then run
+  `agent-tools/compare.py`. If it or `tests/equivalence.rs` fails, the
+  game changed: find out why.
 - **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
   scoping file. To add a decision, read the Decisions tab's table, then
   insert a row after the last one; to change the roadmap, replace the
@@ -113,6 +133,7 @@ All from the repository root. The toolchain is pinned in `rust-toolchain.toml`.
 
 ```sh
 scripts/check.sh                                  # ALL gates: fmt, clippy, tests, docs, coverage, complexity
+scripts/bench.sh                                  # how fast the sim is: 8 hours on two ships (D90)
 cargo run -p nighthawk-tui                        # run the game (needs a real terminal; see below)
 cargo test --workspace                            # all tests (run from root, not a crate dir)
 cargo test -p nighthawk-sim <name_fragment>       # a subset of tests
@@ -182,6 +203,12 @@ Use them by default:
   matches nowhere or twice (pointing at the closest text), and writes all
   edits or none. `--all` replaces every match, for renames; a `...` line
   in OLD stands for everything between its first and last lines.
+- **Check that a change leaves the game as it was with
+  `agent-tools/compare.py`**: it plays random games (both ships, with
+  wear, saves and loads) on an older commit and on the working tree, and
+  says whether every command gave the same events, state hash and save.
+  Run it after any speed-up, refactor or tidy-up (`--base HEAD` for just
+  your uncommitted changes).
 - **Update a snapshot with `agent-tools/bless.py TEST FILE CONST`** when a
   stored copy of some output (like `EXPECTED_SAVE` in `save.rs`) should
   change on purpose: it takes the failing test's actual value and writes

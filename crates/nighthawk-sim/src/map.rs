@@ -5,9 +5,22 @@ use serde::{Deserialize, Serialize};
 use crate::air::{Mix, vent_ppm, vented_amount};
 use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
-use crate::pos::{Dir, Pos, Vertical};
-use crate::space::{Space, Survey};
+use crate::pos::{Pos, Vertical};
+use crate::space::Survey;
 use crate::wear::CONDITION_FULL;
+use std::sync::Arc;
+
+use crate::wiring::Wiring;
+
+// The air and heat code as it was before M4.3 made it faster, for the
+// tests to check the fast code against (D90).
+#[cfg(test)]
+mod reference;
+
+// What a map keeps between seconds (D90): the layout air and heat move
+// along, and the wrapper that holds it and the wiring.
+mod kept;
+mod layout;
 
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
@@ -143,6 +156,37 @@ impl std::error::Error for StairsError {}
 ///
 /// It's saved as-is in save files. Because a save file could be edited or
 /// damaged, `check_consistent` verifies a loaded map before use.
+///
+/// # What a map keeps (D90)
+///
+/// Besides what's saved, a map keeps two things worked out from it, so
+/// the per-second loop needn't work them out again: the *layout* (which
+/// tiles join into spaces, the links air and heat move along, hull faces
+/// and damage; `map/layout.rs`) with, for each space, whether its air is
+/// settled and its heat still; and the *wiring* (cable networks and the
+/// machines on them; `crate::wiring::Wiring`, worked out by the world,
+/// which knows what each structure and cable does, and stored here).
+///
+/// Outside this module nothing can make them wrong: every field is
+/// private, and the world hands out only `&Map`. So callers just use the
+/// methods; each keeps what's kept right:
+///
+/// | Method | Changes | So it |
+/// |---|---|---|
+/// | `Map::place`, `Map::rebuild_tiles` | what a tile is | throws away the layout and the wiring |
+/// | `Map::set_cable` | cable | throws away the wiring |
+/// | `Map::set_condition` | wear | throws away the wiring, only when something breaks or is mended |
+/// | `Map::set_air`, `Map::convert_air` | air | marks its space unsettled and moving |
+/// | `Map::add_heat`, `Map::set_temperature` | heat | marks its space moving |
+/// | `Map::set_material` | material | nothing: the layout and wiring don't depend on it |
+///
+/// Code *inside* `map.rs` and `map/` can write the fields directly, so
+/// any new code there that writes `tiles`, `structure`, `air`, `heat`,
+/// `cables` or the conditions must give the matching notice
+/// (`tiles_changed`, `air_changed`, `heat_changed`, or throw away the
+/// wiring). `spread_air` and `spread_heat` are the only exceptions: they
+/// keep the flags themselves. `tests/equivalence.rs` checks after every
+/// command that what's kept matches what would be worked out afresh.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Map {
@@ -197,6 +241,18 @@ pub struct Map {
     /// cable starts full.
     condition: Vec<u32>,
     cable_condition: Vec<u32>,
+    /// The layout of the tiles (which connect, the links between them,
+    /// hull faces and damage), worked out when first needed and kept until
+    /// a tile changes (D90). Not saved: it's worked out again after
+    /// loading.
+    #[serde(skip)]
+    layout: kept::Kept<layout::Layout>,
+    /// The networks the cable makes and the machines on them (D90),
+    /// worked out by the world (which knows what each structure and
+    /// cable does) and kept until cable, a structure, or whether one is
+    /// broken changes. Not saved.
+    #[serde(skip)]
+    wiring: kept::Kept<Arc<Wiring>>,
 }
 
 /// Marks a tile with no cable in [`Map`]'s list of cables.
@@ -227,7 +283,28 @@ impl Map {
             cables: vec![NO_CABLE; len],
             condition: vec![CONDITION_FULL; len],
             cable_condition: vec![CONDITION_FULL; len],
+            layout: kept::Kept::default(),
+            wiring: kept::Kept::default(),
         }
+    }
+
+    /// The kept wiring, if nothing it depends on has changed since it
+    /// was worked out.
+    pub(crate) fn wiring(&self) -> Option<&Arc<Wiring>> {
+        self.wiring.0.as_ref()
+    }
+
+    /// Keeps `wiring`, which the world has just worked out from the map
+    /// as it is now (see `World::refresh_wiring`), until something it
+    /// depends on changes.
+    pub(crate) fn keep_wiring(&mut self, wiring: Arc<Wiring>) {
+        self.wiring.0 = Some(wiring);
+    }
+
+    /// Notice: cable, or whether something is working, changed. Throws
+    /// the wiring away, to be worked out again.
+    fn wiring_changed(&mut self) {
+        self.wiring.0 = None;
     }
 
     /// The condition of the structure at `p` (D89): full unless it wears
@@ -244,13 +321,21 @@ impl Map {
 
     /// Sets the condition of the structure at `p`, or of its cable with
     /// `cable`. Positions off the map are ignored.
+    ///
+    /// Something broken (at 0) neither conducts, supplies nor draws, so
+    /// breaking or mending one changes the wiring: it's worked out again.
+    /// Wearing a little, as things do every second they run, doesn't.
     pub(crate) fn set_condition(&mut self, p: Pos, cable: bool, condition: u32) {
         if let Some(i) = self.index(p) {
             let list = match cable {
                 true => &mut self.cable_condition,
                 false => &mut self.condition,
             };
+            let was_working = list[i] > 0;
             list[i] = condition.min(CONDITION_FULL);
+            if was_working != (list[i] > 0) {
+                self.wiring_changed();
+            }
         }
     }
 
@@ -262,11 +347,14 @@ impl Map {
     }
 
     /// Runs cable of kind number `kind` through the tile at `p`, or takes
-    /// it out with `None`. Positions off the map are ignored.
+    /// it out with `None`, as good as new. Positions off the map are
+    /// ignored. The networks may have changed, so the wiring is worked
+    /// out again.
     pub(crate) fn set_cable(&mut self, p: Pos, kind: Option<u16>) {
         if let Some(i) = self.index(p) {
             self.cables[i] = kind.unwrap_or(NO_CABLE);
             self.cable_condition[i] = CONDITION_FULL;
+            self.wiring_changed();
         }
     }
 
@@ -305,11 +393,16 @@ impl Map {
     /// Makes the tile at `p` structure number `structure`, which is like
     /// `tile`. Setting both together keeps them matching. Positions off
     /// the map are ignored.
+    ///
+    /// This is the only way a tile changes in a game (loading a save
+    /// uses [`Map::rebuild_tiles`]), so it's where the kept layout and
+    /// wiring are thrown away, to be worked out again (D90).
     pub(crate) fn place(&mut self, p: Pos, structure: u16, tile: Tile) {
         if let Some(i) = self.index(p) {
             self.structure[i] = structure;
             self.tiles[i] = tile;
             self.condition[i] = CONDITION_FULL;
+            self.tiles_changed();
         }
     }
 
@@ -328,6 +421,7 @@ impl Map {
             tiles.push(tile);
         }
         self.tiles = tiles;
+        self.tiles_changed();
         Ok(())
     }
 
@@ -344,6 +438,7 @@ impl Map {
         if let Some(i) = self.index(p) {
             self.air[i] = mix;
             self.heat[i] = mix.total() * u64::from(mk);
+            self.air_changed(i);
         }
     }
 
@@ -364,6 +459,7 @@ impl Map {
         let heat = joules * heat::HEAT_PER_JOULE;
         self.heat[i] += heat;
         self.heat_added += heat;
+        self.heat_changed(i);
         true
     }
 
@@ -376,7 +472,9 @@ impl Map {
     /// Turns up to `pa` pascals of one gas in the air at `p` into the
     /// other, mole for mole: O₂ into CO₂ when breathing out, CO₂ into O₂
     /// when `scrub` (D78). The total stays the same, so the temperature
-    /// does too. Returns how much was turned.
+    /// does too. Returns how much was turned. If nothing was (a scrubber
+    /// in air with no CO₂ left), the air is as it was, so its space stays
+    /// settled.
     pub(crate) fn convert_air(&mut self, p: Pos, pa: u32, scrub: bool) -> u32 {
         let Some(i) = self.index(p) else {
             return 0;
@@ -394,6 +492,9 @@ impl Map {
             false => &mut self.breathed,
         };
         *tally += u64::from(moved);
+        if moved > 0 {
+            self.air_changed(i);
+        }
         moved
     }
 
@@ -409,6 +510,7 @@ impl Map {
     pub fn set_temperature(&mut self, p: Pos, mk: u32) {
         if let Some(i) = self.index(p) {
             self.heat[i] = self.air[i].total() * u64::from(mk);
+            self.heat_changed(i);
         }
     }
 
@@ -436,30 +538,45 @@ impl Map {
     /// even out a little, and tiles against the outer hull lose some to
     /// space. (Heat carried by moving air is handled by
     /// [`Map::spread_air`], as the air moves.)
+    ///
+    /// Heat moves only within a space (the links join its tiles), so each
+    /// space is worked on its own. A space where no heat moved last
+    /// second, and that nothing has touched since (air moving or being
+    /// breathed, a machine's or a body's warmth: anything through the
+    /// `Map` methods that change air or heat), is still: its heat would
+    /// stay exactly as it is, so it's skipped (D90).
     pub(crate) fn spread_heat(&mut self) {
-        let pressure: Vec<u64> = self.air.iter().map(|mix| mix.total()).collect();
-        // Work out the links first: `exchange` borrows `self.heat` mutably,
-        // and Rust won't let `self` be borrowed again while that's going on.
-        let links = self.air_links();
-        heat::exchange(&mut self.heat, &pressure, &links);
-        for (i, &pa) in pressure.iter().enumerate() {
-            let faces = self.hull_faces(i);
-            let lost = heat::hull_loss(self.heat[i], pa, faces);
-            self.heat[i] -= lost;
-            self.heat_lost += lost;
+        // The layout is taken out of the map while it's used: `exchange`
+        // borrows `self.heat` mutably, and Rust won't let `self` be
+        // borrowed again while that's going on.
+        let mut layout = self.take_layout();
+        for n in 0..layout.space_count() {
+            if !layout.still[n] {
+                layout.still[n] = !self.spread_heat_in(&mut layout, n);
+            }
         }
+        self.keep_layout(layout);
     }
 
-    /// How many of tile `i`'s four sides face the outer hull: the solid
-    /// tiles around the map's border, which have deep space behind them.
-    /// Only tiles with air lose heat, so other tiles count none.
-    fn hull_faces(&self, i: usize) -> u64 {
-        if !self.tiles[i].holds_air() {
-            return 0;
+    /// One second of heat moving in space number `n` of `layout`: between
+    /// its tiles, then out through the hull. Returns whether any moved.
+    fn spread_heat_in(&mut self, layout: &mut layout::Layout, n: usize) -> bool {
+        let (tiles, links, hull, scratch) = layout.heat_parts(n);
+        for &i in tiles {
+            scratch.pressure[i] = self.air[i].total();
         }
-        let p = self.pos_of(i);
-        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
-        sides.into_iter().filter(|&q| self.is_outer_hull(q)).count() as u64
+        let pressure = &scratch.pressure;
+        let temperatures = &mut scratch.temperatures;
+        let mut moved = heat::exchange(&mut self.heat, pressure, temperatures, tiles, links);
+        // Only tiles beside the hull lose heat to it: for the rest, the
+        // loss through no faces is nothing.
+        for &(i, faces) in hull {
+            let lost = heat::hull_loss(self.heat[i], pressure[i], faces);
+            self.heat[i] -= lost;
+            self.heat_lost += lost;
+            moved |= lost > 0;
+        }
+        moved
     }
 
     /// Whether `p` is part of the outer hull: a solid tile on the map's
@@ -511,59 +628,44 @@ impl Map {
     ///
     /// Returns the tiles of every space that lost air this second, so the
     /// game can tell the player when the air around them is escaping.
+    ///
+    /// Most of a ship's air is still most of the time. A space with no
+    /// hull damage that has settled, and that nothing has touched since
+    /// (breathing, a scrubber, a sealed suit: anything through
+    /// [`Map::set_air`] or [`Map::convert_air`]), would split into exactly
+    /// the same air again, with no heat moving, so it's skipped (D90).
     pub(crate) fn spread_air(&mut self) -> Vec<usize> {
+        let mut layout = self.take_layout();
         let mut venting = Vec::new();
-        for space in self.connected_spaces() {
-            let hole = self.hole_area_around(&space);
+        for n in 0..layout.space_count() {
+            let (space, hole) = layout.space(n);
+            if layout.settled[n] && hole == 0 {
+                continue;
+            }
             // Only a space that really lost air: one already at vacuum
             // has nothing left to hiss out.
-            if self.settle(&space, hole) > 0 {
-                venting.extend_from_slice(&space);
+            if self.settle(space, hole) > 0 {
+                venting.extend_from_slice(space);
             }
+            layout.settled[n] = hole == 0;
+            // Moving air carries heat, and changes temperatures.
+            layout.still[n] = false;
         }
+        self.keep_layout(layout);
         venting
     }
 
     /// Every connected open space, summed up, and which one each tile is
     /// in (decision D65): what the breach interlock on a pressure door,
     /// its gauges and the air overlay ask about.
+    ///
+    /// It uses the kept layout if a tile hasn't changed since it was
+    /// worked out, and works one out just for this otherwise.
     pub fn survey(&self) -> Survey {
-        let mut space_of = vec![None; self.air.len()];
-        let mut spaces = Vec::new();
-        for (number, tiles) in self.connected_spaces().iter().enumerate() {
-            for &i in tiles {
-                space_of[i] = Some(number);
-            }
-            let air: u64 = tiles.iter().map(|&i| self.air[i].total()).sum();
-            // A space has at least one tile, so the division is safe.
-            let count = tiles.len() as u64;
-            spaces.push(Space {
-                tiles: u32::try_from(tiles.len()).unwrap_or(u32::MAX),
-                hole_cm2: self.hole_area_around(tiles),
-                pressure_pa: air / count,
-            });
+        match &self.layout.0 {
+            Some(layout) => layout.survey(self),
+            None => self.work_out_layout().survey(self),
         }
-        Survey::new((self.width, self.height, self.depth), space_of, spaces)
-    }
-
-    /// The total hole area (cm²) of the hull damage touching `space`: every
-    /// cracked or breached tile beside one of its tiles, each counted once.
-    fn hole_area_around(&self, space: &[usize]) -> u64 {
-        let mut holes: Vec<usize> = space.iter().flat_map(|&i| self.damage_beside(i)).collect();
-        holes.sort_unstable();
-        holes.dedup();
-        holes.iter().map(|&h| self.tiles[h].hole_cm2()).sum()
-    }
-
-    /// The hull-damage tiles on the four sides of tile `i` (same deck).
-    fn damage_beside(&self, i: usize) -> Vec<usize> {
-        let p = self.pos_of(i);
-        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
-        sides
-            .into_iter()
-            .filter_map(|q| self.index(q))
-            .filter(|&q| self.tiles[q].hole_cm2() > 0)
-            .collect()
     }
 
     /// The position of index `i` in the flat tile and air vectors: the
@@ -613,61 +715,6 @@ impl Map {
         escaped
     }
 
-    /// Every connected open space, as lists of indexes into `air`. Each list
-    /// is in ascending order and the lists are ordered by their first
-    /// tile, so the result never depends on how it was worked out.
-    ///
-    /// It uses *union-find*: every tile starts as its own group, and each
-    /// link between two tiles merges their groups. `root` follows a tile's
-    /// chain of parents up to the tile that names its group.
-    fn connected_spaces(&self) -> Vec<Vec<usize>> {
-        let mut parent: Vec<usize> = (0..self.air.len()).collect();
-        for (a, b) in self.air_links() {
-            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
-            // Point the larger root at the smaller one: always the same
-            // choice, whatever order the links come in.
-            parent[ra.max(rb)] = ra.min(rb);
-        }
-        let mut group_of_root: Vec<Option<usize>> = vec![None; self.air.len()];
-        let mut spaces: Vec<Vec<usize>> = Vec::new();
-        for i in (0..self.air.len()).filter(|&i| self.tiles[i].holds_air()) {
-            let r = root(&mut parent, i);
-            let group = *group_of_root[r].get_or_insert_with(|| {
-                spaces.push(Vec::new());
-                spaces.len() - 1
-            });
-            spaces[group].push(i);
-        }
-        spaces
-    }
-
-    /// Every pair of tiles air can move between, as indexes into `air`.
-    /// Each pair is listed once: a tile links to its east and south
-    /// neighbours, and to the deck above if it's a ladder up.
-    fn air_links(&self) -> Vec<(usize, usize)> {
-        self.positions().flat_map(|p| self.links_from(p)).collect()
-    }
-
-    fn links_from(&self, p: Pos) -> Vec<(usize, usize)> {
-        let Some(from) = self.air_index(p) else {
-            return Vec::new();
-        };
-        let mut targets = vec![Pos::new(p.x + 1, p.y, p.z), Pos::new(p.x, p.y + 1, p.z)];
-        if self.get(p).and_then(|t| t.climb) == Some(Vertical::Up) {
-            targets.push(p.climb(Vertical::Up));
-        }
-        targets
-            .into_iter()
-            .filter_map(|t| Some((from, self.air_index(t)?)))
-            .collect()
-    }
-
-    /// The index of `p` in `air`, if `p` is on the map and can hold air.
-    fn air_index(&self, p: Pos) -> Option<usize> {
-        self.get(p).filter(|tile| tile.holds_air())?;
-        self.index(p)
-    }
-
     pub fn width(&self) -> i32 {
         self.width
     }
@@ -698,6 +745,7 @@ impl Map {
     pub(crate) fn set(&mut self, p: Pos, tile: Tile) {
         if let Some(i) = self.index(p) {
             self.tiles[i] = tile;
+            self.tiles_changed();
         }
     }
 
@@ -855,6 +903,7 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pos::Dir;
 
     #[test]
     fn walkable_tiles_hold_air_and_others_are_solid() {
