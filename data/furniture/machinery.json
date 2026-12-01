@@ -1,0 +1,67 @@
+{
+  "$schema": "../schema/furniture.schema.json",
+  "furniture": [
+    {
+      "id": "lathe",
+      "name": "lathe",
+      "description": "A machine lathe on a cast bed, a half-turned shaft still in its chuck. Its motor draws 750 W the moment power reaches it.",
+      "glyph": "Ł",
+      "material": "steel",
+      "colour": "grey",
+      "size": [2, 1],
+      "draws_w": 750,
+      "priority": 2
+    },
+    {
+      "id": "drill_press",
+      "name": "drill press",
+      "description": "A pillar drill bolted to the deck, its chuck key still on a chain.",
+      "glyph": "‡",
+      "material": "steel",
+      "colour": "grey"
+    },
+    {
+      "id": "coolant_pump",
+      "name": "coolant pump",
+      "description": "A coolant circulation pump the size of a bunk, lagged in foil, its motor housing frosted. It draws 600 W when it has power, to move coolant nobody needs while the reactor is cold.",
+      "glyph": "Ö",
+      "material": "steel",
+      "colour": "blue",
+      "size": [2, 2],
+      "blocks_sight": true,
+      "draws_w": 600,
+      "priority": 2
+    },
+    {
+      "id": "server_rack",
+      "name": "server rack",
+      "description": "A rack of ship's computers behind a mesh door, status lamps all dark. It draws 200 W once it has power.",
+      "glyph": "▓",
+      "material": "steel",
+      "colour": "cyan",
+      "size": [1, 2],
+      "blocks_sight": true,
+      "draws_w": 200,
+      "priority": 2
+    },
+    {
+      "id": "console",
+      "name": "console",
+      "description": "A sloped control console of switches and a dead screen. It draws 40 W when power reaches it.",
+      "glyph": "◫",
+      "material": "steel",
+      "colour": "cyan",
+      "draws_w": 40,
+      "priority": 6
+    },
+    {
+      "id": "command_chair",
+      "name": "command chair",
+      "description": "A padded swivel seat on a steel post, with harness straps. Easy enough to step past.",
+      "glyph": "ħ",
+      "material": "steel",
+      "colour": "grey",
+      "walkable": true
+    }
+  ]
+}

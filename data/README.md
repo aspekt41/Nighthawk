@@ -56,7 +56,10 @@ at all. Shipped: `LASER` (the laser cutter), `SCREW` (the screwdriver),
 `CUT` (the shiv, and at 2 the knife), `HAMMER` (a makeshift hammer),
 `PRY` (a pry bar), `WRENCH` (a wrench), `SAW` (a hacksaw), `SOLDER` (a
 soldering iron) and `WELD` (a welding torch); all but the first two are
-made, not found (decisions D60, D70).
+made, not found (decisions D60, D70). On the Nighthawk (D91) better
+tools are found: a crowbar (`PRY 2`, which levers a jammed blast door),
+a socket set (`WRENCH 2`), a multitool and an industrial laser cutter
+(`LASER 2`, which cuts steel).
 
 ```json
 {
@@ -478,9 +481,25 @@ once, and the legend says what it stands on (something walkable).
 | `decks[].name` | Optional. Shown as the map panel's title on that deck. Without it the deck is "Deck 0", "Deck 1" and so on. |
 | `decks[].pressure` | Optional. The deck's starting air pressure as a percentage of normal ship air (101.3 kPa: 21% O2, 79% N2, a trace of CO2), from 0 (vacuum) to 200. Default 100. Each second, air evens out across every connected open space (joined by open floor, open doors and ladders), so a deck at 60% next to a full one shares their air as soon as time passes. |
 | `decks[].temperature` | Optional. The deck's starting air temperature in whole °C, from −270 (about as cold as deep space) to 200. Default 20. Vacuum has no temperature, so it doesn't matter on a deck at pressure 0. Warm and cold air mix where they meet, and heat slowly leaks out through the hull (the solid tiles around the map's border). |
+| `decks[].legend` | Optional. More legend entries for this deck only, in the same forms as `legend`, added to the map's: a big ship keeps each deck's own lockers and their contents next to the deck that uses them. An entry here for a character the map's legend also has wins on this deck, so `"c"` can be a crate of plate on one deck and a crate of battery paste on another. Mistakes name the deck: `deck 1's legend: legend entry 'Q' is "cheese_wall", which isn't a structure`. |
 | `decks[].rows` | The deck drawn as text, one string per row. |
 | `wiring_legend` | Optional. One character → a kind of cable from `cables/`, for the decks' `wiring` rows: `{ "=": "cable", "%": "burnt_cable" }`. A space always means no cable, so it can't be a key. |
 | `decks[].wiring` | Optional. The ship's cable on that deck, drawn over `rows` in the characters of `wiring_legend`: cable runs under floors and through walls, one per tile. A space, or anything past the end of a short row or after the last row, is no cable. |
+
+### The shipped maps
+
+- **`aft_ring.json`**, the *Aft habitation ring*: the starting ship, two
+  decks of 38 × 14. Most of the tests play on it.
+- **`nighthawk.json`**, *The Nighthawk*: the big ship of M4.4 (D91), five
+  hand-drawn decks of 64 × 32, bottom to top: the stasis and medical deck
+  (where you wake, with the same generator rescue as the starting ship), crew
+  quarters, the maintenance deck, the hydroponics deck, and the engineering
+  and command deck. Start a game on it with `--ship nighthawk`. It's dense
+  on purpose, about 820 pieces of furniture, so there's plenty to trim. Each
+  deck has its own power source to bring back (the emergency generator's
+  fuse, two dry fuel cell stacks, a second blown generator and the seized
+  auxiliary generator), since networks don't climb between decks, and its
+  own wiring with burnt runs and switches left off.
 
 ### Stairs
 

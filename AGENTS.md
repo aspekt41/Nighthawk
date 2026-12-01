@@ -122,6 +122,18 @@ M3.1 session, D75). Read this before your first edit.
   and the two state hashes it prints must not change. Then run
   `agent-tools/compare.py`. If it or `tests/equivalence.rs` fails, the
   game changed: find out why.
+- **Two ships (D91).** `data/maps/aft_ring.json` is the starting ship:
+  `common::start_world` and most scripted tests play on it, and it's the
+  default new game. `data/maps/nighthawk.json` is the big ship (five decks
+  of 64 × 32), started with `--ship nighthawk` (the TUI and `play.py`);
+  `tests/nighthawk.rs` plays its opening. The content tests in
+  `tests/content.rs` and `tests/reachable.rs` run over every shipped map,
+  so new content only has to be on *some* ship (or made). New furniture
+  needs a smash and a dismantle recipe, and its dismantling tool goes in
+  `dismantling_tool` in `tests/content.rs` if it isn't SCREW. Each deck of
+  the big ship has its own `legend` for its containers; edit its rows as
+  text, keeping every row 64 characters, and multi-tile furniture drawn
+  whole (a storage rack is `rr`, a water tank `UU` over `UU`).
 - **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
   scoping file. To add a decision, read the Decisions tab's table, then
   insert a row after the last one; to change the roadmap, replace the
@@ -133,8 +145,9 @@ All from the repository root. The toolchain is pinned in `rust-toolchain.toml`.
 
 ```sh
 scripts/check.sh                                  # ALL gates: fmt, clippy, tests, docs, coverage, complexity
-scripts/bench.sh                                  # how fast the sim is: 8 hours on two ships (D90)
+scripts/bench.sh                                  # how fast the sim is: 8 hours on three ships (D90)
 cargo run -p nighthawk-tui                        # run the game (needs a real terminal; see below)
+cargo run -p nighthawk-tui -- --ship nighthawk    # new games on the big ship (D91)
 cargo test --workspace                            # all tests (run from root, not a crate dir)
 cargo test -p nighthawk-sim <name_fragment>       # a subset of tests
 cargo fmt --all                                   # format

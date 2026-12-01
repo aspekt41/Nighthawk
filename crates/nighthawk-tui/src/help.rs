@@ -403,7 +403,7 @@ mod tests {
     use nighthawk_sim::{Command, Dir, Pos, parse_map};
 
     fn real_world() -> World {
-        World::new(crate::content::load_start_map().unwrap(), 1)
+        World::new(crate::content::load_start_map(None).unwrap(), 1)
     }
 
     fn texts(lines: &[Line]) -> Vec<String> {

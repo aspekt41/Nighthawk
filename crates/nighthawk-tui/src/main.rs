@@ -58,7 +58,7 @@ fn main() -> ExitCode {
 
     // Load content before touching the terminal, so a bad map file prints a
     // normal error message instead of garbling the screen.
-    let start_map = match content::load_start_map() {
+    let start_map = match content::load_start_map(options.ship.as_deref()) {
         Ok(map) => map,
         Err(e) => {
             eprintln!("nighthawk: {e}");

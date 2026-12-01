@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The sim's speed benchmark (M4.3, decision D90): 8 hours of game time on
-# the benchmark ship (sleeping) and on today's ship (waiting), in a release
-# build. Prints how long each took and the state hash at the end.
+# the benchmark ship (sleeping), and on today's ship and the Nighthawk
+# (waiting), in a release build. Prints how long each took and the state
+# hash at the end.
 #
-#   scripts/bench.sh               # both ships, a full night
+#   scripts/bench.sh               # every ship, a full night
+#   scripts/bench.sh nighthawk     # just the big ship (M4.4)
 #   scripts/bench.sh bench         # just the benchmark ship
 #   scripts/bench.sh today 2       # just today's ship, 2 hours
 #

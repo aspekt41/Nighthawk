@@ -344,18 +344,27 @@ fn why_not(world: &World, had: &Had, levels: &Levels, craft: &Craft) -> String {
     format!("{}: no {tools:?}, nothing gives {uses:?}", craft.id)
 }
 
+/// A new game on the big ship, the Nighthawk (M4.4).
+fn nighthawk() -> World {
+    let path = common::data_dir().join("maps/nighthawk.json");
+    let text = std::fs::read_to_string(path).expect("the Nighthawk is readable");
+    World::new(common::parse(&text), 1)
+}
+
 #[test]
-fn every_craft_can_be_made_on_the_ship_from_a_fresh_start() {
-    let world = common::start_world(1);
+fn every_craft_can_be_made_on_either_ship_from_a_fresh_start() {
+    for world in [common::start_world(1), nighthawk()] {
+        crafts_can_be_made(&world);
+    }
+}
+
+#[test]
+fn on_the_nighthawk_every_kind_of_item_and_every_tool_quality_can_be_had() {
+    // The starting ship lacks some things found only on the big one, like
+    // the crowbar; the big ship has everything.
+    let world = nighthawk();
     let had = everything_that_can_be_had(&world);
     let levels = levels(&world, &had);
-    let crafts = world.content().crafts().iter();
-    let stuck: Vec<String> = crafts
-        .filter(|c| !craft_works(&world, &had, &levels, c))
-        .map(|c| why_not(&world, &had, &levels, c))
-        .collect();
-    assert!(stuck.is_empty(), "can't be made:\n{}", stuck.join("\n"));
-    // And so every kind of item can be had, and every tool quality.
     for kind in world.item_types() {
         assert!(had.has_item(&kind.id), "nothing gives a {}", kind.id);
     }
@@ -366,16 +375,42 @@ fn every_craft_can_be_made_on_the_ship_from_a_fresh_start() {
             quality.id
         );
     }
+    assert_eq!(levels.get("LASER"), Some(&2), "the industrial cutter");
+    assert_eq!(levels.get("PRY"), Some(&2), "the crowbar");
+}
+
+fn crafts_can_be_made(world: &World) {
+    let had = everything_that_can_be_had(world);
+    let levels = levels(world, &had);
+    let crafts = world.content().crafts().iter();
+    let stuck: Vec<String> = crafts
+        .filter(|c| !craft_works(world, &had, &levels, c))
+        .map(|c| why_not(world, &had, &levels, c))
+        .collect();
+    assert!(stuck.is_empty(), "can't be made:\n{}", stuck.join("\n"));
+    // And so every tool quality can be had.
+    for quality in world.content().qualities() {
+        assert!(
+            levels.contains_key(&quality.id),
+            "nothing has {}",
+            quality.id
+        );
+    }
 }
 
 #[test]
-fn every_construction_can_be_built_on_the_ship_from_a_fresh_start() {
-    let world = common::start_world(1);
-    let had = everything_that_can_be_had(&world);
-    let levels = levels(&world, &had);
+fn every_construction_can_be_built_on_either_ship_from_a_fresh_start() {
+    for world in [common::start_world(1), nighthawk()] {
+        constructions_can_be_built(&world);
+    }
+}
+
+fn constructions_can_be_built(world: &World) {
+    let had = everything_that_can_be_had(world);
+    let levels = levels(world, &had);
     let constructions = world.content().constructions().iter();
     let stuck: Vec<&str> = constructions
-        .filter(|c| !build_works(&world, &had, &levels, c))
+        .filter(|c| !build_works(world, &had, &levels, c))
         .map(|c| c.id.as_str())
         .collect();
     assert!(stuck.is_empty(), "can't be built: {stuck:?}");

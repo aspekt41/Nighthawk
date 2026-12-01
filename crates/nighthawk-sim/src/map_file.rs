@@ -203,6 +203,11 @@ pub enum MapError {
     Json(serde_json::Error),
     /// A mistake in the legend.
     Legend(LegendError),
+    /// A mistake in one deck's own legend.
+    DeckLegend {
+        deck: usize,
+        error: LegendError,
+    },
     /// A mistake in what the player starts out wearing.
     Wearing(ItemSpecError),
     /// A mistake in the ship's wiring (D76).
@@ -268,6 +273,7 @@ impl fmt::Display for MapError {
             // their own function, so this `match` stays under the
             // complexity limit.
             MapError::Wiring(_)
+            | MapError::DeckLegend { .. }
             | MapError::NoDecks
             | MapError::EmptyDeck { .. }
             | MapError::RaggedRow { .. }
@@ -315,6 +321,7 @@ impl MapError {
     fn fmt_layout(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MapError::Wiring(e) => write!(f, "{e}"),
+            MapError::DeckLegend { deck, error } => write!(f, "deck {deck}'s legend: {error}"),
             MapError::EmptyDeck { deck } => write!(f, "deck {deck} has no rows"),
             MapError::RaggedRow {
                 deck,
@@ -443,6 +450,12 @@ struct DeckFile {
     /// space) to 200. Optional: 20 °C if left out.
     #[serde(default)]
     temperature: Option<i32>,
+    /// Optional: more legend entries for this deck only, added to the
+    /// map's `legend`. An entry here for a character the map's legend
+    /// also has wins on this deck. A big ship keeps each deck's own
+    /// lockers and crates next to the deck that uses them.
+    #[serde(default)]
+    legend: HashMap<String, LegendEntry>,
     rows: Vec<String>,
     /// Optional: the cable run under the floors and through the walls,
     /// drawn over `rows` with the characters of the map's
@@ -459,7 +472,8 @@ const MAX_PRESSURE_PERCENT: u32 = 200;
 /// `content`, made of its materials, with its items lying about.
 pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
     let file: MapFile = serde_json::from_str(json).map_err(MapError::Json)?;
-    let legend = glyph_legend(&file.legend, content)?;
+    let legend = glyph_legend(&file.legend, content).map_err(MapError::Legend)?;
+    let legends = deck_legends(&file.decks, &legend, content)?;
     let (width, height) = dimensions(&file.decks)?;
 
     let Built {
@@ -467,7 +481,7 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
         starts,
         floor_items,
         furnished,
-    } = build(&file.decks, &legend, (width, height))?;
+    } = build(&file.decks, &legends, (width, height))?;
     let furniture = cut_into_pieces(&furnished, content)?;
 
     finish(&mut map, &file, content)?;
@@ -520,10 +534,31 @@ struct Built {
     furnished: Vec<(Pos, char, Furnish)>,
 }
 
-/// Places every glyph of every deck on a new `width` × `height` map.
+/// Each deck's legend: the map's, with the deck's own entries added over
+/// it. `Iterator::collect` into a `Result` stops at the first error.
+fn deck_legends(
+    decks: &[DeckFile],
+    shared: &HashMap<char, Placement>,
+    content: &Content,
+) -> Result<Vec<HashMap<char, Placement>>, MapError> {
+    decks
+        .iter()
+        .enumerate()
+        .map(|(deck, file)| {
+            let own = glyph_legend(&file.legend, content)
+                .map_err(|error| MapError::DeckLegend { deck, error })?;
+            let mut legend = shared.clone();
+            legend.extend(own);
+            Ok(legend)
+        })
+        .collect()
+}
+
+/// Places every glyph of every deck on a new `width` × `height` map, each
+/// deck with its own legend.
 fn build(
     decks: &[DeckFile],
-    legend: &HashMap<char, Placement>,
+    legends: &[HashMap<char, Placement>],
     (width, height): (usize, usize),
 ) -> Result<Built, MapError> {
     let depth = to_i32(decks.len());
@@ -535,7 +570,7 @@ fn build(
     };
     for (z, y, x, glyph) in cells(decks) {
         let at = Pos::new(to_i32(x), to_i32(y), to_i32(z));
-        let placed = tile_for(glyph, legend, (z, y, x))?;
+        let placed = tile_for(glyph, &legends[z], (z, y, x))?;
         built.map.place(at, placed.structure, placed.tile);
         built.map.set_material(at, placed.material);
         let here = placed.items.into_iter();
@@ -790,7 +825,7 @@ fn slots_free(items: Vec<Item>, types: &[ItemType]) -> Result<Vec<Item>, MapErro
 fn glyph_legend(
     legend: &HashMap<String, LegendEntry>,
     content: &Content,
-) -> Result<HashMap<char, Placement>, MapError> {
+) -> Result<HashMap<char, Placement>, LegendError> {
     legend
         .iter()
         .map(|(key, entry)| {
@@ -801,8 +836,7 @@ fn glyph_legend(
             };
             Ok((glyph, place(glyph, entry, content)?))
         })
-        .collect::<Result<_, LegendError>>()
-        .map_err(MapError::Legend)
+        .collect()
 }
 
 /// What a legend entry places.
@@ -1475,6 +1509,45 @@ mod material_tests {
             err.to_string()
                 .contains("did not match any variant of untagged enum LegendEntry"),
             "{err}"
+        );
+    }
+
+    /// Two decks, each `@`-free but the first, with `deck0` and `deck1`
+    /// as their own legends.
+    fn two_decks(deck0: &str, deck1: &str) -> Result<LoadedMap, MapError> {
+        let json = format!(
+            r#"{{ "id": "t", "name": "T", "legend": {{ ".": "floor", "W": "wall" }},
+                 "decks": [ {{ "legend": {{ {deck0} }}, "rows": ["@.W"] }},
+                            {{ "legend": {{ {deck1} }}, "rows": ["W.W"] }} ] }}"#
+        );
+        parse_map(&json)
+    }
+
+    #[test]
+    fn a_deck_legend_adds_entries_for_that_deck_and_wins_over_the_maps() {
+        let hard = r#""W": { "structure": "wall", "material": "hard_alloy" }"#;
+        let loaded = two_decks(r#""d": "door""#, hard).unwrap();
+        let material = |x, z| loaded.map.material_index(Pos::new(x, 0, z));
+        assert_eq!(material(2, 0), Some(0), "deck 0 keeps the map's steel wall");
+        assert_eq!(material(0, 1), Some(1), "deck 1's own entry wins");
+        assert_eq!(material(2, 1), Some(1));
+    }
+
+    #[test]
+    fn a_deck_legend_entry_is_not_seen_on_other_decks() {
+        let json = r#"{ "id": "t", "name": "T", "legend": { ".": "floor" },
+            "decks": [ { "legend": { "d": "door" }, "rows": ["@d"] },
+                       { "rows": [".d"] } ] }"#;
+        let err = parse_map(json).unwrap_err().to_string();
+        assert_eq!(err, "deck 1, row 0, column 1: 'd' is not in the legend");
+    }
+
+    #[test]
+    fn a_mistake_in_a_deck_legend_names_the_deck() {
+        let err = two_decks("", r#""Q": "cheese_wall""#).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            r#"deck 1's legend: legend entry 'Q' is "cheese_wall", which isn't a structure"#
         );
     }
 

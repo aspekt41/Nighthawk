@@ -1,0 +1,194 @@
+{
+  "$schema": "../schema/recipes.schema.json",
+  "recipes": [
+    {
+      "id": "dismantle_strip_light",
+      "action": "dismantle",
+      "from": "strip_light",
+      "to": "bulkhead",
+      "seconds": 120,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "glass_lens", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_junction_box",
+      "action": "dismantle",
+      "from": "junction_box",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "fuse", "count": 1 },
+        { "item": "wire", "count": 2 },
+        { "item": "scrap", "material": "steel", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_pipe_wall",
+      "action": "dismantle",
+      "from": "pipe_wall",
+      "to": "deck_plating",
+      "seconds": 900,
+      "needs": { "WRENCH": 1 },
+      "gives": [
+        { "item": "metal_pipe", "count": 3 },
+        { "item": "fasteners", "count": 2 },
+        { "item": "metal_plate", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_stasis_terminal",
+      "action": "dismantle",
+      "from": "stasis_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_medbay_terminal",
+      "action": "dismantle",
+      "from": "medbay_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_crew_terminal",
+      "action": "dismantle",
+      "from": "crew_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_maintenance_terminal",
+      "action": "dismantle",
+      "from": "maintenance_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_hydroponics_terminal",
+      "action": "dismantle",
+      "from": "hydroponics_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_engineering_terminal",
+      "action": "dismantle",
+      "from": "engineering_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "dismantle_bridge_terminal",
+      "action": "dismantle",
+      "from": "bridge_terminal",
+      "to": "bulkhead",
+      "seconds": 300,
+      "needs": { "SCREW": 1 },
+      "gives": [
+        { "item": "circuit_board", "count": 1 },
+        { "item": "scrap", "material": "glass", "count": 1 },
+        { "item": "wire", "count": 1 }
+      ]
+    },
+    {
+      "id": "open_blast_door",
+      "action": "open",
+      "from": "blast_door",
+      "to": "blast_door_open",
+      "seconds": 6
+    },
+    {
+      "id": "close_blast_door",
+      "action": "close",
+      "from": "blast_door_open",
+      "to": "blast_door",
+      "seconds": 6
+    },
+    {
+      "id": "cut_blast_door",
+      "action": "cut",
+      "from": "blast_door",
+      "to": "damaged_door",
+      "seconds": 300
+    },
+    {
+      "id": "cut_jammed_blast_door",
+      "action": "cut",
+      "from": "jammed_blast_door",
+      "to": "damaged_door",
+      "seconds": 300
+    },
+    {
+      "id": "pry_jammed_blast_door",
+      "action": "pry",
+      "from": "jammed_blast_door",
+      "to": "blast_door_open",
+      "seconds": 60,
+      "needs": { "PRY": 2 }
+    },
+    {
+      "id": "free_auxiliary_generator",
+      "action": "repair",
+      "from": "auxiliary_generator_seized",
+      "to": "auxiliary_generator",
+      "seconds": 1800,
+      "needs": { "WRENCH": 1 },
+      "uses": [
+        { "item": "metal_pipe", "count": 1 },
+        { "item": "fasteners", "count": 4 }
+      ]
+    },
+    {
+      "id": "refill_fuel_cell_stack",
+      "action": "repair",
+      "from": "fuel_cell_stack_dry",
+      "to": "fuel_cell_stack",
+      "seconds": 1200,
+      "needs": { "SCREW": 1 },
+      "uses": [
+        { "item": "battery_paste", "count": 2 },
+        { "item": "sealant_tape", "count": 1 }
+      ]
+    }
+  ]
+}

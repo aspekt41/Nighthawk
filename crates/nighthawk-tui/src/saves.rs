@@ -153,7 +153,7 @@ mod tests {
     }
 
     fn a_world() -> World {
-        World::new(load_start_map().unwrap(), 5)
+        World::new(load_start_map(None).unwrap(), 5)
     }
 
     #[test]
