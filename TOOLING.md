@@ -87,6 +87,7 @@ it uses the same Rust as everyone else.
 ```sh
 cargo run -p nighthawk-tui        # build and run (debug build); opens the title menu
 cargo run -p nighthawk-tui -- --seed 42   # skip the menu, play a specific seed (args go after --)
+cargo run -p nighthawk-tui -- --edit /tmp/copy.json   # the level editor on a map file
 cargo run -p nighthawk-tui --release   # optimised build, slower to compile
 cargo build --workspace           # build everything without running
 cargo check --workspace           # type-check only: the fastest way to see errors
@@ -104,6 +105,11 @@ cargo check --workspace           # type-check only: the fastest way to see erro
   Save files are readable JSON, so you can open one to see what was saved.
 - If the game ever crashes and leaves your terminal in a strange state, type
   `reset` and press Enter.
+- The level editor (`--edit <ship or file>`, or `e` on the title menu)
+  saves over the map file it opened with `S`. To try it without changing
+  the shipped ships, copy one first (`cp data/maps/aft_ring.json
+  /tmp/copy.json`) and open the copy; it still uses the content in
+  `data/`. `?` in the editor lists its keys; README.md describes them.
 
 ### Asking a ship questions (`nighthawk-ship`, an experiment)
 
@@ -364,7 +370,8 @@ Results show on the repository's **Actions** tab and next to each commit.
 
 The quick way is `agent-tools/play.py`: it plays a key script and prints
 the screen in one command, with saves going to a scratch folder, for
-example `agent-tools/play.py '{k*5}{l*23}>' --grep Pos`. See
+example `agent-tools/play.py '{k*5}{l*23}>' --grep Pos`. `--edit FILE`
+opens the level editor instead (on a copy: `S` saves over the file). See
 `agent-tools/tool-descriptions.md`. The manual way:
 
 Handy for checking a change in a real terminal, or for scripted checks. A

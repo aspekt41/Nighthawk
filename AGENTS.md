@@ -134,6 +134,18 @@ M3.1 session, D75). Read this before your first edit.
   the big ship has its own `legend` for its containers; edit its rows as
   text, keeping every row 64 characters, and multi-tile furniture drawn
   whole (a storage rack is `rr`, a water tank `UU` over `UU`).
+- **The level editor** (`crates/nighthawk-tui/src/editor.rs` and
+  `editor/`) edits a `LoadedMap` with the sim's edit operations
+  (`map_file/edit.rs`) and saves with `write_map` (`map_file/write.rs`),
+  checking with `parse_map` that the text loads back as the same map
+  before writing. It's a third `Screen` (`Screen::Editing`), with its own
+  keys (`keys::EDITOR_KEYS`) and help (`HelpContext::Editing`, which has
+  no `World`, so `help::key_lines` and `render_help` take
+  `Option<&World>`). `T` play-tests: the editor waits in `App::play_test`
+  while a game runs on its map, which is never saved. To check it in
+  tmux, copy a map to your scratch folder and pass
+  `agent-tools/play.py --edit /scratch/copy.json`: `S` saves over the file
+  it opened, so never point it at `data/`.
 - **The Claude Docs copy** (*Nighthawk — Research & Scoping*) has a tab per
   scoping file. To add a decision, read the Decisions tab's table, then
   insert a row after the last one; to change the roadmap, replace the

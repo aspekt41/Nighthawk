@@ -1,7 +1,7 @@
 //! Command-line options.
 //!
 //! ```text
-//! nighthawk-tui [--seed <number>] [--ship <name>]
+//! nighthawk-tui [--seed <number>] [--ship <name>] [--edit <ship or file>]
 //! ```
 //!
 //! Parsing is a plain function from a list of strings, so it can be tested
@@ -15,6 +15,9 @@ pub struct Options {
     /// Which map in `data/maps/` a new game starts on, by file name
     /// without `.json`. Without it, the usual starting ship.
     pub ship: Option<String>,
+    /// Open the level editor on this map instead of playing: a ship's
+    /// name in `data/maps/`, or the path of a map file.
+    pub edit: Option<String>,
 }
 
 /// The result of reading the command line.
@@ -25,12 +28,15 @@ pub enum Parsed {
 }
 
 pub const USAGE: &str = "\
-usage: nighthawk-tui [--seed <number>] [--ship <name>]
+usage: nighthawk-tui [--seed <number>] [--ship <name>] [--edit <ship or file>]
 
   --seed <number>   start from a specific seed (0 to 18446744073709551615);
                     the same seed and the same moves give the same game
   --ship <name>     start new games on another ship in data/maps/, like
                     nighthawk (the big ship, still being built)
+  --edit <ship>     open the level editor on a ship in data/maps/ (like
+                    aft_ring), or on a map file (any path with a / or
+                    ending in .json); saving writes over that file
   -h, --help        show this help";
 
 /// Reads the arguments that follow the program name.
@@ -48,23 +54,38 @@ where
         };
         match flag.as_str() {
             "-h" | "--help" => return Ok(Parsed::Help),
-            "--seed" => {
-                let value = inline_value
-                    .or_else(|| args.next())
-                    .ok_or("--seed needs a number")?;
-                options.seed = Some(parse_seed(&value)?);
-            }
-            "--ship" => {
-                let value = inline_value
-                    .or_else(|| args.next())
-                    .filter(|name| !name.is_empty())
-                    .ok_or("--ship needs the name of a map, like nighthawk")?;
-                options.ship = Some(value);
+            "--seed" | "--ship" | "--edit" => {
+                let value = inline_value.or_else(|| args.next());
+                set(&mut options, &flag, value)?;
             }
             other => return Err(format!("unknown option {other:?}")),
         }
     }
     Ok(Parsed::Run(options))
+}
+
+/// Sets the option `flag` (one that takes a value) to `value`, which
+/// must be there.
+fn set(options: &mut Options, flag: &str, value: Option<String>) -> Result<(), String> {
+    match flag {
+        "--seed" => {
+            let value = value.ok_or("--seed needs a number")?;
+            options.seed = Some(parse_seed(&value)?);
+        }
+        "--ship" => {
+            let missing = "--ship needs the name of a map, like nighthawk";
+            options.ship = Some(named(value, missing)?);
+        }
+        _ => options.edit = Some(named(value, "--edit needs a ship's name or a map file")?),
+    }
+    Ok(())
+}
+
+/// A flag's value, which must be there and not empty, else `missing`.
+fn named(value: Option<String>, missing: &str) -> Result<String, String> {
+    value
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| missing.to_string())
 }
 
 fn parse_seed(value: &str) -> Result<u64, String> {
@@ -135,6 +156,7 @@ mod tests {
         let want = Ok(Parsed::Run(Options {
             seed: Some(7),
             ship: Some("nighthawk".to_string()),
+            ..Options::default()
         }));
         assert_eq!(parse(&["--ship", "nighthawk", "--seed", "7"]), want);
         assert_eq!(parse(&["--seed=7", "--ship=nighthawk"]), want);
@@ -149,13 +171,29 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_opens_a_ship_or_a_file_and_needs_one() {
+        let want = |edit: &str| {
+            Ok(Parsed::Run(Options {
+                edit: Some(edit.to_string()),
+                ..Options::default()
+            }))
+        };
+        assert_eq!(parse(&["--edit", "aft_ring"]), want("aft_ring"));
+        assert_eq!(parse(&["--edit=/tmp/copy.json"]), want("/tmp/copy.json"));
+        for args in [&["--edit"][..], &["--edit="]] {
+            let err = parse(args).unwrap_err();
+            assert!(err.contains("--edit needs"), "{args:?}: {err}");
+        }
+    }
+
+    #[test]
     fn unknown_options_are_errors() {
         assert!(parse(&["--sed", "1"]).unwrap_err().contains("--sed"));
     }
 
     #[test]
     fn usage_mentions_every_option() {
-        for option in ["--seed", "--ship", "--help"] {
+        for option in ["--seed", "--ship", "--edit", "--help"] {
             assert!(USAGE.contains(option), "{option}");
         }
     }

@@ -5,7 +5,8 @@
 //!
 //! | Module | What it does |
 //! |---|---|
-//! | `app` | The screens (title menu, playing) and what each action does |
+//! | `app` | The screens (title menu, playing, editing) and what each action does |
+//! | `editor` | The level editor: change a map file, save it, play-test it |
 //! | `keys` | Which key means which action |
 //! | `title` | The title menu's state |
 //! | `ui` | Drawing everything |
@@ -35,6 +36,7 @@ mod args;
 mod character;
 mod choose;
 mod content;
+mod editor;
 mod haul;
 mod help;
 mod keys;
@@ -65,8 +67,29 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // `--edit` opens the editor, also before touching the terminal so a
+    // bad map file is a plain error message.
+    let editor = options.edit.as_deref().map(|target| {
+        let path = content::ship_file(target);
+        editor::Editor::open(&path, &start_map.content)
+    });
+    let editor = match editor.transpose() {
+        Ok(editor) => editor,
+        Err(e) => {
+            eprintln!("nighthawk: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let slot = saves::default_save_dir().map(|dir| SaveSlot::in_dir(&dir));
-    let app = App::new(start_map, slot, options.seed, seed_from_clock);
+    // In the editor, `--seed` is the seed its play-tests use.
+    let seed = options.seed.filter(|_| editor.is_none());
+    let mut app = App::new(start_map, slot, seed, seed_from_clock);
+    let start = options.ship.as_deref().unwrap_or(content::START_MAP);
+    app.ship_file = Some(content::ship_file(start));
+    app.test_seed = options.seed;
+    if let Some(editor) = editor {
+        app.edit(editor);
+    }
 
     // `ratatui::run` switches the terminal into raw mode and the alternate
     // screen, runs our closure, and restores the terminal afterwards, even if

@@ -15,9 +15,9 @@
 
 use nighthawk_sim::{
     ActionOption, BREATH_FULL, Builds, CableState, CableType, Colour, CraftMaterial, Dir, Dress,
-    HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, Levels, MOST_UNEASE, Material, Mix, Piece,
-    PocketType, Pos, PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk,
-    cycles_first, mk_to_tenths_celsius, options_at,
+    FurnitureType, HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, ItemType, Levels, MOST_UNEASE,
+    Material, Mix, Piece, PocketType, Pos, PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World,
+    celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -129,6 +129,7 @@ pub fn render(app: &App, frame: &mut Frame) {
     match &app.screen {
         Screen::Title(menu) => render_title(menu, frame),
         Screen::Playing(world) => render_game(world, &app.log, view, frame),
+        Screen::Editing(editor) => crate::editor::render(editor, app.help, frame),
     }
 }
 
@@ -147,7 +148,7 @@ fn render_title(menu: &TitleMenu, frame: &mut Frame) {
     lines.extend(MenuItem::ALL.into_iter().map(|item| menu_line(menu, item)));
     lines.push(Line::raw(""));
     lines.push(Line::styled(
-        "j/k or arrows: move   Enter: choose   n/c/q: pick",
+        "j/k or arrows: move   Enter: choose   n/c/e/q: pick",
         dim,
     ));
     if menu.can_continue() && menu.selected() == MenuItem::NewGame {
@@ -516,6 +517,15 @@ fn standing_glyph(world: &World, pos: Pos, tile: Tile) -> (String, Style) {
 fn furniture_glyph(world: &World, piece: &Piece) -> (String, Style) {
     let kind = world.content().furniture().get(usize::from(piece.kind));
     let made_of = world.materials().get(usize::from(piece.material));
+    furniture_look(kind, made_of)
+}
+
+/// How furniture of `kind`, made of `made_of`, looks: shared with the
+/// level editor, which draws a map rather than a world.
+pub(crate) fn furniture_look(
+    kind: Option<&FurnitureType>,
+    made_of: Option<&Material>,
+) -> (String, Style) {
     let shade = kind.and_then(|k| k.colour).or(made_of.map(|m| m.colour));
     let style = shade.map_or(Style::new(), |c| Style::new().fg(colour(c)));
     (kind.map_or('?', |k| k.glyph).to_string(), style)
@@ -551,12 +561,18 @@ const REMEMBERED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier
 /// How an item lying on the floor looks: its type's glyph, in its
 /// material's colour, bold so it stands out from the floor.
 fn item_glyph(world: &World, item: &Item) -> (String, Style) {
-    let glyph = world
-        .item_types()
-        .get(usize::from(item.kind))
-        .map_or('?', |t| t.glyph);
-    let colour = world
-        .materials()
+    item_look(world.item_types(), world.materials(), item)
+}
+
+/// How `item` looks lying on the floor, given the content's item types
+/// and materials: shared with the level editor.
+pub(crate) fn item_look(
+    types: &[ItemType],
+    materials: &[Material],
+    item: &Item,
+) -> (String, Style) {
+    let glyph = types.get(usize::from(item.kind)).map_or('?', |t| t.glyph);
+    let colour = materials
         .get(usize::from(item.material))
         .map_or(Color::White, |m| colour(m.colour));
     let style = Style::new().fg(colour).add_modifier(Modifier::BOLD);
@@ -569,21 +585,34 @@ fn item_glyph(world: &World, item: &Item) -> (String, Style) {
 /// from the bulkheads inside.
 fn structure_glyph(world: &World, pos: Pos, tile: Tile) -> (String, Style) {
     let glyph = world.structure_at(pos).map_or('?', |s| s.glyph);
-    let own = world.structure_at(pos).and_then(|s| s.colour);
-    let plain_solid = !tile.walkable && tile.leak_cm2 == 0;
     // A lamp on a dead circuit is dark grey (D66).
-    let dark_lamp = tile.light > 0 && world.is_unpowered(pos);
-    let style = match (own, world.material_at(pos)) {
-        _ if dark_lamp => Style::new().fg(Color::DarkGray),
+    if tile.light > 0 && world.is_unpowered(pos) {
+        return (glyph.to_string(), Style::new().fg(Color::DarkGray));
+    }
+    let own = world.structure_at(pos).and_then(|s| s.colour);
+    (
+        glyph.to_string(),
+        structure_style(tile, own, world.material_at(pos)),
+    )
+}
+
+/// The colour of a structure that's `tile`, with its `own` colour if it
+/// has one, made of `material`: shared with the level editor.
+pub(crate) fn structure_style(
+    tile: Tile,
+    own: Option<Colour>,
+    material: Option<&Material>,
+) -> Style {
+    let plain_solid = !tile.walkable && tile.leak_cm2 == 0;
+    match (own, material) {
         (Some(c), _) => tile_style(tile).fg(colour(c)),
         (None, Some(material)) if plain_solid => Style::new().fg(colour(material.colour)),
         _ => tile_style(tile),
-    };
-    (glyph.to_string(), style)
+    }
 }
 
 /// The terminal colour for a material's colour.
-fn colour(c: Colour) -> Color {
+pub(crate) fn colour(c: Colour) -> Color {
     match c {
         Colour::White => Color::White,
         Colour::Grey => Color::Gray,
@@ -1255,7 +1284,7 @@ fn slot_of(world: &World, item: &Item) -> String {
 /// was.
 fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
     if let Some(help) = view.help {
-        help::render_help(world, help, area, frame);
+        help::render_help(Some(world), help, area, frame);
         return true;
     }
     if let Some(hauling) = view.hauling {

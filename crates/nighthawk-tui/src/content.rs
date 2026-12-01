@@ -138,6 +138,16 @@ pub fn load_map(data_dir: &Path, map_id: &str) -> Result<LoadedMap, LoadError> {
     parse_map(&text, &content).map_err(|source| LoadError::Map { path, source })
 }
 
+/// The map file `target` names (from `--edit`, or the ship new games
+/// start on, for the editor): a path, or a ship's name in the data
+/// folder's `maps/` (`./data` if no data folder is found, which the
+/// error on opening it will then name).
+pub fn ship_file(target: &str) -> PathBuf {
+    let candidates = data_dir_candidates();
+    let dir = find_data_dir(&candidates).unwrap_or(Path::new("data"));
+    crate::editor::ship_path(dir, target)
+}
+
 /// Finds the data folder and loads the map new games start on: `ship`
 /// (a file name in `data/maps/` without `.json`), or [`START_MAP`].
 pub fn load_start_map(ship: Option<&str>) -> Result<LoadedMap, LoadError> {
@@ -186,6 +196,14 @@ mod tests {
         assert!(n >= 2);
         assert_eq!(candidates[n - 2], PathBuf::from("data"));
         assert_eq!(candidates[n - 1], repo_data_dir());
+    }
+
+    #[test]
+    fn ship_files_are_found_in_the_data_folder_or_given_as_paths() {
+        let start = ship_file(START_MAP);
+        assert!(start.ends_with("maps/aft_ring.json"), "{start:?}");
+        assert!(start.is_file());
+        assert_eq!(ship_file("/tmp/copy.json"), PathBuf::from("/tmp/copy.json"));
     }
 
     #[test]

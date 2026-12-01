@@ -15,6 +15,7 @@ in the real save slot.
     agent-tools/play.py lll --twice                  # play twice; say if the screens match
     agent-tools/play.py --seed 7 --size 100x30 ...   # another seed, another terminal size
     agent-tools/play.py --ship nighthawk ...         # the big ship (M4.4)
+    agent-tools/play.py --edit /tmp/copy.json ...    # the level editor, on a map file
     agent-tools/play.py --data /tmp/bad              # NIGHTHAWK_DATA, to test load errors
 
 Key script: arguments are joined into one script. Plain characters are typed
@@ -145,7 +146,8 @@ def game_command(root, args, save_dir):
     binary = sh_quote(str(root / "target" / "debug" / "nighthawk-tui"))
     seed = "" if args.no_seed else f" --seed {args.seed}"
     ship = f" --ship {sh_quote(args.ship)}" if args.ship else ""
-    return f'{env} {binary}{seed}{ship}; echo "{EXITED} $?]"; sleep 600'
+    edit = f" --edit {sh_quote(args.edit)}" if args.edit else ""
+    return f'{env} {binary}{seed}{ship}{edit}; echo "{EXITED} $?]"; sleep 600'
 
 
 def sh_quote(text):
@@ -223,6 +225,10 @@ def make_parser():
     parser.add_argument("--save-dir", help="keep saves here instead of a scratch folder")
     parser.add_argument("--data", help="use this data folder (NIGHTHAWK_DATA)")
     parser.add_argument("--ship", help="start on this map in data/maps, like nighthawk")
+    parser.add_argument(
+        "--edit",
+        help="open the level editor on a ship or map file (saving writes over it: use a copy)",
+    )
     parser.add_argument("--lines", help="print only screen rows A:B (1-based)")
     parser.add_argument("--grep", help="print only screen lines matching this regex")
     parser.add_argument("--twice", action="store_true", help="play twice and compare")

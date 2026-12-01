@@ -305,6 +305,115 @@ pub fn check_action_keys(actions: &[Action]) -> Result<(), String> {
     Ok(())
 }
 
+/// Something the owner wants in the level editor (`--edit`, or `e` on the
+/// title menu). Its keys are its own: it edits a map, not a game, so
+/// nothing here sends a `Command` to a world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorAction {
+    /// Move the cursor one tile, or (`Jump`) eight.
+    Move(Dir),
+    Jump(Dir),
+    /// Show the deck above or below.
+    Deck(Vertical),
+    /// Put what's picked down at the cursor.
+    Paint,
+    /// Paint every tile the cursor moves onto, or stop.
+    Pen,
+    /// Take away the top thing at the cursor: furniture, else items, else
+    /// cable.
+    Erase,
+    /// Turn the furniture under the cursor.
+    Turn,
+    /// Put the picked item in the furniture under the cursor.
+    PutIn,
+    /// Start the player at the cursor.
+    Start,
+    /// Choose what to paint.
+    Pick,
+    /// Type something to find, and jump between what matches.
+    Find,
+    NextMatch,
+    PreviousMatch,
+    /// Type the deck's starting air.
+    Air,
+    /// Show or hide the cable under everything.
+    Wiring,
+    Undo,
+    Save,
+    /// Play a new game on the map as it is now.
+    PlayTest,
+    /// Back to the title menu (only once the changes are saved).
+    Leave,
+    LeaveWithoutSaving,
+    /// Close the program (Ctrl-C), only once the changes are saved.
+    Exit,
+}
+
+/// The editor's letter keys, each with what it does for the help screen.
+/// Letters come before movement, so `u` undoes and `n` finds the next
+/// match here rather than moving diagonally.
+pub(crate) const EDITOR_KEYS: &[(char, EditorAction, &str)] = &[
+    ('p', EditorAction::Pick, "pick what to paint"),
+    (' ', EditorAction::Paint, "paint it here (or Enter)"),
+    ('d', EditorAction::Pen, "pen: paint wherever you move"),
+    ('x', EditorAction::Erase, "erase furniture, items, cable"),
+    ('t', EditorAction::Turn, "turn the furniture here"),
+    ('i', EditorAction::PutIn, "put the picked item in here"),
+    ('@', EditorAction::Start, "start the player here"),
+    ('/', EditorAction::Find, "find: type part of a name"),
+    ('n', EditorAction::NextMatch, "next match"),
+    ('N', EditorAction::PreviousMatch, "previous match"),
+    ('a', EditorAction::Air, "the deck's air"),
+    ('w', EditorAction::Wiring, "show or hide the cable"),
+    ('>', EditorAction::Deck(Vertical::Up), "the deck above"),
+    ('<', EditorAction::Deck(Vertical::Down), "the deck below"),
+    ('u', EditorAction::Undo, "undo"),
+    ('S', EditorAction::Save, "save the map file"),
+    ('T', EditorAction::PlayTest, "play-test it (q comes back)"),
+    ('q', EditorAction::Leave, "back to the menu"),
+    (
+        'Q',
+        EditorAction::LeaveWithoutSaving,
+        "back, without saving",
+    ),
+];
+
+/// The capitals that move the cursor eight tiles at a time.
+const JUMP_KEYS: [(char, Dir); 4] = [
+    ('K', Dir::North),
+    ('J', Dir::South),
+    ('H', Dir::West),
+    ('L', Dir::East),
+];
+
+/// The action for a key pressed in the editor: Ctrl-C, then Enter (which
+/// paints, like Space), the letters in [`EDITOR_KEYS`], the capitals that
+/// jump, and the movement keys.
+pub fn editor_action(key: KeyEvent) -> Option<EditorAction> {
+    if !is_press(key) {
+        return None;
+    }
+    if is_ctrl_c(key) {
+        return Some(EditorAction::Exit);
+    }
+    if key.code == KeyCode::Enter {
+        return Some(EditorAction::Paint);
+    }
+    let letter = EDITOR_KEYS
+        .iter()
+        .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
+        .map(|&(_, action, _)| action);
+    let jump = || {
+        JUMP_KEYS
+            .iter()
+            .find(|&&(c, _)| key.code == KeyCode::Char(c))
+            .map(|&(_, d)| EditorAction::Jump(d))
+    };
+    letter
+        .or_else(jump)
+        .or_else(|| direction(key).map(EditorAction::Move))
+}
+
 /// Something the player wants on the title menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleAction {
