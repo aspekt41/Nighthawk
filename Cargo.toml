@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/nighthawk-sim", "crates/nighthawk-tui"]
+members = ["crates/nighthawk-sim", "crates/nighthawk-tui", "crates/nighthawk-ship"]
 
 # Lints shared by every crate (each crate opts in with `[lints] workspace = true`).
 # Thresholds live in clippy.toml.

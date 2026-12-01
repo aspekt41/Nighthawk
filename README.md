@@ -107,6 +107,7 @@ profile with callgrind.
 crates/
   nighthawk-sim/   the game: world state, rules, no I/O (deterministic, testable)
   nighthawk-tui/   the terminal front-end: input, drawing, message log, file loading
+  nighthawk-ship/  experiment: ask a map or save questions in SQL (nighthawk-ship help)
 data/              game content as JSON, all of it: structures, materials, items,
                    tool qualities, actions and recipes (see data/README.md, which
                    has a how-to; data/schema/ lets editors check the files)

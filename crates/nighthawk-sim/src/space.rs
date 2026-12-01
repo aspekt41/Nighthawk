@@ -58,8 +58,9 @@ impl Survey {
     }
 
     /// The number of the space the tile at `p` is in, if it's on the map
-    /// and holds air.
-    fn number_at(&self, p: Pos) -> Option<usize> {
+    /// and holds air. Two tiles with the same number share their air: the
+    /// ship database (`nighthawk-ship`) calls each number a room.
+    pub fn number_at(&self, p: Pos) -> Option<usize> {
         let (width, height, depth) = self.size;
         let on_map =
             (0..width).contains(&p.x) && (0..height).contains(&p.y) && (0..depth).contains(&p.z);
@@ -138,6 +139,7 @@ mod tests {
     fn a_tile_knows_its_space_and_whether_it_vents() {
         let survey = strip();
         assert_eq!(survey.at(Pos::new(1, 0, 0)).map(|s| s.tiles), Some(2));
+        assert_eq!(survey.number_at(Pos::new(3, 0, 0)), Some(1));
         assert_eq!(survey.at(Pos::new(2, 0, 0)), None, "the wall holds no air");
         assert_eq!(survey.at(Pos::new(9, 0, 0)), None, "off the map");
         assert_eq!(survey.at(Pos::new(0, 0, 1)), None, "no such deck");

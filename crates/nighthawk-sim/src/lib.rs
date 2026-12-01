@@ -76,7 +76,10 @@ pub use item::{
 };
 pub use light::MAX_LIGHT;
 pub use map::{Map, StairsError, Tile};
-pub use map_file::{ItemSpecError, LegendError, LoadedMap, MapError, WiringError, parse_map};
+pub use map_file::{
+    DeckAir, ItemSpecError, LegendError, LoadedMap, MapError, WiringError, WriteError, parse_map,
+    write_map,
+};
 pub use material::{Colour, Material, MaterialError};
 pub use pos::{Dir, Pos, Vertical};
 pub use power::{CellType, MAX_CELL_KJ, Power};

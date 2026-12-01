@@ -105,6 +105,22 @@ cargo check --workspace           # type-check only: the fastest way to see erro
 - If the game ever crashes and leaves your terminal in a strange state, type
   `reset` and press Enter.
 
+### Asking a ship questions (`nighthawk-ship`, an experiment)
+
+`nighthawk-ship` loads a map, a save or a ship database into SQLite in
+memory, straight from the game's own data in memory, so you can ask it
+anything in SQL. Its tables are listed by `tables` and described in
+`crates/nighthawk-ship/src/schema.sql`.
+
+```sh
+cargo run -q -p nighthawk-ship -- find data/maps/nighthawk.json laser_cutter
+cargo run -q -p nighthawk-ship -- holding data/maps/nighthawk.json power_cell
+cargo run -q -p nighthawk-ship -- draw data/maps/aft_ring.json 0 \
+    "SELECT x, y, z FROM item_places WHERE kind = 'scrap'"   # marks each tile
+cargo run -q -p nighthawk-ship -- sql /tmp/nh-saves/save.json "SELECT * FROM rooms"
+cargo run -q -p nighthawk-ship -- rewrite data/maps/aft_ring.json   # the map, as the game writes it
+```
+
 ---
 
 ## 4. Tests (`cargo test`)

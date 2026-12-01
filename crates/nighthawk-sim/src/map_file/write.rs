@@ -1,0 +1,494 @@
+//! Writing a map back out as map-file text: the other half of
+//! [`super::parse_map`], straight from the map in memory.
+//!
+//! A level editor changes a [`LoadedMap`] and saves it with
+//! [`write_map`]. The promise, tested on every shipped map, is that
+//! `parse_map(write_map(map))` gives back exactly `map`.
+//!
+//! Given the text the map was loaded from (`like`), every legend
+//! character it used keeps its meaning, entries are kept in its order, and
+//! the new text differs from it only where the map does, so a saved edit
+//! makes a small diff.
+
+mod items;
+mod legend;
+mod text;
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use super::{DeckAir, LoadedMap, PLAYER_START};
+use crate::pos::Pos;
+use legend::{Key, Legends, Like};
+
+/// Why a map can't be written.
+#[derive(Debug)]
+pub enum WriteError {
+    /// The `like` text isn't JSON with a map's shape.
+    Like(serde_json::Error),
+    /// Something a map file has no way to say, like a locker made of
+    /// another material or a lamp switched on.
+    Undrawable(String),
+}
+
+impl fmt::Display for WriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WriteError::Like(e) => write!(f, "the older map text isn't a map: {e}"),
+            WriteError::Undrawable(why) => write!(f, "a map file can't say this: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for WriteError {}
+
+/// What's on each tile: `tiles[z][y][x]`, and the cable through it.
+struct Drawing {
+    tiles: Vec<Vec<Vec<Key>>>,
+    cables: Vec<Vec<Vec<Option<String>>>>,
+}
+
+/// The text of a map file that loads as `map`. `like` is the text it was
+/// loaded from, if there is one, to keep its legend characters.
+pub fn write_map(map: &LoadedMap, like: Option<&str>) -> Result<String, WriteError> {
+    let like: Like = match like {
+        Some(text) => serde_json::from_str(text).map_err(WriteError::Like)?,
+        None => Like::default(),
+    };
+    let drawing = draw(map)?;
+    let start = map.player_start;
+    let used = used_keys(&drawing, start);
+    let legends = legend::choose(&used, &like, &map.content);
+    let worn = items::list(&map.worn, &map.content)?;
+    let at_start = &drawing.tiles[index(start.z)][index(start.y)][index(start.x)];
+    let mut shared = vec![(PLAYER_START, text::entry(at_start))];
+    shared.extend(text::key_legend(&legends.shared));
+    let mut parts = vec![
+        format!("  \"$schema\": {}", text::quote(like.schema())),
+        format!("  \"id\": {}", text::quote(&map.id)),
+        format!("  \"name\": {}", text::quote(&map.name)),
+        text::legend("legend", &shared, "  "),
+    ];
+    let wiring = wiring_legend(&drawing, &like);
+    if !wiring.is_empty() {
+        let entries: Vec<_> = wiring.iter().map(|(c, k)| (*c, text::quote(k))).collect();
+        parts.push(text::legend("wiring_legend", &entries, "  "));
+    }
+    if !worn.is_empty() {
+        parts.push(format!("  \"player_wears\": {}", text::specs(&worn)));
+    }
+    if !map.intro.is_empty() {
+        parts.push(text::lines("intro", &map.intro, "  "));
+    }
+    let decks: Vec<String> = (0..map.deck_names.len())
+        .map(|z| deck_text(map, z, &drawing, &legends, &wiring))
+        .collect();
+    parts.push(format!("  \"decks\": [\n{}\n  ]", decks.join(",\n")));
+    Ok(format!("{{\n{}\n}}\n", parts.join(",\n")))
+}
+
+/// A position's coordinate as an index. Positions on a map are never
+/// negative.
+fn index(n: i32) -> usize {
+    usize::try_from(n).expect("a position on the map")
+}
+
+/// Each tile's key and cable.
+fn draw(map: &LoadedMap) -> Result<Drawing, WriteError> {
+    let (content, tiles) = (&map.content, &map.map);
+    let mut floor: HashMap<Pos, Vec<crate::item::Item>> = HashMap::new();
+    for f in &map.floor_items {
+        floor.entry(f.at).or_default().push(f.item.clone());
+    }
+    let mut drawing = Drawing {
+        tiles: Vec::new(),
+        cables: Vec::new(),
+    };
+    for z in 0..tiles.depth() {
+        let mut deck = Vec::new();
+        let mut cables = Vec::new();
+        for y in 0..tiles.height() {
+            let row = (0..tiles.width()).map(|x| Pos::new(x, y, z));
+            let keys = row.clone().map(|p| tile_key(map, p, floor.get(&p)));
+            deck.push(keys.collect::<Result<Vec<_>, _>>()?);
+            let cable = |p| {
+                tiles
+                    .cable_at(p)
+                    .map(|c| content.cables()[usize::from(c)].id.clone())
+            };
+            cables.push(row.map(cable).collect());
+        }
+        drawing.tiles.push(deck);
+        drawing.cables.push(cables);
+    }
+    furnish(map, &mut drawing.tiles)?;
+    Ok(drawing)
+}
+
+/// What the legend says about the tile at `p`, before furniture.
+fn tile_key(
+    map: &LoadedMap,
+    p: Pos,
+    floor: Option<&Vec<crate::item::Item>>,
+) -> Result<Key, WriteError> {
+    let content = &map.content;
+    let structure = &content.structures()[usize::from(map.map.structure_index(p).unwrap_or(0))];
+    let material = &content.materials()[usize::from(map.map.material_index(p).unwrap_or(0))];
+    let mut key = Key::plain(&structure.id);
+    key.material = (material.id != structure.material).then(|| material.id.clone());
+    key.items = items::list(floor.map_or(&[][..], Vec::as_slice), content)?;
+    Ok(key)
+}
+
+/// Stands each piece of furniture on every tile it covers.
+fn furnish(map: &LoadedMap, tiles: &mut [Vec<Vec<Key>>]) -> Result<(), WriteError> {
+    let content = &map.content;
+    for piece in &map.furniture {
+        let kind = &content.furniture()[usize::from(piece.kind)];
+        if content.materials()[usize::from(piece.material)].id != kind.material {
+            let why = format!("a {} of another material than its own", kind.id);
+            return Err(WriteError::Undrawable(why));
+        }
+        let contents = items::list(&piece.contents, content)?;
+        for p in piece.tiles(kind) {
+            let tile = &mut tiles[index(p.z)][index(p.y)][index(p.x)];
+            tile.furniture = Some(kind.id.clone());
+            tile.turned = piece.turned;
+            tile.contents.clone_from(&contents);
+        }
+    }
+    Ok(())
+}
+
+/// Each deck's keys, in the order they first appear, leaving out the
+/// player's tile (drawn `@`) unless another tile is the same.
+fn used_keys(drawing: &Drawing, start: Pos) -> Vec<Vec<Key>> {
+    let start = (index(start.x), index(start.y), index(start.z));
+    let mut decks = Vec::new();
+    for (z, deck) in drawing.tiles.iter().enumerate() {
+        let mut known: HashSet<&Key> = HashSet::new();
+        let keys = deck.iter().enumerate().flat_map(|(y, row)| {
+            let at = move |(x, key)| ((x, y, z), key);
+            row.iter().enumerate().map(at)
+        });
+        let new = keys.filter(|&(at, key)| at != start && known.insert(key));
+        decks.push(new.map(|(_, key)| key.clone()).collect());
+    }
+    decks
+}
+
+/// The wiring legend: `like`'s entries, then one for each other kind of
+/// cable the map has, using a character no entry uses yet.
+fn wiring_legend(drawing: &Drawing, like: &Like) -> Vec<(char, String)> {
+    let mut legend = like.wiring();
+    let kinds = drawing.cables.iter().flatten().flatten().flatten();
+    for kind in kinds {
+        if legend.iter().all(|(_, k)| k != kind) {
+            let free = legend::pool().find(|c| legend.iter().all(|(t, _)| t != c));
+            legend.push((free.expect("hundreds of characters"), kind.clone()));
+        }
+    }
+    legend
+}
+
+/// One deck's object in the `decks` list.
+fn deck_text(
+    map: &LoadedMap,
+    z: usize,
+    drawing: &Drawing,
+    legends: &Legends,
+    wiring: &[(char, String)],
+) -> String {
+    let indent = "      ";
+    let mut parts = vec![format!(
+        "{indent}\"name\": {}",
+        text::quote(&map.deck_names[z])
+    )];
+    parts.extend(
+        map.deck_air
+            .get(z)
+            .map_or_else(Vec::new, |a| air_lines(a, indent)),
+    );
+    if !legends.decks[z].is_empty() {
+        let own = text::key_legend(&legends.decks[z]);
+        parts.push(text::legend("legend", &own, indent));
+    }
+    let start = map.player_start;
+    let glyphs = &legends.glyphs[z];
+    let rows: Vec<String> = drawing.tiles[z]
+        .iter()
+        .enumerate()
+        .map(|(y, row)| {
+            let glyph =
+                |(x, key)| match (x, y, z) == (index(start.x), index(start.y), index(start.z)) {
+                    true => PLAYER_START,
+                    false => glyphs[key],
+                };
+            row.iter().enumerate().map(glyph).collect()
+        })
+        .collect();
+    parts.push(text::lines("rows", &rows, indent));
+    let cables = wiring_rows(&drawing.cables[z], wiring);
+    if !cables.is_empty() {
+        parts.push(text::lines("wiring", &cables, indent));
+    }
+    format!("    {{\n{}\n    }}", parts.join(",\n"))
+}
+
+/// A deck's `pressure` and `temperature` lines, left out at their
+/// defaults (100% and 20 °C).
+fn air_lines(air: &DeckAir, indent: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    if air.pressure_percent != 100 {
+        lines.push(format!("{indent}\"pressure\": {}", air.pressure_percent));
+    }
+    if air.celsius != super::DEFAULT_CELSIUS {
+        lines.push(format!("{indent}\"temperature\": {}", air.celsius));
+    }
+    lines
+}
+
+/// A deck's wiring rows: spaces where there's no cable, with trailing
+/// spaces and empty rows at the end left off.
+fn wiring_rows(cables: &[Vec<Option<String>>], wiring: &[(char, String)]) -> Vec<String> {
+    let glyph: HashMap<&str, char> = wiring.iter().map(|(c, k)| (k.as_str(), *c)).collect();
+    let mut rows: Vec<String> = cables
+        .iter()
+        .map(|row| {
+            let drawn: String = row
+                .iter()
+                .map(|c| c.as_deref().map_or(' ', |k| glyph[k]))
+                .collect();
+            drawn.trim_end().to_string()
+        })
+        .collect();
+    while rows.last().is_some_and(String::is_empty) {
+        rows.pop();
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map_file::parse_map_for_tests as parse_map;
+
+    /// A two-deck test map using most of what a map file can say. The
+    /// `json!` macro builds it, since its rows are full of `#`, which
+    /// can't go in a raw string (see AGENTS.md).
+    fn busy_json() -> String {
+        let floor = |extra: serde_json::Value| {
+            let mut entry = serde_json::json!({ "structure": "floor" });
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            entry
+        };
+        let legend = serde_json::json!({
+            "#": "wall", ".": "floor",
+            "+": { "structure": "door", "material": "hard_alloy" },
+            "*": floor(serde_json::json!({ "items": [
+                { "item": "scrap", "material": "hard_alloy", "count": 3 }, { "item": "scrap" } ] })),
+            "c": floor(serde_json::json!({ "furniture": "cabinet", "contents": [
+                { "item": "cell", "charge_percent": 50 }, { "item": "torch", "charge_percent": 30 } ] })),
+            "h": floor(serde_json::json!({ "furniture": "cabinet", "contents": [
+                { "item": "hood", "charge_percent": 100 }, { "item": "canister", "charge_percent": 40 } ] })),
+            "B": floor(serde_json::json!({ "furniture": "bench", "turned": true })),
+            "x": floor(serde_json::json!({ "furniture": "crate" })),
+        });
+        let map = serde_json::json!({
+            "id": "busy", "name": "Busy", "legend": legend,
+            "wiring_legend": { "=": "cable", "%": "burnt" },
+            "player_wears": [ { "item": "suit" } ], "intro": [ "Hello." ],
+            "decks": [
+                { "name": "Low", "pressure": 50, "temperature": -5,
+                  "rows": [ "#######", "#@*.cB#", "#.x.hB#", "###+###" ],
+                  "wiring": [ "", " ==%" ] },
+                { "legend": { "x": "wall" },
+                  "rows": [ "xxxxxxx", "x.....x", "x.....x", "xxxxxxx" ] },
+            ],
+        });
+        map.to_string()
+    }
+
+    fn busy() -> LoadedMap {
+        parse_map(&busy_json()).unwrap()
+    }
+
+    /// The map `write_map` gives, loaded again.
+    fn again(map: &LoadedMap, like: Option<&str>) -> LoadedMap {
+        let text = write_map(map, like).unwrap();
+        parse_map(&text).unwrap_or_else(|e| panic!("{e}\n{text}"))
+    }
+
+    #[test]
+    fn a_written_map_loads_as_the_same_map() {
+        let map = busy();
+        assert_eq!(again(&map, None), map);
+        assert_eq!(again(&map, Some(&busy_json())), map);
+    }
+
+    #[test]
+    fn written_like_its_text_a_map_keeps_its_characters_and_deck_legends() {
+        let text = write_map(&busy(), Some(&busy_json())).unwrap();
+        assert!(text.contains("\"#######\",\n        \"#@*.cB#\""), "{text}");
+        assert!(
+            text.contains("\"legend\": {\n        \"x\": \"wall\""),
+            "{text}"
+        );
+        assert!(text.contains("\"=\": \"cable\""), "{text}");
+    }
+
+    #[test]
+    fn defaults_are_left_out_and_the_rest_is_said() {
+        let text = write_map(&busy(), None).unwrap();
+        assert!(text.contains("\"pressure\": 50"), "{text}");
+        assert!(text.contains("\"temperature\": -5"), "{text}");
+        assert!(text.contains("\"name\": \"Deck 1\""), "{text}");
+        assert_eq!(text.matches("pressure").count(), 1, "deck 1 is at 100%");
+        assert!(text.contains("\"turned\": true"));
+        assert!(text.contains("\"player_wears\": [ { \"item\": \"suit\" } ]"));
+        assert!(text.contains("\"intro\": [\n    \"Hello.\"\n  ]"));
+    }
+
+    #[test]
+    fn a_new_kind_of_tile_gets_a_character_no_legend_uses() {
+        let mut map = busy();
+        let at = Pos::new(3, 1, 1);
+        map.map.set_material(at, 1);
+        let text = write_map(&map, Some(&busy_json())).unwrap();
+        assert_eq!(again(&map, Some(&busy_json())), map);
+        // The floor's own glyph is '.', taken, so the pool's first free one.
+        assert!(
+            text.contains("\"a\": { \"structure\": \"floor\", \"material\": \"hard_alloy\" }"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_shared_character_another_deck_has_taken_moves_to_a_new_one() {
+        // Deck 1's own legend says x is a wall; drawing a crate there too
+        // needs another character, since the shared x (a crate) is taken.
+        let mut map = busy();
+        map.furniture.push(crate::furniture::Piece {
+            at: Pos::new(1, 1, 1),
+            ..map.furniture[0].clone()
+        });
+        assert_eq!(again(&map, Some(&busy_json())), map);
+    }
+
+    #[test]
+    fn a_map_with_no_cable_or_wearing_or_intro_says_nothing_of_them() {
+        let json = serde_json::json!({ "id": "a", "name": "A", "legend": { "#": "wall" },
+            "decks": [ { "rows": [ "###", "#@#", "###" ] } ] });
+        let map = parse_map(&json.to_string()).unwrap();
+        let text = write_map(&map, None).unwrap();
+        for absent in ["wiring", "player_wears", "intro", "pressure", "temperature"] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        assert_eq!(again(&map, None), map);
+    }
+
+    #[test]
+    fn a_new_kind_of_cable_gets_its_own_character() {
+        let mut map = busy();
+        map.map.set_cable(Pos::new(1, 1, 1), Some(2));
+        let text = write_map(&map, Some(&busy_json())).unwrap();
+        assert_eq!(again(&map, Some(&busy_json())), map);
+        assert!(text.contains("\"a\": \"switch_on\""), "{text}");
+    }
+
+    #[test]
+    fn odd_entries_in_the_older_text_are_passed_over() {
+        let like = serde_json::json!({ "legend": { "ab": "wall", "@": "floor", "?": "nothing",
+            "!": { "structure": "floor", "items": [ { "item": "nothing" } ] },
+            "~": { "structure": "floor", "items": [ { "item": "scrap", "count": -1 } ] },
+            "^": 5 },
+            "wiring_legend": { "=": 5, "xy": "cable" }, "decks": [ {}, {}, {} ] });
+        assert_eq!(again(&busy(), Some(&like.to_string())), busy());
+    }
+
+    #[test]
+    fn older_text_that_is_not_a_map_is_an_error() {
+        for like in ["not json", "{ \"legend\": [] }"] {
+            let error = write_map(&busy(), Some(like)).unwrap_err();
+            assert!(matches!(error, WriteError::Like(_)), "{like}");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("the older map text isn't a map")
+            );
+        }
+    }
+
+    /// The error from writing `busy()` changed by `change`.
+    fn undrawable(change: impl FnOnce(&mut LoadedMap)) -> String {
+        let mut map = busy();
+        change(&mut map);
+        let error = write_map(&map, None).unwrap_err();
+        assert!(matches!(error, WriteError::Undrawable(_)), "{error:?}");
+        error.to_string()
+    }
+
+    /// A change made to a test map, boxed so a list can hold different ones.
+    type Change = Box<dyn FnOnce(&mut LoadedMap)>;
+
+    /// The first cabinet's contents (a cell, then a torch).
+    fn cabinet(m: &mut LoadedMap) -> &mut Vec<crate::item::Item> {
+        let i = m
+            .furniture
+            .iter()
+            .position(|p| !p.contents.is_empty())
+            .unwrap();
+        &mut m.furniture[i].contents
+    }
+
+    #[test]
+    fn what_a_map_cannot_say_is_an_error() {
+        let cases: Vec<(&str, Change)> = vec![
+            (
+                "another material",
+                Box::new(|m| m.furniture[0].material = 1),
+            ),
+            (
+                "things inside a suit",
+                Box::new(|m| {
+                    let scrap = m.floor_items[0].item.clone();
+                    m.worn[0].pockets[0].push(scrap);
+                }),
+            ),
+            ("a switched-on torch", Box::new(|m| cabinet(m)[1].on = true)),
+            (
+                "the charge of this cell",
+                Box::new(|m| cabinet(m)[0].charge_j = 1),
+            ),
+            (
+                "the charge of this torch",
+                Box::new(|m| {
+                    let torch = &mut cabinet(m)[1];
+                    torch.cell.as_mut().unwrap().material = 1;
+                }),
+            ),
+            (
+                "the charge of this torch",
+                Box::new(|m| {
+                    let torch = &mut cabinet(m)[1];
+                    torch.cell.as_mut().unwrap().kind = torch.kind;
+                }),
+            ),
+            (
+                "the charge of this scrap",
+                Box::new(|m| {
+                    let cell = Box::new(m.floor_items[0].item.clone());
+                    m.floor_items[0].item.cell = Some(cell);
+                }),
+            ),
+        ];
+        for (says, change) in cases {
+            let error = undrawable(change);
+            assert!(error.starts_with("a map file can't say this"), "{error}");
+            assert!(error.contains(says), "{says}: {error}");
+        }
+    }
+}

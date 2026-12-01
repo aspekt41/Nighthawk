@@ -41,8 +41,10 @@ use crate::pos::Pos;
 use crate::power::CellType;
 
 mod wiring;
+mod write;
 
 pub use wiring::WiringError;
+pub use write::{WriteError, write_map};
 
 /// The glyph that marks the player's starting position.
 const PLAYER_START: char = '@';
@@ -67,6 +69,18 @@ pub struct LoadedMap {
     pub intro: Vec<String>,
     /// Every piece of furniture, in reading order of their top-left tiles.
     pub furniture: Vec<Piece>,
+    /// The air each deck started with, as the file gave it (one per deck,
+    /// bottom to top), so the map can be written out again
+    /// ([`write_map`]).
+    pub deck_air: Vec<DeckAir>,
+}
+
+/// A deck's starting air: normal ship air at `pressure_percent` of normal
+/// pressure, at `celsius`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeckAir {
+    pub pressure_percent: u32,
+    pub celsius: i32,
 }
 
 /// A mistake in a list of items in a map (on the floor, or worn).
@@ -484,7 +498,7 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
     } = build(&file.decks, &legends, (width, height))?;
     let furniture = cut_into_pieces(&furnished, content)?;
 
-    finish(&mut map, &file, content)?;
+    let deck_air = finish(&mut map, &file, content)?;
     let deck_names = deck_names(&file.decks);
     let worn = worn_items(&file.player_wears, content)?;
 
@@ -500,6 +514,7 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
             worn,
             intro: file.intro,
             furniture,
+            deck_air,
         }),
         _ => Err(MapError::PlayerStartCount {
             found: starts.len(),
@@ -508,10 +523,12 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
 }
 
 /// Checks the drawn map's stairs, then gives it its air and wiring.
-fn finish(map: &mut Map, file: &MapFile, content: &Content) -> Result<(), MapError> {
+/// Returns each deck's starting air.
+fn finish(map: &mut Map, file: &MapFile, content: &Content) -> Result<Vec<DeckAir>, MapError> {
     map.check_stairs().map_err(MapError::Stairs)?;
-    fill_air(map, &file.decks)?;
-    lay_wiring(map, file, content).map_err(MapError::Wiring)
+    let air = fill_air(map, &file.decks)?;
+    lay_wiring(map, file, content).map_err(MapError::Wiring)?;
+    Ok(air)
 }
 
 /// Lays every deck's cable, as its `wiring` rows draw it (D76).
@@ -647,7 +664,8 @@ fn cells(decks: &[DeckFile]) -> impl Iterator<Item = (usize, usize, usize, char)
 /// Gives every deck its starting air: normal ship air scaled to the
 /// deck's `pressure` (100% unless the file says otherwise), at the deck's
 /// `temperature` (20 °C unless it says otherwise).
-fn fill_air(map: &mut Map, decks: &[DeckFile]) -> Result<(), MapError> {
+fn fill_air(map: &mut Map, decks: &[DeckFile]) -> Result<Vec<DeckAir>, MapError> {
+    let mut air = Vec::new();
     for (z, deck) in decks.iter().enumerate() {
         let percent = deck.pressure.unwrap_or(100);
         if percent > MAX_PRESSURE_PERCENT {
@@ -659,8 +677,12 @@ fn fill_air(map: &mut Map, decks: &[DeckFile]) -> Result<(), MapError> {
         }
         map.fill_deck_air(to_i32(z), Mix::STANDARD.scaled(percent));
         map.set_deck_temperature(to_i32(z), celsius_to_mk(celsius));
+        air.push(DeckAir {
+            pressure_percent: percent,
+            celsius,
+        });
     }
-    Ok(())
+    Ok(air)
 }
 
 /// The temperature a deck starts at if its map doesn't say: 20 °C.
