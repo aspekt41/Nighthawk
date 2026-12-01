@@ -68,7 +68,7 @@ random-edit map now saves and loads as exactly the same map, and
 | Map | As drawn | Rewritten (same layout) | In layers |
 |---|---|---|---|
 | `aft_ring.json` | 4.5 KB | 4.3 KB | 4.6 KB |
-| `nighthawk.json` | 30.1 KB, 112 legend entries | 30.4 KB | 39.0 KB, 71 legend entries (28 + 43 furniture) |
+| `nighthawk.json` (before D93) | 30.1 KB, 112 legend entries | 30.4 KB | 39.0 KB, 71 legend entries (28 + 43 furniture): the file shipped since D93 |
 | `shuttle.json` | 1.3 KB | byte for byte the same | (already layered) |
 
 Layers trade a few KB (furniture tiles are drawn twice: floor in `rows`,
@@ -91,22 +91,20 @@ If maps grew to the point where loading them as text took noticeable time,
 or several people edited one ship at once, that would change the answer.
 At 30 KB and a few milliseconds, neither is close.
 
-## Decisions to make
+## Decided (D93, the owner, 2026-12-01)
 
-1. **Keep map and save files as JSON text** (D17, D23 unchanged), with
-   the ship database as a read-only tool beside them. *Proposed.*
-2. **Adopt the layered format for big ships?** It loads alongside the
-   old one either way. Converting `nighthawk.json` is one command
-   (`nighthawk-ship rewrite data/maps/nighthawk.json --layered`), and
-   the first save from the editor reformats a hand-written file once.
-   *The owner's call: it's a readability trade.*
-3. **Keep the in-game editor** (and grow it), as the way to make ships.
-   *Proposed.*
-4. **Ships of any shape** (`outside`, `origin`): content and physics
-   change, save version 38 (37 still loads). *Proposed;* the *Shuttle
-   Kestrel* is only a demo.
-5. **Gzip saves** when save size starts to matter (the Nighthawk's save
-   is already 2.8 MB). Not done here. *Proposed for later.*
+1. **Map and save files stay JSON text** (D17, D23 unchanged), with
+   the ship database as a read-only tool beside them.
+2. **The Nighthawk is in the layered format.** It was converted with
+   `nighthawk-ship rewrite data/maps/nighthawk.json --layered` and loads
+   as exactly the same map (all 824 pieces of furniture and 21 floor
+   items, the same state hash). The old layout still loads; the starting
+   ship and test maps keep it.
+3. **The in-game level editor stays**, as the way to make ships.
+4. **Ships of any shape stay** (`outside`, `origin`; save version 38,
+   37 still loads). The *Shuttle Kestrel* is a demo of them.
+5. **Gzip saves later**, when save size starts to matter (the
+   Nighthawk's save is 2.8 MB of JSON today).
 
 ## Things the editor showed (follow-ups)
 

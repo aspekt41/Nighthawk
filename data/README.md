@@ -519,7 +519,9 @@ editor) in the layout the map already uses, and in layers when it must.
   deck has its own power source to bring back (the emergency generator's
   fuse, two dry fuel cell stacks, a second blown generator and the seized
   auxiliary generator), since networks don't climb between decks, and its
-  own wiring with burnt runs and switches left off.
+  own wiring with burnt runs and switches left off. It's drawn in layers
+  (D93): furniture on each deck's `furniture` rows, and what's in each
+  locker, crate and cabinet in that deck's `stock`.
 
 - **`shuttle.json`**, the *Shuttle Kestrel*: a tiny two-deck ship that
   isn't a box (an experiment): its decks are different sizes, the cockpit
