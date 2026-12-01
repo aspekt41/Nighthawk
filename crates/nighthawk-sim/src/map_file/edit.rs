@@ -38,15 +38,21 @@ pub enum EditError {
     BadAir,
 }
 
+/// A position as the map loader's errors say it: "deck 0, row 5,
+/// column 12".
+fn place(p: &Pos) -> String {
+    format!("deck {}, row {}, column {}", p.z, p.y, p.x)
+}
+
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EditError::OffMap(p) => write!(f, "{p:?} is off the map"),
+            EditError::OffMap(p) => write!(f, "{} is off the map", place(p)),
             EditError::NoSuchContent => write!(f, "there's no such thing in the content"),
-            EditError::NotFloor(p) => write!(f, "{p:?} isn't floor to stand things on"),
-            EditError::InTheWay(p) => write!(f, "something is in the way at {p:?}"),
-            EditError::NoContainer(p) => write!(f, "nothing at {p:?} can hold things"),
-            EditError::TooFull(p) => write!(f, "that doesn't fit in what's at {p:?}"),
+            EditError::NotFloor(p) => write!(f, "{} isn't floor to stand things on", place(p)),
+            EditError::InTheWay(p) => write!(f, "something is in the way at {}", place(p)),
+            EditError::NoContainer(p) => write!(f, "nothing at {} can hold things", place(p)),
+            EditError::TooFull(p) => write!(f, "that doesn't fit in what's at {}", place(p)),
             EditError::BadAir => write!(
                 f,
                 "a deck's pressure is 0 to {MAX_PRESSURE_PERCENT}% and its temperature \
@@ -527,7 +533,10 @@ mod tests {
     fn every_error_says_what_is_wrong() {
         let p = Pos::new(1, 2, 0);
         let errors = [
-            (EditError::OffMap(p), "off the map"),
+            (
+                EditError::OffMap(p),
+                "deck 0, row 2, column 1 is off the map",
+            ),
             (EditError::NoSuchContent, "no such thing"),
             (EditError::NotFloor(p), "isn't floor"),
             (EditError::InTheWay(p), "in the way"),

@@ -19,6 +19,7 @@ craft → build loop of Subnautica, Abiotic Factor and Minecraft.
 - [03 — Decision log](docs/scoping/03-decisions.md): every decision made so far, with the reasoning
 - [04 — M3 handoff](docs/scoping/04-m3-handoff.md): where the game stands after M2, what M3 must deliver, and the first proposal and questions that led to D74
 - [05 — M4.3 plan](docs/scoping/05-m4.3-plan.md): the target (8 hours of sleep in 5 s on a ship of five 64 × 32 decks), the measured baseline and profile, and the tasks to get there (D90)
+- [06 — Map and save storage](docs/scoping/06-map-storage-experiment.md): an experiment with SQLite, a level editor, layered maps and ships of any shape, with measurements and the choices left to make (D92)
 
 ## Current direction (decided)
 
