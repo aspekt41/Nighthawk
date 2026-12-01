@@ -87,9 +87,6 @@ pub enum Outcome {
 pub struct Editor {
     /// The map as it is now, edits and all.
     pub map: LoadedMap,
-    /// The file's text as last loaded or saved. `write_map` keeps its
-    /// legend characters, so a save changes only the rows that changed.
-    original: String,
     /// The file it came from, which saving overwrites.
     pub path: PathBuf,
     pub cursor: Pos,
@@ -115,12 +112,11 @@ impl Editor {
     /// Opens the map file at `path`, made of `content`, with the cursor
     /// where the player starts.
     pub fn open(path: &Path, content: &Content) -> Result<Editor, String> {
-        let (original, map) = file::open(path, content)?;
+        let map = file::open(path, content)?;
         Ok(Editor {
             cursor: map.player_start,
             message: format!("Editing {}. ? lists the keys.", file_name(path)),
             map,
-            original,
             path: path.to_path_buf(),
             brush: None,
             pen: false,
@@ -387,9 +383,8 @@ impl Editor {
 
     /// Saves the map over its file, if it checks out.
     fn save(&mut self) {
-        match file::save(&self.map, &self.original, &self.path) {
-            Ok(text) => {
-                self.original = text;
+        match file::save(&self.map, &self.path) {
+            Ok(()) => {
                 self.unsaved = false;
                 self.message = format!("Saved {}.", file_name(&self.path));
             }

@@ -21,7 +21,7 @@ use crate::content::CONTENT_FOLDERS;
 use crate::craft::CraftsFile;
 use crate::furniture::FurnitureFile;
 use crate::item::ItemsFile;
-use crate::map_file::MapFile;
+use crate::map_file::IdsMapFile;
 use crate::material::MaterialsFile;
 use crate::quality::QualitiesFile;
 use crate::recipe::RecipesFile;
@@ -60,7 +60,7 @@ pub fn data_schemas() -> Vec<(String, String)> {
         (crafts, schema_for!(CraftsFile)),
         (constructions, schema_for!(ConstructionsFile)),
         (wear, schema_for!(WearFile)),
-        ("map", schema_for!(MapFile)),
+        ("map", schema_for!(IdsMapFile)),
     ];
     schemas
         .into_iter()

@@ -144,36 +144,27 @@ mod tests {
 
     #[test]
     fn a_padded_map_is_written_back_at_its_own_size() {
-        let text = ship().to_string();
-        let map = parse_map(&text).unwrap();
-        let written = write_map(&map, Some(&text)).unwrap();
+        let map = parse_map(&ship().to_string()).unwrap();
+        let written = write_map(&map).unwrap();
         assert!(written.contains("\"origin\": [2, 0]"), "{written}");
         assert!(written.contains("\"outside\": \"space\""), "{written}");
+        let inside = "[[\"space\", 1], [\"wall\", 1]]";
         assert!(
-            written.contains("\"_#\""),
-            "space inside the rows stays: {written}"
+            written.contains(inside),
+            "space inside a deck stays: {written}"
         );
         assert_eq!(parse_map(&written).unwrap(), map);
-        // Without the older text, every tile is drawn, space and all.
-        let full = write_map(&map, None).unwrap();
-        assert!(!full.contains("origin"), "{full}");
-        assert_eq!(parse_map(&full).unwrap(), map);
     }
 
     #[test]
     fn a_deck_that_is_all_space_is_written_as_one_empty_row() {
         let mut ship = ship();
-        ship["decks"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({ "rows": [ "_" ] }));
-        let text = ship.to_string();
-        let map = parse_map(&text).unwrap();
-        let written = write_map(&map, Some(&text)).unwrap();
-        assert!(
-            written.contains("\"rows\": [\n        \"\"\n      ]"),
-            "{written}"
-        );
+        let decks = ship["decks"].as_array_mut().unwrap();
+        decks.push(json!({ "rows": [ "_" ] }));
+        let map = parse_map(&ship.to_string()).unwrap();
+        let written = write_map(&map).unwrap();
+        let empty = "\"tiles\": [\n        []\n      ]";
+        assert!(written.contains(empty), "{written}");
         assert_eq!(parse_map(&written).unwrap(), map);
     }
 }

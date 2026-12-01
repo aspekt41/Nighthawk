@@ -130,13 +130,16 @@ M3.1 session, D75). Read this before your first edit.
   `tests/content.rs` and `tests/reachable.rs` run over every shipped map,
   so new content only has to be on *some* ship (or made). New furniture
   needs a smash and a dismantle recipe, and its dismantling tool goes in
-  `dismantling_tool` in `tests/content.rs` if it isn't SCREW. The big ship
-  is in layers (D93): its `rows` say only what each tile is, furniture is
-  drawn in each deck's `furniture` rows with the `furniture_legend`
-  (multi-tile furniture drawn whole: a storage rack is `rr`, a water tank
-  `UU` over `UU`), and what's inside each piece is in `stock`, by its
-  top-left `[column, row]`. Prefer the level editor (`--edit` on a
-  copy); by hand, edit rows as text, keeping every row 64 characters.
+  `dismantling_tool` in `tests/content.rs` if it isn't SCREW. Shipped maps
+  are written in ids alone (D94): each deck's `tiles` rows are runs like
+  `["bulkhead", 3]`, its `cable` rows the same with `null` for none, and
+  its `furniture` and `items` are lists by top-left `[column, row]`; no
+  characters at all. They must be exactly what `write_map` writes
+  (`tests/write_map.rs` checks), so change them with the level editor
+  (`--edit` on a copy) or, after a hand edit, run
+  `cargo run -q -p nighthawk-ship -- rewrite FILE` and save its output.
+  Test maps in code are still drawn with a character `legend` and `rows`
+  (the loader reads both: a map with a top-level `start` is in ids).
 - **The level editor** (`crates/nighthawk-tui/src/editor.rs` and
   `editor/`) edits a `LoadedMap` with the sim's edit operations
   (`map_file/edit.rs`) and saves with `write_map` (`map_file/write.rs`),

@@ -444,9 +444,59 @@ is, plus whatever is in its pockets.
 
 ## Maps (`maps/*.json`)
 
-Each deck is drawn as rows of characters. The `legend` says which structure
-each character is. `@` marks where the player starts: it must appear exactly
-once, and the legend says what it stands on (something walkable).
+A map says what's where in object ids alone (D94): which structure each
+tile is, the cable through it, the furniture standing on it and the items
+lying there. It says nothing about how anything looks: drawing is the
+front-end's business (the terminal's tile set is in `tui/`). The game
+writes maps this way too, so what the level editor saves (`--edit`) is
+exactly what's shipped, and `nighthawk-ship rewrite MAP` prints any map as
+the game would write it.
+
+```json
+{
+  "id": "closet",
+  "name": "Supply closet",
+  "start": [1, 1, 0],
+  "decks": [ {
+    "name": "Closet",
+    "tiles": [
+      [["bulkhead", 4]],
+      [["bulkhead", 1], ["deck_plating", 2], ["bulkhead", 1]],
+      [["bulkhead", 1], ["deck_plating", 1], ["deck_plating", 1, "bone"], ["bulkhead", 1]],
+      [["bulkhead", 4]]
+    ],
+    "cable": [ [], [[null, 1], ["cable", 2]] ],
+    "furniture": [ { "at": [2, 2], "furniture": "locker",
+                     "contents": [ { "item": "screwdriver" } ] } ],
+    "items": [ { "at": [1, 1], "items": [ { "item": "scrap", "count": 4 } ] } ]
+  } ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `name` | The id must match the file name; the name is the map panel's title. |
+| `start` | Where the player starts: `[column, row, deck]`, on floor, not inside furniture in the way. |
+| `outside` | Optional: the structure everywhere the decks don't reach, normally `"space"`. With it, decks can be different sizes, rows different lengths, and each deck can sit at an `origin`. |
+| `player_wears`, `intro` | Optional, as below: what the player starts out wearing, and the log's opening lines. |
+| `decks` | Bottom to top: the first is deck 0. |
+| `decks[].name`, `pressure`, `temperature`, `origin` | Optional, as below. |
+| `decks[].tiles` | Each row of the deck, left to right, as runs: `["bulkhead", 3]` is three tiles of bulkhead, `["deck_plating", 2, "bone"]` two of bone deck plating (a material other than the structure's own). Without an `outside`, every row and deck must be the same size. |
+| `decks[].cable` | Optional: each row's cable, as runs, `null` for none: `[[null, 3], ["cable", 4]]`. Rows past the last listed, and tiles past a row's last run, have none. |
+| `decks[].furniture` | Optional: each piece, at its top-left tile `[column, row]`: `{ "at": [7, 4], "furniture": "locker" }`, with `"turned": true` to turn it a quarter and `"contents"` (an item list) for what's inside. Pieces stand on free floor and their contents must fit. |
+| `decks[].items` | Optional: items lying on a floor tile: `{ "at": [9, 9], "items": [ { "item": "scrap", "count": 4 } ] }`. |
+
+Every `at` and the `start`'s column and row count from the deck's own
+top-left corner. Mistakes name the deck, row and column.
+
+### Drawn maps (tests and sketches)
+
+The loader also reads maps drawn as rows of characters, which tests use to
+sketch small rooms in a few lines. A `legend` says which structure each
+character stands for; the characters are only keys, unrelated to how
+anything is drawn on screen. `@` marks where the player starts: it must
+appear exactly once, and the legend says what it stands on (something
+walkable). A map without a top-level `start` is read this way:
 
 ```json
 {
@@ -493,18 +543,9 @@ once, and the legend says what it stands on (something walkable).
 | `decks[].stock` | Optional (layers). What's inside furniture, each by its top-left tile, `[column, row]`: `{ "at": [7, 4], "contents": [ { "item": "screwdriver" } ] }`. So a locker is one character however it's stocked. |
 | `decks[].items` | Optional (layers). Items lying on the floor, by tile: `{ "at": [9, 9], "items": [ { "item": "scrap", "count": 4 } ] }`. |
 
-### Layers (an experiment)
-
-In the layout above, one character says everything about a tile: the
-structure, its material, the items lying there and the furniture with what's
-in it. So every differently stocked locker needs its own legend entry, and a
-piece of furniture two tiles wide can't stand on two different floors (it
-would need two characters, and the loader would cut it in two). The layers
-above split those apart: `rows` for what each tile is, `furniture` for what
-stands on it, `wiring` for the cable, and `stock` and `items` listed by
-where they are. `cargo run -q -p nighthawk-ship -- rewrite data/maps/aft_ring.json --layered`
-prints a map in layers. The game writes maps (`write_map`, for a level
-editor) in the layout the map already uses, and in layers when it must.
+A drawn map can also put furniture on its own layer (`furniture_legend`
+and `decks[].furniture` rows) and list contents and items by where they are
+(`decks[].stock`, `decks[].items`), as in the table above.
 
 ### The shipped maps
 
@@ -519,14 +560,12 @@ editor) in the layout the map already uses, and in layers when it must.
   deck has its own power source to bring back (the emergency generator's
   fuse, two dry fuel cell stacks, a second blown generator and the seized
   auxiliary generator), since networks don't climb between decks, and its
-  own wiring with burnt runs and switches left off. It's drawn in layers
-  (D93): furniture on each deck's `furniture` rows, and what's in each
-  locker, crate and cabinet in that deck's `stock`.
+  own wiring with burnt runs and switches left off.
 
 - **`shuttle.json`**, the *Shuttle Kestrel*: a tiny two-deck ship that
   isn't a box (an experiment): its decks are different sizes, the cockpit
   sits at an `origin` over the cargo deck's ladder, and space lies around
-  the hull. It's drawn in layers. `--ship shuttle` starts a game on it.
+  the hull. `--ship shuttle` starts a game on it.
 
 ### Stairs
 

@@ -41,15 +41,18 @@ use crate::pos::Pos;
 use crate::power::CellType;
 
 mod edit;
+mod ids;
 mod layers;
 mod shape;
 mod wiring;
 mod write;
 
 pub use edit::EditError;
+pub use ids::IdsError;
+pub(crate) use ids::IdsMapFile;
 pub use layers::LayerError;
 pub use wiring::WiringError;
-pub use write::{WriteError, write_layered_map, write_map};
+pub use write::{WriteError, write_map};
 
 /// The glyph that marks the player's starting position.
 const PLAYER_START: char = '@';
@@ -233,6 +236,8 @@ pub enum MapError {
     Wiring(WiringError),
     /// A mistake in a furniture layer, or in a deck's `stock` or `items`.
     Layer(LayerError),
+    /// A mistake in a map written in ids.
+    Ids(IdsError),
     /// A deck with an `origin` in a map with no `outside` to fill around it.
     NeedsOutside {
         deck: usize,
@@ -299,6 +304,7 @@ impl fmt::Display for MapError {
             // complexity limit.
             MapError::Wiring(_)
             | MapError::Layer(_)
+            | MapError::Ids(_)
             | MapError::NeedsOutside { .. }
             | MapError::DeckLegend { .. }
             | MapError::NoDecks
@@ -349,6 +355,7 @@ impl MapError {
         match self {
             MapError::Wiring(e) => write!(f, "{e}"),
             MapError::Layer(e) => write!(f, "{e}"),
+            MapError::Ids(e) => write!(f, "{e}"),
             MapError::NeedsOutside { deck } => {
                 write!(
                     f,
@@ -533,6 +540,14 @@ const MAX_PRESSURE_PERCENT: u32 = 200;
 /// Parses and validates a map file's text. Its legend names structures from
 /// `content`, made of its materials, with its items lying about.
 pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
+    match ids::is_ids(json) {
+        true => ids::parse(json, content),
+        false => parse_drawn(json, content),
+    }
+}
+
+/// Parses a map drawn as rows of characters with a legend.
+fn parse_drawn(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
     let file = read_file(json)?;
     let legend = glyph_legend(&file.legend, content).map_err(MapError::Legend)?;
     let legends = deck_legends(&file.decks, &legend, content)?;
@@ -734,24 +749,34 @@ fn cells(decks: &[DeckFile]) -> impl Iterator<Item = (usize, usize, usize, char)
 /// deck's `pressure` (100% unless the file says otherwise), at the deck's
 /// `temperature` (20 °C unless it says otherwise).
 fn fill_air(map: &mut Map, decks: &[DeckFile]) -> Result<Vec<DeckAir>, MapError> {
-    let mut air = Vec::new();
-    for (z, deck) in decks.iter().enumerate() {
-        let percent = deck.pressure.unwrap_or(100);
-        if percent > MAX_PRESSURE_PERCENT {
-            return Err(MapError::BadPressure { deck: z, percent });
-        }
-        let celsius = deck.temperature.unwrap_or(DEFAULT_CELSIUS);
-        if !(MIN_CELSIUS..=MAX_CELSIUS).contains(&celsius) {
-            return Err(MapError::BadTemperature { deck: z, celsius });
-        }
-        map.fill_deck_air(to_i32(z), Mix::STANDARD.scaled(percent));
-        map.set_deck_temperature(to_i32(z), celsius_to_mk(celsius));
-        air.push(DeckAir {
-            pressure_percent: percent,
-            celsius,
-        });
+    let decks = decks.iter().enumerate();
+    decks
+        .map(|(z, deck)| deck_air(map, z, deck.pressure, deck.temperature))
+        .collect()
+}
+
+/// Gives deck `z` its starting air: normal ship air at `pressure` percent
+/// (100 if not given), at `temperature` °C (20 if not given).
+fn deck_air(
+    map: &mut Map,
+    z: usize,
+    pressure: Option<u32>,
+    temperature: Option<i32>,
+) -> Result<DeckAir, MapError> {
+    let percent = pressure.unwrap_or(100);
+    if percent > MAX_PRESSURE_PERCENT {
+        return Err(MapError::BadPressure { deck: z, percent });
     }
-    Ok(air)
+    let celsius = temperature.unwrap_or(DEFAULT_CELSIUS);
+    if !(MIN_CELSIUS..=MAX_CELSIUS).contains(&celsius) {
+        return Err(MapError::BadTemperature { deck: z, celsius });
+    }
+    map.fill_deck_air(to_i32(z), Mix::STANDARD.scaled(percent));
+    map.set_deck_temperature(to_i32(z), celsius_to_mk(celsius));
+    Ok(DeckAir {
+        pressure_percent: percent,
+        celsius,
+    })
 }
 
 /// The temperature a deck starts at if its map doesn't say: 20 °C.

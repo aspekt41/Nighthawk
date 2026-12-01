@@ -1,9 +1,7 @@
-//! Writing a map file's text by hand, in the layout people write them in:
-//! one legend entry per line, one row per line, so a map reads as a
-//! picture and a change shows up as a small diff.
+//! Writing a map file's text by hand, one row, piece or tile per line, so
+//! a change shows up as a small diff.
 
 use super::items::Spec;
-use super::legend::{Key, Legend};
 
 /// A JSON string, quoted and escaped.
 pub fn quote(text: &str) -> String {
@@ -29,49 +27,6 @@ fn spec(spec: &Spec) -> String {
 pub fn specs(list: &[Spec]) -> String {
     let inner: Vec<String> = list.iter().map(spec).collect();
     format!("[ {} ]", inner.join(", "))
-}
-
-/// A legend entry: just the structure's id if that's all it says, or an
-/// object with only the fields that aren't their defaults.
-pub fn entry(key: &Key) -> String {
-    let only_structure = key.material.is_none()
-        && key.items.is_empty()
-        && key.furniture.is_none()
-        && key.contents.is_empty();
-    if only_structure {
-        return quote(&key.structure);
-    }
-    let mut parts = vec![format!("\"structure\": {}", quote(&key.structure))];
-    if let Some(m) = &key.material {
-        parts.push(format!("\"material\": {}", quote(m)));
-    }
-    if !key.items.is_empty() {
-        parts.push(format!("\"items\": {}", specs(&key.items)));
-    }
-    if let Some(f) = &key.furniture {
-        parts.push(format!("\"furniture\": {}", quote(f)));
-    }
-    if key.turned {
-        parts.push("\"turned\": true".to_string());
-    }
-    if !key.contents.is_empty() {
-        parts.push(format!("\"contents\": {}", specs(&key.contents)));
-    }
-    format!("{{ {} }}", parts.join(", "))
-}
-
-/// `"name": { ... }` with one entry per line, indented by `indent`.
-pub fn legend(name: &str, legend: &[(char, String)], indent: &str) -> String {
-    let lines: Vec<String> = legend
-        .iter()
-        .map(|(c, json)| format!("{indent}  {}: {json}", quote(&c.to_string())))
-        .collect();
-    format!("{indent}\"{name}\": {{\n{}\n{indent}}}", lines.join(",\n"))
-}
-
-/// A legend of keys, written out.
-pub fn key_legend(legend: &Legend) -> Vec<(char, String)> {
-    legend.iter().map(|(c, k)| (*c, entry(k))).collect()
 }
 
 /// `"name": [ ... ]` with one string per line, indented by `indent`.

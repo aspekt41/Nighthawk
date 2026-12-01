@@ -73,8 +73,8 @@ impl Stock {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Lying {
-    at: [usize; 2],
-    items: Vec<ItemSpec>,
+    pub(super) at: [usize; 2],
+    pub(super) items: Vec<ItemSpec>,
 }
 
 impl Lying {

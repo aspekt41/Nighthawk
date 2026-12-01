@@ -319,7 +319,7 @@ mod tests {
 
     /// `map` saved and loaded again is `map`.
     fn survives_saving(map: &LoadedMap) {
-        let text = write_map(map, None).unwrap();
+        let text = write_map(map).unwrap();
         assert_eq!(&parse_map(&text).unwrap(), map, "{text}");
     }
 

@@ -124,7 +124,7 @@ cargo run -q -p nighthawk-ship -- holding data/maps/nighthawk.json power_cell
 cargo run -q -p nighthawk-ship -- draw data/maps/aft_ring.json 0 \
     "SELECT x, y, z FROM item_places WHERE kind = 'scrap'"   # marks each tile
 cargo run -q -p nighthawk-ship -- sql /tmp/nh-saves/save.json "SELECT * FROM rooms"
-cargo run -q -p nighthawk-ship -- rewrite data/maps/aft_ring.json   # the map, as the game writes it
+cargo run -q -p nighthawk-ship -- rewrite data/maps/aft_ring.json   # the map, as the game writes it (in ids)
 ```
 
 ---

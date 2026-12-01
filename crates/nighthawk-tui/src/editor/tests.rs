@@ -579,10 +579,10 @@ fn saving_writes_a_file_that_loads_as_the_edited_map() {
 }
 
 #[test]
-fn a_map_rows_alone_cant_draw_is_saved_in_layers() {
+fn a_bunk_with_scrap_on_one_tile_saves_and_loads_back_the_same() {
     let (mut editor, _dir) = at_free_floor(&start_file());
-    // A two-tile bunk with scrap on only one of its tiles can't be drawn
-    // one character per tile, so the file switches to layers.
+    // A two-tile bunk with scrap on only one of its tiles: once a map
+    // drawn one character per tile couldn't say this, but ids can.
     let bunk = furniture(&editor, "bunk");
     pick(&mut editor, bunk);
     press(&mut editor, KeyCode::Char(' '));
@@ -591,8 +591,6 @@ fn a_map_rows_alone_cant_draw_is_saved_in_layers() {
     press(&mut editor, KeyCode::Char(' '));
     press(&mut editor, KeyCode::Char('S'));
     assert!(editor.message.starts_with("Saved"), "{}", editor.message);
-    let text = fs::read_to_string(&editor.path).unwrap();
-    assert!(text.contains("\"furniture_legend\""), "{text}");
     let again = Editor::open(&editor.path, &editor.map.content).unwrap();
     assert_eq!(again.map, editor.map);
 }

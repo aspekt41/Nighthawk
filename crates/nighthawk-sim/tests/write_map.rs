@@ -1,12 +1,12 @@
-//! Writing maps back out (`write_map`): every shipped map, written and
-//! loaded again, is exactly the map it was, whether or not the writer
-//! is shown the text it came from.
+//! Writing maps back out (`write_map`): every shipped map, and every map
+//! after random edits, written and loaded again is exactly the map it
+//! was; and the shipped files are exactly what the game writes.
 
 mod common;
 
 use std::fs;
 
-use nighthawk_sim::{DeckAir, Item, LoadedMap, Pos, World, write_layered_map, write_map};
+use nighthawk_sim::{DeckAir, Item, LoadedMap, Pos, World, write_map};
 
 /// Every shipped map's file name and text.
 fn shipped_maps() -> Vec<(String, String)> {
@@ -24,46 +24,30 @@ fn shipped_maps() -> Vec<(String, String)> {
 }
 
 #[test]
-fn every_shipped_map_written_like_its_file_loads_as_the_same_map() {
+fn every_shipped_map_is_exactly_what_the_game_writes() {
+    // Shipped maps are in ids (D94), as the level editor saves them, so
+    // saving one unchanged changes nothing.
     for (name, text) in shipped_maps() {
-        let map = common::parse(&text);
-        let written = write_map(&map, Some(&text)).unwrap();
-        assert_eq!(common::parse(&written), map, "{name}");
+        let written = write_map(&common::parse(&text)).unwrap();
+        assert!(
+            written == text,
+            "{name} isn't as the game writes it: see nighthawk-ship rewrite"
+        );
     }
 }
 
 #[test]
-fn every_shipped_map_written_from_scratch_loads_as_the_same_map() {
+fn every_shipped_map_written_out_loads_as_the_same_map() {
     for (name, text) in shipped_maps() {
         let map = common::parse(&text);
-        let written = write_map(&map, None).unwrap();
-        assert_eq!(common::parse(&written), map, "{name}");
-    }
-}
-
-#[test]
-fn writing_a_map_like_its_file_keeps_every_row_as_it_was() {
-    for (name, text) in shipped_maps() {
-        let written = write_map(&common::parse(&text), Some(&text)).unwrap();
-        let rows = |t: &str| -> Vec<String> {
-            let v: serde_json::Value = serde_json::from_str(t).unwrap();
-            let decks = v["decks"].as_array().unwrap().iter();
-            decks
-                .flat_map(|d| d["rows"].as_array().unwrap().clone())
-                .map(|r| r.to_string())
-                .collect()
-        };
-        let (old, new) = (rows(&text), rows(&written));
-        let changed = old.iter().zip(&new).position(|(a, b)| a != b);
-        assert_eq!(changed, None, "{name}: a row changed");
-        assert_eq!(old.len(), new.len(), "{name}");
+        assert_eq!(common::parse(&write_map(&map).unwrap()), map, "{name}");
     }
 }
 
 #[test]
 fn a_game_on_a_written_map_plays_the_same() {
     let text = fs::read_to_string(common::data_dir().join("maps/aft_ring.json")).unwrap();
-    let written = write_map(&common::parse(&text), None).unwrap();
+    let written = write_map(&common::parse(&text)).unwrap();
     let mut a = common::start_world(7);
     let mut b = World::new(common::parse(&written), 7);
     for _ in 0..50 {
@@ -175,37 +159,12 @@ fn after_random_edits(edits: usize, mut check: impl FnMut(&str, u64, LoadedMap))
 
 #[test]
 fn a_shipped_map_after_random_edits_saves_and_loads_as_the_same_map() {
-    let mut fell_back = 0;
-    after_random_edits(400, |text, seed, map| {
-        for like in [Some(text), None] {
-            let written = write_map(&map, like).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-            let again = nighthawk_sim::parse_map(&written, &map.content);
-            let again = again.unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-            assert!(again == map, "seed {seed}: the map changed on saving");
-            fell_back += usize::from(written.contains("furniture_legend"));
-        }
-    });
-    // Some edits leave furniture on mixed floor, which `rows` alone can't
-    // draw: those maps are written in layers instead.
-    assert!(fell_back > 0);
-}
-
-#[test]
-fn a_shipped_map_after_random_edits_saves_in_layers_as_the_same_map() {
-    after_random_edits(400, |text, seed, map| {
-        let written = write_layered_map(&map, Some(text)).unwrap();
+    after_random_edits(400, |_, seed, map| {
+        let written = write_map(&map).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         let again = nighthawk_sim::parse_map(&written, &map.content);
-        assert!(again.unwrap() == map, "seed {seed}");
+        let again = again.unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        assert!(again == map, "seed {seed}: the map changed on saving");
+        // And saving it again changes nothing.
+        assert_eq!(write_map(&again).unwrap(), written, "seed {seed}");
     });
-}
-
-#[test]
-fn every_shipped_map_written_in_layers_loads_as_the_same_map_and_writes_the_same_again() {
-    for (name, text) in shipped_maps() {
-        let map = common::parse(&text);
-        let layered = write_layered_map(&map, Some(&text)).unwrap();
-        assert_eq!(common::parse(&layered), map, "{name}");
-        // Written again like itself, a layered map's text doesn't change.
-        assert_eq!(write_map(&map, Some(&layered)).unwrap(), layered, "{name}");
-    }
 }

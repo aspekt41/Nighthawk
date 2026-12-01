@@ -95,7 +95,8 @@ At 30 KB and a few milliseconds, neither is close.
 
 1. **Map and save files stay JSON text** (D17, D23 unchanged), with
    the ship database as a read-only tool beside them.
-2. **The Nighthawk is in the layered format.** It was converted with
+2. **The Nighthawk is in the layered format** (since superseded: see
+   "Ids only" below). It was converted with
    `nighthawk-ship rewrite data/maps/nighthawk.json --layered` and loads
    as exactly the same map (all 824 pieces of furniture and 21 floor
    items, the same state hash). The old layout still loads; the starting
@@ -105,6 +106,31 @@ At 30 KB and a few milliseconds, neither is close.
    37 still loads). The *Shuttle Kestrel* is a demo of them.
 5. **Gzip saves later**, when save size starts to matter (the
    Nighthawk's save is 2.8 MB of JSON today).
+
+## Ids only, and a tile set (D94, the owner, 2026-12-01)
+
+"The Unicode characters used to represent the furniture and walls are in
+the map file, which is weird because the simulation doesn't care what
+character displays something… a standard object id system… a tile set for
+the TUI." So:
+
+- **Maps say what's where in ids alone.** Each deck's `tiles` are rows of
+  runs (`["bulkhead", 3]`, `["deck_plating", 2, "bone"]`), its `cable` the
+  same with `null` for none, and its `furniture` and `items` lists by
+  `[column, row]`. No legend and no characters. All three shipped ships
+  were converted with `nighthawk-ship rewrite` and load as exactly the
+  same maps (the Nighthawk's 824 pieces, the same state hash). The
+  Nighthawk's file grew from 39 KB (layers) to 106 KB: ids are longer
+  than characters, which is the price of a file that names things.
+- **The game writes only this format**, and the shipped files must be
+  exactly what it writes (a test checks), so a save from the editor of an
+  unchanged map changes nothing, and an edit changes the rows and lines it
+  touches. Random edits on every ship still save and load as the same map.
+- **Drawn maps still load**, for tests that sketch rooms in a few lines.
+- **Glyphs, colours and action keys move out of the sim's content** into
+  the terminal's tile set and keymap (`data/tui/`), so saves no longer
+  carry them and the TUI can draw things differently without touching
+  any map or save.
 
 ## Things the editor showed (follow-ups)
 

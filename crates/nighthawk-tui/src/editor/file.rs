@@ -23,22 +23,20 @@ pub fn ship_path(data_dir: &Path, target: &str) -> PathBuf {
 
 /// The text of the map file at `path`, and the map it loads as, made of
 /// `content`.
-pub fn open(path: &Path, content: &Content) -> Result<(String, LoadedMap), String> {
+pub fn open(path: &Path, content: &Content) -> Result<LoadedMap, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
-    let map = parse_map(&text, content).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((text, map))
+    parse_map(&text, content).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The text to save `map` as, written by `write` (the sim's `write_map`
-/// in the game; tests pass a broken writer) given the file's old text
-/// `like`, once it's checked to load back as exactly `map`.
+/// in the game; tests pass a broken writer), once it's checked to load
+/// back as exactly `map`.
 pub fn checked_text(
     map: &LoadedMap,
-    like: &str,
-    write: impl Fn(&LoadedMap, Option<&str>) -> Result<String, WriteError>,
+    write: impl Fn(&LoadedMap) -> Result<String, WriteError>,
 ) -> Result<String, String> {
-    let text = write(map, Some(like)).map_err(|e| format!("Not saved: {e}."))?;
+    let text = write(map).map_err(|e| format!("Not saved: {e}."))?;
     let back = parse_map(&text, &map.content)
         .map_err(|e| format!("Not saved: the written map wouldn't load: {e}"))?;
     if back != *map {
@@ -48,11 +46,10 @@ pub fn checked_text(
 }
 
 /// Saves `map` to `path` as [`checked_text`] writes it, with the sim's
-/// writer. Returns the text saved, which becomes the next save's `like`.
-pub fn save(map: &LoadedMap, like: &str, path: &Path) -> Result<String, String> {
-    let text = checked_text(map, like, write_map)?;
-    fs::write(path, &text).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
-    Ok(text)
+/// writer.
+pub fn save(map: &LoadedMap, path: &Path) -> Result<(), String> {
+    let text = checked_text(map, write_map)?;
+    fs::write(path, &text).map_err(|e| format!("Could not save {}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -90,37 +87,36 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_map_saves_as_the_text_it_came_from() {
+    fn an_unchanged_map_saves_as_the_game_writes_it_and_loads_back_the_same() {
         let content = load_start_map(None).unwrap().content;
-        let (text, map) = open(&start_file(), &content).unwrap();
+        let map = open(&start_file(), &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("copy.json");
-        let saved = save(&map, &text, &path).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
-        assert_eq!(open(&path, &content).unwrap().1, map);
+        save(&map, &path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), write_map(&map).unwrap());
+        assert_eq!(open(&path, &content).unwrap(), map);
     }
 
     #[test]
     fn a_save_that_cant_be_written_or_checked_leaves_the_file_alone() {
         let content = load_start_map(None).unwrap().content;
-        let (text, map) = open(&start_file(), &content).unwrap();
+        let map = open(&start_file(), &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         // No such folder: the write fails, and says where.
         let nowhere = dir.path().join("no/such/folder.json");
-        let err = save(&map, &text, &nowhere).unwrap_err();
+        let err = save(&map, &nowhere).unwrap_err();
         assert!(err.starts_with("Could not save"), "{err}");
         // A writer that's wrong is caught before anything is written.
-        let broken = |_: &LoadedMap, _: Option<&str>| Ok("{}".to_string());
-        let err = checked_text(&map, &text, broken).unwrap_err();
+        let broken = |_: &LoadedMap| Ok("{}".to_string());
+        let err = checked_text(&map, broken).unwrap_err();
         assert!(err.contains("wouldn't load"), "{err}");
         let mut other = map.clone();
         other.name = "Another ship".into();
-        let wrong = |_: &LoadedMap, like: Option<&str>| write_map(&other, like);
-        let err = checked_text(&map, &text, wrong).unwrap_err();
+        let wrong = |_: &LoadedMap| write_map(&other);
+        let err = checked_text(&map, wrong).unwrap_err();
         assert!(err.contains("different map"), "{err}");
-        let refused =
-            |_: &LoadedMap, _: Option<&str>| Err(WriteError::Undrawable("a test says no".into()));
-        let err = checked_text(&map, &text, refused).unwrap_err();
+        let refused = |_: &LoadedMap| Err(WriteError::Undrawable("a test says no".into()));
+        let err = checked_text(&map, refused).unwrap_err();
         assert!(err.contains("a test says no"), "{err}");
     }
 }
