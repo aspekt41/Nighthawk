@@ -1,177 +1,60 @@
 # Handoff: starting M3, building and power
 
-M2 (items and crafting) ended with decision D73. This page is for whoever
-starts M3, most likely an agent with no memory of the work so far. It
-says where the game stands, what M3 has to deliver, a plan proposed for
-the owner to confirm, and the questions only the owner can answer.
+Written at the end of M2 (D73) for a fresh agent starting M3. Source of truth is [AGENTS.md](../../AGENTS.md), [the decision log](03-decisions.md) and [the roadmap](02-scope-and-roadmap.md); where they disagree with this page, they win. M3 is now well under way (M3.1 to M3.6 done, see the roadmap), so §2 describes the game as M2 left it.
 
-The other docs remain the source of truth: [AGENTS.md](../../AGENTS.md)
-for how to work, [the decision log](03-decisions.md) for every choice
-made (D1–D73), and [the roadmap](02-scope-and-roadmap.md) for the
-milestones. Where this page and those disagree, they win, and this page
-should be corrected.
+## 1. Before you write code
 
-## 1. Before you write any code
+1. Work on the branch your session gives you (an M3 branch `claude/m3-building-and-power` was opened at the M2 PR commit; it only helps if that PR was merged by merge commit or rebase, else start from `master`).
+2. Read AGENTS.md fully (architecture rules, gates, agent tools, gotchas) and the decision log; M3 builds on D52–D73, especially D53 furniture, D57 within reach, D59 power cells, D64–D66 generator rescue and circuits, D71 workbench.
+3. Run `scripts/check.sh` (at end of M2: 824 tests, ~99.5% line coverage, no function over complexity 10).
+4. The plan is D74; M3.1 (D75), M3.2 (D77), M3.3 (D78), M3.4 (D79) were done at time of writing; continue from the roadmap.
 
-1. Work from `master` with the M2 pull request merged. If your session
-   gives you a branch to push to, use that one. A branch for M3,
-   `claude/m3-building-and-power`, was opened at the same commit as the
-   M2 pull request. It only helps if that pull request was merged with a
-   merge commit or by rebasing. If it was squashed, start M3 from
-   `master` instead.
-2. Read AGENTS.md all the way through. It has the architecture rules (a
-   pure, deterministic sim; content as data; `World::apply` as the only
-   way the world changes), the quality gates, the agent tools and the
-   gotchas.
-3. Read the decision log. For M2 work that M3 builds on, see D52–D73,
-   especially D53 (furniture), D57 (within reach), D59 (power cells),
-   D64–D66 (the generator rescue and circuits) and D71 (the workbench).
-4. Run `scripts/check.sh`. At the end of M2 it passes with 824 tests,
-   about 99.5% line coverage and no function over cyclomatic complexity
-   10.
-5. The plan is agreed and recorded as D74. M3.1 (construction, D75), M3.2
-   (wiring, D77), M3.3 (watts, D78) and M3.4 (heater, scrubber and waste
-   heat, D79) are done; carry on from the roadmap.
+**Facts you'll need** (checked against the repo):
+- **Next decision number: D95.** Add rows at the end of the `docs/scoping/03-decisions.md` table (four columns: id, decision, why, areas); update the range in `CONTRIBUTING.md` (currently D1–D94).
+- **Save version: 39** (reads only 39; `SAVE_VERSION` in `crates/nighthawk-sim/src/save.rs`). If saved layout changes (new field on a content type or `World`): bump it, update the two version tests in `save.rs` ("version N" asserts and old-save message), then `agent-tools/bless.py -p nighthawk-sim the_save_format_is_stable crates/nighthawk-sim/src/save.rs EXPECTED_SAVE`.
+- **Golden hash:** content is in the state hash, so content changes move `EXPECTED_STATE_HASH` (`crates/nighthawk-sim/tests/determinism.rs`). If the failure still says 1866 s and 74 ambient sounds, the game played the same: take the new hash and say why in the commit. If those numbers change, find out why first.
+- **M2 exit test** `crates/nighthawk-sim/tests/reachable.rs` proves every craft is makeable from a fresh start; extend it so everything buildable is proved reachable.
+- **Claude Docs copy** (*Nighthawk: Research & Scoping*, a tab per file): mirror changes to decision log, roadmap and README status if tools reach it; otherwise say it needs updating.
 
-Facts you'll need along the way:
+## 2. Where the game stood after M2
 
-- **Next decision number:** D95. Add each new row at the end of the
-  table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D94 now).
-- **Save layout version:** 37 (reads only 37) (`SAVE_VERSION` in
-  `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
-  (a new field on a content type or on `World`), bump it, update the two
-  version tests in `save.rs` (the "version N" asserts and the old-save
-  message), then run
-  `agent-tools/bless.py -p nighthawk-sim the_save_format_is_stable crates/nighthawk-sim/src/save.rs EXPECTED_SAVE`.
-- **Golden hash:** content is part of the state hash, so any content
-  change moves `EXPECTED_STATE_HASH` in
-  `crates/nighthawk-sim/tests/determinism.rs`. That's expected. If the
-  failure message still says 1866 seconds and 74 ambient sounds, the
-  scripted game played the same, and you take the new hash from the
-  message and say why in the commit. If those numbers change, find out
-  why before updating anything.
-- **The M2 exit test**, `crates/nighthawk-sim/tests/reachable.rs`,
-  proves every craft can be made on the ship from a fresh start. When M3
-  adds things to build, extend it so everything buildable is proved
-  reachable too.
-- **The Claude Docs copy.** The owner reviews the research and scoping
-  docs in a commentable copy, *Nighthawk: Research & Scoping*, with one
-  tab per file. When a step changes the decision log, the roadmap or the
-  README's status, mirror those changes there if your tools can reach
-  it, and otherwise say the copy needs updating.
+One map, `data/maps/aft_ring.json`, two decks: stasis bay (wake) and crew quarters above.
 
-## 2. Where the game stands
-
-The ship is one map, `data/maps/aft_ring.json`, with two decks: the
-stasis bay, where you wake, and the crew quarters above it. Below is what
-exists that M3 will build on, with where to look.
-
-| System | What it does now | Where |
+| System | What it does | Where |
 |---|---|---|
-| Structures | Every tile is a structure (bulkhead, deck plating, door, hull breach…) of a material. Its simulation is a few named properties: `walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies`, `circuit` (D47, D65, D66). | `structure.rs`, `data/structures/` |
-| Recipes | The only way a tile changes. An action (`data/actions/`) applied to a structure or furniture turns it `from` one structure `to` another, maybe using items, giving items and needing tool levels: doors opening, cutting, repairs, welding, smashing and dismantling (D43, D46, D55). | `recipe.rs`, `world.rs` (`follow_recipe`), `data/recipes/` |
-| Furniture | Its own layer on the floor, with pieces that cover several tiles. Kinds have properties: `walkable`, `blocks_sight`, `holds_ml` (a container), `charges_w`, `revives`, `refills_ml_per_s`, `crafting_speed_percent` (D53, D59, D63, D69, D71). Pieces are placed only by maps; nothing places one in play yet. | `furniture.rs`, `data/furniture/` |
-| Circuits | A circuit is only a name. A structure may `supply` one (the emergency generator) or be on one (`circuit`: a light, the power readout). A circuit is fed while something supplying it stands anywhere on the ship: no watts, no wires (D66). `Event::Powered` says when one comes to life. | `world.rs` (`fed_circuits`, `newly_fed`) |
-| Power cells | Energy at the item level: cells hold joules, tools and lamps draw watts × seconds, and chargers (furniture with `charges_w`) fill cells put in them (D59). | `power.rs`, `world.rs` (`draw_power`, `run_power`) |
-| Air | O₂, N₂ and CO₂ on every tile. Each connected open space evens out every second; hull damage vents to space; pressure doors have a breach interlock, and airlocks cycle (D30, D33, D65, D69). `Survey` sums up each space. | `air.rs`, `space.rs`, `airlock.rs` |
-| Heat | Heat on every tile, moving with air and between neighbours, and lost through the outer hull. Nothing produces heat yet. Totals are conserved and tested: heat on board plus heat lost equals the start (D34). | `heat.rs` |
-| Body | Breath and warmth meters. Blacking out from either wakes you beside your stasis chamber, which also keeps you breathing and warm while you stand beside it (D33, D34, D63). There's no hunger, thirst or fatigue yet. | `body.rs` |
-| Crafting | 25 crafts. Each is known once you've carried every kind of item it uses (since D82: any one of them). Tools and ingredients count from your pockets and from furniture within reach, and a workbench within reach halves craft times (D56, D57, D70–D73). | `craft.rs`, `data/crafts/` |
-| The TUI | A map with air and heat overlays (`a`, `t`), a sidebar and a log. Screens that take the map's place: inventory (`i`), crafting (`C`), wear (`W`) and help (`?`). Look (`V`) and interact (`e`) cursors. Keys are tables in `keys.rs` that carry a description of each key, and the help's Keys tab is built from them, so add any new key to a table with its description (D72). | `crates/nighthawk-tui/src/` |
+| Structures | Every tile a structure of a material; simulation = named properties `walkable`, `leak_cm2`, `climb`, `see_through`, `light`, `interlock_tiles`, `supplies`, `circuit` (D47, D65, D66) | `structure.rs`, `data/structures/` |
+| Recipes | Only way a tile changes: an action (`data/actions/`) on a structure/furniture turns `from` one structure `to` another, maybe using/giving items, needing tool levels (open, cut, repair, weld, smash, dismantle; D43, D46, D55) | `recipe.rs`, `world.rs` (`follow_recipe`), `data/recipes/` |
+| Furniture | Own layer on the floor, multi-tile pieces; properties `walkable`, `blocks_sight`, `holds_ml`, `charges_w`, `revives`, `refills_ml_per_s`, `crafting_speed_percent` (D53, D59, D63, D69, D71). Only maps placed it at the time | `furniture.rs`, `data/furniture/` |
+| Circuits | Only a name; a structure may `supply` one or be on one (`circuit`); fed while any supplier stands anywhere on the ship: no watts, no wires (D66). `Event::Powered` | `world.rs` (`fed_circuits`, `newly_fed`) |
+| Power cells | Item-level energy: cells hold joules, tools/lamps draw watts × seconds, chargers fill cells (D59) | `power.rs`, `world.rs` (`draw_power`, `run_power`) |
+| Air | O₂, N₂, CO₂ per tile; each connected open space evens out each second; hull damage vents; pressure doors with breach interlock; airlocks cycle (D30, D33, D65, D69); `Survey` | `air.rs`, `space.rs`, `airlock.rs` |
+| Heat | Per tile, moves with air and between neighbours, lost through outer hull; nothing produced yet; totals conserved and tested (D34) | `heat.rs` |
+| Body | Breath and warmth meters; blacking out wakes you beside your stasis chamber, which also keeps you breathing and warm (D33, D34, D63). No hunger/thirst/fatigue yet | `body.rs` |
+| Crafting | 25 crafts, known once every kind of ingredient carried (since D82: any one); tools and ingredients from pockets and furniture in reach; workbench in reach halves times (D56, D57, D70–D73) | `craft.rs`, `data/crafts/` |
+| TUI | Map with air/heat overlays (`a`, `t`), sidebar, log; screens: inventory `i`, crafting `C`, wear `W`, help `?`; look `V`, interact `e`. Keys are tables in `keys.rs` with descriptions; help's Keys tab is built from them, so add new keys there (D72) | `crates/nighthawk-tui/src/` |
 
-## 3. What M3 must deliver
+## 3. What M3 had to deliver
 
-From the roadmap: **a construction system, a power network solver,
-buildables that draw power, and brown-outs.** The exit test: **you can
-build a pressurised, powered, heated room from scratch.**
+Roadmap: **construction system, power network solver, buildables that draw power, brown-outs**; exit test: build a pressurised, powered, heated room from scratch. From the MVP budget: ~10 buildables (wall patch, airlock door, cable, battery bank, generator, O₂ scrubber, heater, fabricator, workbench, locker); place/deconstruct with time cost and tool qualities; power graph with brown-outs; heaters; a power overlay beside air and heat.
 
-From the MVP's budget and systems in the roadmap:
+Earlier decisions pointing at M3: D64/D66 (circuits are names "until M3's power network"); D71 (own workbench waits for construction); research 02 §3 (power as shared budget forcing trade-offs; a base that can fail makes stories) and §4 (power, air, heat can share one per-tile grid engine).
 
-- **About 10 buildables:** a wall patch, an airlock door, cable, a
-  battery bank, a generator, an O₂ scrubber, a heater, a fabricator, a
-  workbench and a storage locker.
-- **Construction:** place and deconstruct buildables, with a time cost
-  and tool qualities.
-- **Power:** a network graph of generators, batteries, cables and
-  consumers, with brown-outs.
-- **Temperature:** heaters.
-- **UI:** a power overlay next to the air and heat overlays.
+## 4. First proposal (superseded by D74)
 
-Earlier decisions already point at M3:
+The owner agreed a wider plan on 2026-11-28 (D74): M3 also brings hunger, thirst, sleep pressure and hydroponics in nine steps (M3.1–M3.9), exit test adds growing and eating food (later food and water moved to M5, D86). Follow D74 and the roadmap. The original sketch, kept for build notes:
 
-- D64 and D66: circuits are names "until M3's power network".
-- D71: building your own workbench "waits for M3's construction".
-- Research 02, section 3 ("The base must matter"): power should be a
-  shared budget that forces trade-offs, and a base that can fail is
-  where stories come from.
-- Research 02, section 4: power, air and heat can share one per-tile
-  grid engine.
+1. **M3.1 construction:** build screen (`B`, list like crafting); pick a thing, then a tile beside you; takes time, tools, items; turns the tile into a structure or places furniture. Content, not code that knows a buildable (D43). Extend `reachable.rs`.
+2. **M3.2 cables and networks:** cable as own layer (like furniture), networks = connected runs; generators supply, consumers draw; the emergency generator, its light and readout move from named circuits to networks; power overlay.
+3. **M3.3 storage and brown-outs:** per second supply vs demand per network; batteries cover shortfalls; short networks switch consumers off by priority with a log line; sidebar/readout shows budget.
+4. **M3.4 consumers that matter:** heater adds heat to its tile's air; O₂ scrubber turns CO₂ to O₂; both draw watts and must be counted in the conservation tests' bookkeeping.
+5. **M3.5 exit test:** from fresh start build and seal a room, wire a generator to heater and scrubber, show it pressurised, powered, warm (≥10 °C, where warmth stops draining); as a `tests/` test and an 80×24 playtest with `agent-tools/play.py`.
 
-## 4. The first proposal (superseded by D74)
+## 5. Questions for the owner (all answered in D74)
 
-**The owner agreed a wider plan on 2026-11-28, recorded as D74:** M3
-also brings hunger, thirst, sleep pressure and a hydroponic grow bay,
-in nine steps (M3.1–M3.9), and the exit test adds growing, harvesting
-and eating food. Follow D74 and the roadmap. The proposal below is kept
-for its notes on how each power step might be built.
+Hunger/thirst/fatigue home (M3, M4 or own step); whether generators need fuel; whether buildables are learned from ingredients like crafts or need blueprints; where you can build (beside you, any floor, or sealed rooms only); keys for build screen and power overlay (check `GAME_KEYS` and `data/actions/` shortcuts; `p` is already Pry open).
 
-1. **M3.1: construction.** A build screen (perhaps `B`, a list like the
-   crafting screen) of things you can build from content. Choose one,
-   then a tile beside you. Building takes time, tools and items, and
-   turns that tile into a structure or puts furniture on it: bulkhead
-   from metal plates, a door in a frame, a locker, a workbench. Taking
-   things down could reuse dismantle. A likely shape is a new content
-   folder of constructions, or recipes with a `build` action on floor
-   tiles. Either way it's content, not code that knows any particular
-   buildable (D43). Extend `tests/reachable.rs` to cover what can be
-   built.
-2. **M3.2: cables and networks.** Cable as its own layer, as furniture
-   is, so a cable can run under a floor or through a bulkhead. A network
-   is a connected run of cable. Generators supply watts and consumers
-   draw them. The emergency generator, its light and the readout move
-   from named circuits (D66) to networks found by connection. Add a
-   power overlay.
-3. **M3.3: storage and brown-outs.** Each second, supply is set against
-   demand on each network. Batteries charge from a surplus and cover a
-   shortfall. When a network is short, consumers switch off by priority,
-   with a log line, and the sidebar or the readout shows the budget.
-4. **M3.4: consumers that matter.** A heater adds heat to the air of its
-   tile, and an O₂ scrubber turns CO₂ back into O₂. Both draw watts. Both
-   add a source to a system that's tested as conserved, so its
-   bookkeeping has to count what was added (see the heat and air
-   conservation tests).
-5. **M3.5: the exit test.** From a fresh start, build and seal a room,
-   wire a generator to a heater and a scrubber, and show the room
-   pressurised, powered and warm (at least 10 °C, where warmth stops
-   draining). Do it as a test in `tests/` and as a playtest at 80×24 with
-   `agent-tools/play.py`.
+## 6. Rough edges left from M2 (owner chose not to fix)
 
-## 5. Questions for the owner (answered in D74)
-
-- **Hunger, thirst and fatigue.** D14 puts them in the MVP, and the
-  budget lists food, but no milestone covers them. Do they belong in M3,
-  M4, or a step of their own?
-- **Fuel.** The emergency generator runs forever now. Should generators
-  need fuel, and where does it come from?
-- **What has to be learned first.** Do you know a buildable once you've
-  carried its ingredients, as with crafts, or does it need a blueprint
-  or a manual found on the ship?
-- **Where you can build.** Only beside you? On any floor, or only floor
-  in a sealed, pressurised room?
-- **Keys.** Which keys for the build screen and the power overlay?
-  Check `GAME_KEYS` and the shortcut actions in `data/actions/` for
-  clashes: `p` is already Pry open in the interact menu, for example.
-
-## 6. Rough edges left from M2
-
-The owner chose not to fix these in M2:
-
-- Small rooms against the outer hull cool quickly, since heat leaks out
-  through the hull (D34). A test workshop of three tiles against the
-  hull froze during hours of crafting. Nobody has measured how fast the
-  workbench's side room cools with its door shut.
-- Taking an emergency light apart leaves its parts on the bulkhead tile
-  that replaces it. You can pick them up from beside it, but the log
-  says they "fall to the floor".
+- Small rooms against the outer hull cool fast (D34); a 3-tile test workshop froze during hours of crafting; the workbench's side room with door shut was never measured.
+- Taking an emergency light apart leaves its parts on the replacing bulkhead tile (pick up from beside it), but the log says they "fall to the floor".
 - Warm clothing waits for M4's cold maintenance deck (D63).
