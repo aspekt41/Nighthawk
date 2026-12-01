@@ -62,12 +62,26 @@ pub(super) struct Stock {
     contents: Vec<ItemSpec>,
 }
 
+impl Stock {
+    /// Where it is, to move it (see [`super::shape`]).
+    pub(super) fn at_mut(&mut self) -> &mut [usize; 2] {
+        &mut self.at
+    }
+}
+
 /// Items lying on the floor at `at` (`[column, row]` on the deck).
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Lying {
     at: [usize; 2],
     items: Vec<ItemSpec>,
+}
+
+impl Lying {
+    /// Where it is, to move it (see [`super::shape`]).
+    pub(super) fn at_mut(&mut self) -> &mut [usize; 2] {
+        &mut self.at
+    }
 }
 
 /// A mistake in a map's layers.

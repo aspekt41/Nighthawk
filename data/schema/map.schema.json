@@ -45,6 +45,14 @@
     "name": {
       "type": "string"
     },
+    "outside": {
+      "description": "Optional: the structure everywhere the decks don't draw, like\n`\"space\"`. With it, decks can be different sizes, rows different\nlengths, and each deck can sit at an `origin` (see `shape`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "player_wears": {
       "description": "What the player starts out wearing.",
       "type": "array",
@@ -101,6 +109,21 @@
             "null"
           ],
           "default": null
+        },
+        "origin": {
+          "description": "Optional, with the map's `outside`: where the deck's top-left\ncorner sits, as `[column, row]` (`[0, 0]` if left out).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
         },
         "pressure": {
           "description": "The deck's starting air pressure as a percentage of normal ship air\n(101.3 kPa), from 0 (vacuum) to 200. Optional: 100 if left out. The\nmix is always normal ship air, just thinner or denser.",

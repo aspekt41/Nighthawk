@@ -47,6 +47,9 @@ impl std::error::Error for WriteError {}
 struct Drawing {
     tiles: Vec<Vec<Vec<Key>>>,
     cables: Vec<Vec<Vec<Option<String>>>>,
+    /// Where each deck's drawing starts on the map, `(column, row)`: not
+    /// `(0, 0)` once [`crop`] has cut the space from around it.
+    origins: Vec<(usize, usize)>,
 }
 
 /// The text of a map file that loads as `map`. `like` is the text it was
@@ -68,39 +71,22 @@ fn write(map: &LoadedMap, like: Option<&str>, layered: bool) -> Result<String, W
         Some(text) => serde_json::from_str(text).map_err(WriteError::Like)?,
         None => Like::default(),
     };
-    let (drawing, layered) = drawing(map, &like, layered)?;
-    let start = map.player_start;
-    let used = used_keys(&drawing, start);
+    // Layers if asked, if the older text had them, or if the furniture
+    // can't be drawn in `rows` alone.
+    let layered = layered || like.is_layered() || needs_layers(map);
+    let mut drawing = draw(map, !layered)?;
+    let outside = like.outside(&map.content);
+    crop(&mut drawing, outside.as_ref(), map.player_start);
+    let layered = match layered {
+        true => Some(layers::layer(map, &like, &drawing.origins)?),
+        false => None,
+    };
+    let used = used_keys(&drawing, map.player_start);
     let legends = legend::choose(&used, &like, &map.content);
-    let worn = items::list(&map.worn, &map.content)?;
-    let at_start = &drawing.tiles[index(start.z)][index(start.y)][index(start.x)];
-    let mut shared = vec![(PLAYER_START, text::entry(at_start))];
-    shared.extend(text::key_legend(&legends.shared));
-    let mut parts = vec![
-        format!("  \"$schema\": {}", text::quote(like.schema())),
-        format!("  \"id\": {}", text::quote(&map.id)),
-        format!("  \"name\": {}", text::quote(&map.name)),
-        text::legend("legend", &shared, "  "),
-    ];
-    if let Some(layered) = &layered {
-        let entries: Vec<_> = layered
-            .legend
-            .iter()
-            .map(|(c, d)| (*c, layers::entry(d)))
-            .collect();
-        parts.push(text::legend("furniture_legend", &entries, "  "));
-    }
+    let mut parts = head(map, &like, &drawing, &legends);
+    parts.extend(more_legends(outside.as_ref(), layered.as_ref()));
     let wiring = wiring_legend(&drawing, &like);
-    if !wiring.is_empty() {
-        let entries: Vec<_> = wiring.iter().map(|(c, k)| (*c, text::quote(k))).collect();
-        parts.push(text::legend("wiring_legend", &entries, "  "));
-    }
-    if !worn.is_empty() {
-        parts.push(format!("  \"player_wears\": {}", text::specs(&worn)));
-    }
-    if !map.intro.is_empty() {
-        parts.push(text::lines("intro", &map.intro, "  "));
-    }
+    parts.extend(tail(map, &wiring)?);
     let decks: Vec<String> = (0..map.deck_names.len())
         .map(|z| {
             let own = layered.as_ref().map(|l| &l.decks[z]);
@@ -111,27 +97,121 @@ fn write(map: &LoadedMap, like: Option<&str>, layered: bool) -> Result<String, W
     Ok(format!("{{\n{}\n}}\n", parts.join(",\n")))
 }
 
+/// The file's first lines: its schema, id, name and legend (with `@`
+/// first).
+fn head(map: &LoadedMap, like: &Like, drawing: &Drawing, legends: &Legends) -> Vec<String> {
+    let start = map.player_start;
+    let (ox, oy) = drawing.origins[index(start.z)];
+    let deck = &drawing.tiles[index(start.z)];
+    let at_start = &deck[index(start.y) - oy][index(start.x) - ox];
+    let mut shared = vec![(PLAYER_START, text::entry(at_start))];
+    shared.extend(text::key_legend(&legends.shared));
+    vec![
+        format!("  \"$schema\": {}", text::quote(like.schema())),
+        format!("  \"id\": {}", text::quote(&map.id)),
+        format!("  \"name\": {}", text::quote(&map.name)),
+        text::legend("legend", &shared, "  "),
+    ]
+}
+
+/// The `outside` line and the furniture legend, if the map has them.
+fn more_legends(outside: Option<&Key>, layered: Option<&layers::Layered>) -> Vec<String> {
+    let mut parts = Vec::new();
+    if let Some(key) = outside {
+        parts.push(format!("  \"outside\": {}", text::quote(&key.structure)));
+    }
+    if let Some(layered) = layered {
+        let entries = layered.legend.iter().map(|(c, d)| (*c, layers::entry(d)));
+        parts.push(text::legend(
+            "furniture_legend",
+            &entries.collect::<Vec<_>>(),
+            "  ",
+        ));
+    }
+    parts
+}
+
+/// The lines between the legends and the decks: the wiring legend, what
+/// the player wears and the intro, those the map has.
+fn tail(map: &LoadedMap, wiring: &[(char, String)]) -> Result<Vec<String>, WriteError> {
+    let mut parts = Vec::new();
+    if !wiring.is_empty() {
+        let entries: Vec<_> = wiring.iter().map(|(c, k)| (*c, text::quote(k))).collect();
+        parts.push(text::legend("wiring_legend", &entries, "  "));
+    }
+    let worn = items::list(&map.worn, &map.content)?;
+    if !worn.is_empty() {
+        parts.push(format!("  \"player_wears\": {}", text::specs(&worn)));
+    }
+    if !map.intro.is_empty() {
+        parts.push(text::lines("intro", &map.intro, "  "));
+    }
+    Ok(parts)
+}
+
 /// A position's coordinate as an index. Positions on a map are never
 /// negative.
 fn index(n: i32) -> usize {
     usize::try_from(n).expect("a position on the map")
 }
 
-/// Each tile's key and cable, and the layers if the map needs them: if
-/// the older text had them, or if the furniture can't be drawn in `rows`
-/// (a piece standing on tiles that differ).
-fn drawing(
-    map: &LoadedMap,
-    like: &Like,
-    layered: bool,
-) -> Result<(Drawing, Option<layers::Layered>), WriteError> {
-    if !layered && !like.is_layered() {
-        let flat = draw(map, true)?;
-        if pieces_drawable(map, &flat.tiles) {
-            return Ok((flat, None));
-        }
+/// Whether the map's furniture can't be drawn in `rows` alone (see
+/// [`pieces_drawable`]).
+fn needs_layers(map: &LoadedMap) -> bool {
+    draw(map, true).is_ok_and(|flat| !pieces_drawable(map, &flat.tiles))
+}
+
+/// Where each row of deck `z` has ship (anything but `outside`, its
+/// cable, or where the player starts): from its first such column to just
+/// after its last, or `None` if it's all outside.
+fn row_ends(
+    drawing: &Drawing,
+    z: usize,
+    outside: &Key,
+    start: (usize, usize, usize),
+) -> Vec<Option<(usize, usize)>> {
+    let (tiles, cables) = (&drawing.tiles[z], &drawing.cables[z]);
+    let ship = |x: usize, y: usize| {
+        tiles[y][x] != *outside || cables[y][x].is_some() || (x, y, z) == start
+    };
+    let ends = |y: usize| {
+        let first = (0..tiles[y].len()).find(|&x| ship(x, y))?;
+        let last = (0..tiles[y].len()).rev().find(|&x| ship(x, y))?;
+        Some((first, last + 1))
+    };
+    (0..tiles.len()).map(ends).collect()
+}
+
+/// Cuts the `outside` tiles from around each deck's drawing, as a map
+/// file with `outside` can leave them out: the rows run from the first
+/// to the last that has any of the ship, from the leftmost column with
+/// any, and each stops at its last tile of ship. A deck all outside
+/// keeps one empty row. Where each deck now starts goes in `origins`.
+fn crop(drawing: &mut Drawing, outside: Option<&Key>, start: Pos) {
+    let depth = drawing.tiles.len();
+    drawing.origins = vec![(0, 0); depth];
+    let Some(outside) = outside else {
+        return;
+    };
+    let start = (index(start.x), index(start.y), index(start.z));
+    for z in 0..depth {
+        let ends = row_ends(drawing, z, outside, start);
+        let rows: Vec<usize> = (0..ends.len()).filter(|&y| ends[y].is_some()).collect();
+        let (Some(&top), Some(&bottom)) = (rows.first(), rows.last()) else {
+            drawing.tiles[z] = vec![Vec::new()];
+            drawing.cables[z] = vec![Vec::new()];
+            continue;
+        };
+        let left = ends.iter().flatten().map(|e| e.0).min().unwrap_or(0);
+        let cut = |y: usize| left..ends[y].map_or(left, |e| e.1);
+        drawing.tiles[z] = (top..=bottom)
+            .map(|y| drawing.tiles[z][y][cut(y)].to_vec())
+            .collect();
+        drawing.cables[z] = (top..=bottom)
+            .map(|y| drawing.cables[z][y][cut(y)].to_vec())
+            .collect();
+        drawing.origins[z] = (left, top);
     }
-    Ok((draw(map, false)?, Some(layers::layer(map, like)?)))
 }
 
 /// Each tile's key and cable. With `things`, keys say what stands and
@@ -145,6 +225,7 @@ fn draw(map: &LoadedMap, things: bool) -> Result<Drawing, WriteError> {
     let mut drawing = Drawing {
         tiles: Vec::new(),
         cables: Vec::new(),
+        origins: Vec::new(),
     };
     for z in 0..tiles.depth() {
         let mut deck = Vec::new();
@@ -236,8 +317,9 @@ fn used_keys(drawing: &Drawing, start: Pos) -> Vec<Vec<Key>> {
     let mut decks = Vec::new();
     for (z, deck) in drawing.tiles.iter().enumerate() {
         let mut known: HashSet<&Key> = HashSet::new();
+        let (ox, oy) = drawing.origins[z];
         let keys = deck.iter().enumerate().flat_map(|(y, row)| {
-            let at = move |(x, key)| ((x, y, z), key);
+            let at = move |(x, key)| ((x + ox, y + oy, z), key);
             row.iter().enumerate().map(at)
         });
         let new = keys.filter(|&(at, key)| at != start && known.insert(key));
@@ -282,17 +364,21 @@ fn deck_text(
         let own = text::key_legend(&legends.decks[z]);
         parts.push(text::legend("legend", &own, indent));
     }
+    let (ox, oy) = drawing.origins[z];
+    if (ox, oy) != (0, 0) {
+        parts.push(format!("{indent}\"origin\": [{ox}, {oy}]"));
+    }
     let start = map.player_start;
+    let start = (index(start.x), index(start.y), index(start.z));
     let glyphs = &legends.glyphs[z];
     let rows: Vec<String> = drawing.tiles[z]
         .iter()
         .enumerate()
         .map(|(y, row)| {
-            let glyph =
-                |(x, key)| match (x, y, z) == (index(start.x), index(start.y), index(start.z)) {
-                    true => PLAYER_START,
-                    false => glyphs[key],
-                };
+            let glyph = |(x, key)| match (x + ox, y + oy, z) == start {
+                true => PLAYER_START,
+                false => glyphs[key],
+            };
             row.iter().enumerate().map(glyph).collect()
         })
         .collect();

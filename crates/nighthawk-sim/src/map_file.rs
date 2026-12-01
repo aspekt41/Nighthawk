@@ -42,6 +42,7 @@ use crate::power::CellType;
 
 mod edit;
 mod layers;
+mod shape;
 mod wiring;
 mod write;
 
@@ -232,6 +233,10 @@ pub enum MapError {
     Wiring(WiringError),
     /// A mistake in a furniture layer, or in a deck's `stock` or `items`.
     Layer(LayerError),
+    /// A deck with an `origin` in a map with no `outside` to fill around it.
+    NeedsOutside {
+        deck: usize,
+    },
     NoDecks,
     EmptyDeck {
         deck: usize,
@@ -294,6 +299,7 @@ impl fmt::Display for MapError {
             // complexity limit.
             MapError::Wiring(_)
             | MapError::Layer(_)
+            | MapError::NeedsOutside { .. }
             | MapError::DeckLegend { .. }
             | MapError::NoDecks
             | MapError::EmptyDeck { .. }
@@ -343,6 +349,12 @@ impl MapError {
         match self {
             MapError::Wiring(e) => write!(f, "{e}"),
             MapError::Layer(e) => write!(f, "{e}"),
+            MapError::NeedsOutside { deck } => {
+                write!(
+                    f,
+                    "deck {deck} has an origin, so the map needs an outside to fill around it"
+                )
+            }
             MapError::DeckLegend { deck, error } => write!(f, "deck {deck}'s legend: {error}"),
             MapError::EmptyDeck { deck } => write!(f, "deck {deck} has no rows"),
             MapError::RaggedRow {
@@ -398,6 +410,11 @@ pub(crate) struct MapFile {
     /// always no furniture.
     #[serde(default)]
     furniture_legend: HashMap<String, layers::FurnitureEntry>,
+    /// Optional: the structure everywhere the decks don't draw, like
+    /// `"space"`. With it, decks can be different sizes, rows different
+    /// lengths, and each deck can sit at an `origin` (see `shape`).
+    #[serde(default)]
+    outside: Option<String>,
 }
 
 /// Some items, in a map: a type, optionally a material other than its own,
@@ -504,6 +521,10 @@ struct DeckFile {
     /// `{ "at": [column, row], "items": [...] }`.
     #[serde(default)]
     items: Vec<layers::Lying>,
+    /// Optional, with the map's `outside`: where the deck's top-left
+    /// corner sits, as `[column, row]` (`[0, 0]` if left out).
+    #[serde(default)]
+    origin: Option<[usize; 2]>,
 }
 
 /// The highest starting pressure a deck may ask for, in percent.
@@ -512,7 +533,7 @@ const MAX_PRESSURE_PERCENT: u32 = 200;
 /// Parses and validates a map file's text. Its legend names structures from
 /// `content`, made of its materials, with its items lying about.
 pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
-    let file: MapFile = serde_json::from_str(json).map_err(MapError::Json)?;
+    let file = read_file(json)?;
     let legend = glyph_legend(&file.legend, content).map_err(MapError::Legend)?;
     let legends = deck_legends(&file.decks, &legend, content)?;
     let (width, height) = dimensions(&file.decks)?;
@@ -548,6 +569,14 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
             found: starts.len(),
         }),
     }
+}
+
+/// The file's JSON, with its decks padded to one box if it has an
+/// `outside` (see `shape`).
+fn read_file(json: &str) -> Result<MapFile, MapError> {
+    let mut file: MapFile = serde_json::from_str(json).map_err(MapError::Json)?;
+    shape::pad(&mut file)?;
+    Ok(file)
 }
 
 /// The furniture `rows` drew and the furniture layer drew, in reading
@@ -1519,7 +1548,7 @@ mod material_tests {
             2,
             "the whole list comes along"
         );
-        assert_eq!(loaded.content.structures().len(), 15);
+        assert_eq!(loaded.content.structures().len(), 16);
     }
 
     #[test]

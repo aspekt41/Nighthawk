@@ -59,6 +59,13 @@ pub struct Structure {
     /// structures block sight.
     #[serde(default)]
     pub see_through: bool,
+    /// Deep space around the ship, not part of it: what a map draws
+    /// outside its hull, so a ship can be any shape and its decks any
+    /// size. A solid tile beside it is outer hull, which loses heat to
+    /// space, as one on the map's edge does. Only for solid structures.
+    /// Optional: part of the ship.
+    #[serde(default)]
+    pub outside: bool,
     /// How many tiles its light reaches, if it's a light (like an
     /// emergency light set into a bulkhead), from 1 to 20. Optional: it
     /// gives no light.
@@ -109,6 +116,7 @@ impl Structure {
             climb: self.climb,
             see_through: self.see_through,
             light: self.light,
+            outside: self.outside,
         }
     }
 
@@ -122,6 +130,7 @@ impl Structure {
             .u64(u64::from(self.leak_cm2))
             .u8(self.climb.map_or(u8::MAX, Vertical::hash_id))
             .u8(u8::from(self.see_through))
+            .u8(u8::from(self.outside))
             .u8(self.light)
             .u64(self.interlock_tiles.map_or(u64::MAX, u64::from));
         // An empty string stands for "none": no real description is empty.
@@ -282,6 +291,10 @@ fn check_one(structure: &Structure, materials: &Materials) -> Result<(), Structu
         ),
         (structure.light > MAX_LIGHT, TOO_BRIGHT),
         (
+            structure.walkable && structure.outside,
+            "only solid structures can be outside the ship (outside)",
+        ),
+        (
             structure.walkable && structure.interlock_tiles.is_some(),
             "only solid structures (shut doors) can have a breach interlock (interlock_tiles)",
         ),
@@ -354,6 +367,9 @@ pub(crate) mod tests {
                 'o',
                 r#", "light": 20, "draws_w": 10, "unpowered_description": "A dark bulb.""#,
             ),
+            // Deep space around a ship that isn't a box: what a map with
+            // `"outside": "space"` fills in around its decks.
+            structure("space", ' ', r#", "see_through": true, "outside": true"#),
         ];
         format!(r#"{{ "structures": [ {} ] }}"#, all.join(", "))
     }
@@ -373,7 +389,7 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads() {
         let structures = test_structures();
-        assert_eq!(structures.list().len(), 15);
+        assert_eq!(structures.list().len(), 16);
         assert_eq!(structures.index_of("door"), Some(4));
         assert_eq!(structures.index_of("open_door"), Some(8));
         assert_eq!(structures.index_of("cheese"), None);
@@ -426,6 +442,15 @@ pub(crate) mod tests {
             )
         );
         assert!(error_of(&clear_floor).contains("see_through is only for solid ones"));
+        let floating = format!(
+            r#"{{ "structures": [ {} ] }}"#,
+            structure("void", ' ', r#", "walkable": true, "outside": true"#)
+        );
+        let error = error_of(&floating);
+        assert!(
+            error.contains("only solid structures can be outside"),
+            "{error}"
+        );
         let window = format!(
             r#"{{ "structures": [ {} ] }}"#,
             structure("window", '=', r#", "see_through": true"#)
@@ -556,7 +581,8 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_structures().list()[4].clone();
-        let changes: [fn(&mut Structure); 14] = [
+        let changes: [fn(&mut Structure); 15] = [
+            |s| s.outside = !s.outside,
             |s| s.supplies_w += 1,
             |s| s.priority += 1,
             |s| s.draws_w += 1,

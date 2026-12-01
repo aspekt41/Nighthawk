@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::air::{Mix, vent_ppm, vented_amount};
 use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
-use crate::pos::{Pos, Vertical};
+use crate::pos::{Dir, Pos, Vertical};
 use crate::space::Survey;
 use crate::wear::CONDITION_FULL;
 use std::sync::Arc;
@@ -46,6 +46,9 @@ pub struct Tile {
     pub see_through: bool,
     /// How many tiles its light reaches, if it gives light (0 if not).
     pub light: u8,
+    /// Deep space around the ship, not part of it: solid tiles beside it
+    /// are outer hull.
+    pub outside: bool,
 }
 
 impl Tile {
@@ -79,6 +82,7 @@ impl Tile {
         climb: None,
         see_through: false,
         light: 0,
+        outside: false,
     };
     pub(crate) const WINDOW: Tile = Tile {
         see_through: true,
@@ -579,11 +583,18 @@ impl Map {
         moved
     }
 
-    /// Whether `p` is part of the outer hull: a solid tile on the map's
-    /// border, with deep space behind it.
+    /// Whether `p` is part of the outer hull: a solid tile of the ship
+    /// with deep space behind it, either past the map's border or in an
+    /// `outside` tile beside it (a ship that isn't a box).
     pub fn is_outer_hull(&self, p: Pos) -> bool {
+        let solid = self.get(p).is_some_and(|t| !t.holds_air() && !t.outside);
         let on_border = p.x == 0 || p.y == 0 || p.x == self.width - 1 || p.y == self.height - 1;
-        on_border && self.get(p).is_some_and(|tile| !tile.holds_air())
+        let beside_space = || {
+            let sides = [Dir::North, Dir::East, Dir::South, Dir::West];
+            let outside = |d: Dir| self.get(p.step(d)).is_some_and(|t| t.outside);
+            sides.into_iter().any(outside)
+        };
+        solid && (on_border || beside_space())
     }
 
     /// Fills every air-holding tile on deck `z` with `mix`. Used when a map
@@ -1462,6 +1473,28 @@ mod heat_tests {
             !map.is_outer_hull(Pos::new(0, 2, 0)),
             "open border tiles aren't hull"
         );
+    }
+
+    #[test]
+    fn a_wall_beside_space_is_outer_hull_and_space_is_not() {
+        // A 7-wide map: space down its west side, so the room's west
+        // wall (x = 1) is hull though it isn't on the border.
+        let space = Tile {
+            outside: true,
+            see_through: true,
+            ..Tile::WALL
+        };
+        let mut map = Map::filled(7, 5, 1, Tile::WALL);
+        for y in 0..5 {
+            map.set(Pos::new(0, y, 0), space);
+        }
+        for (x, y) in (2..5).flat_map(|x| (1..4).map(move |y| (x, y))) {
+            map.set(Pos::new(x, y, 0), Tile::FLOOR);
+        }
+        assert!(map.is_outer_hull(Pos::new(1, 2, 0)), "beside space");
+        assert!(!map.is_outer_hull(Pos::new(0, 2, 0)), "space isn't hull");
+        let faces = map.hull_faces(map.index_of(Pos::new(2, 2, 0)).unwrap());
+        assert_eq!(faces, 1, "the room's west tile faces the hull by space");
     }
 
     #[test]

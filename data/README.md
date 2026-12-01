@@ -177,6 +177,7 @@ other change.
 | `leak_cm2` | Optional. A hole to space of this many cm² (a hull crack is 4, a breach 400): the space beside it leaks, faster the bigger the hole. Solid structures only. |
 | `climb` | Optional. A ladder: `"up"` to the deck above or `"down"` to the one below (see [Stairs](#stairs)). Walkable structures only. |
 | `see_through` | Optional. You can see through it though it's solid, like a window. Left out, solid structures block sight. Walkable structures never block it, so it's for solid ones only. |
+| `outside` | Optional. Deep space around the ship, not part of it (`space`): what a map with `outside` fills around its decks. A solid tile beside it is outer hull, losing heat to space. Only for solid structures. |
 | `light` | Optional. It gives light, reaching this many tiles (1 to 20) in a circle, with walls casting shadows; the emergency lights reach 10. Without light the ship is dark: you see only the tiles right around you. A light set into a wall shines out of every side of it. |
 | `interlock_tiles` | Optional, solid structures only. A pressure door's breach interlock: it won't open while the space on one side is venting to space and the space on another side holds more than this many tiles of air, so only a small sealed airlock can open onto a breach. An airlock cycles: if the door is held only because another open door in the spaces on either side of it could shut (some recipe turns it into a door with `interlock_tiles`, and nothing is in its way), opening this one shuts that one first, by its own closing recipe. Look mode shows such a door's gauges, the air on each side. The airlock doors use 4. |
 | `supplies_w` | Optional. The watts it puts into the network of the cable run through its tile, while it stands: it's a running power source, like a working generator (the emergency generator gives 400). See [Cables](#cables-cablesjson). |
@@ -477,7 +478,9 @@ once, and the legend says what it stands on (something walkable).
 | `legend[].contents` | Optional, with `furniture` that holds things (`holds_ml`): items inside it, written like `items`: `"G": { "structure": "deck_plating", "furniture": "locker", "contents": [ { "item": "hand_lamp" } ] }`. Every piece drawn with that character gets its own. They must fit: `legend entry 'G': its contents take 900 ml, but a crate holds 0 ml`. |
 | `player_wears` | Optional. What the player starts out wearing, as a list of items like `[ { "item": "jumpsuit" }, { "item": "deck_shoes" } ]`. Everything in it must be wearable, and no two in the same slot. |
 | `intro` | Optional. The lines the log opens with when a new game starts on this map, like `[ "Emergency power offline. Generator access passage losing pressure." ]`. Each should fit the 78-column log. |
-| `decks` | Listed bottom to top: the first is deck 0. All decks must be the same size. |
+| `decks` | Listed bottom to top: the first is deck 0. All decks must be the same size, unless the map has an `outside`. |
+| `outside` | Optional. The structure everywhere the decks don't draw, normally `"space"` (deep space, which has `"outside": true`). With it, decks can be different sizes and rows different lengths: each deck is placed at its `origin` and the rest of the map is filled with this. A ship can be any shape: the hull beside space loses heat as the map's edge does. |
+| `decks[].origin` | Optional, with `outside`. Where the deck's top-left corner sits on the map, `[column, row]`; `[0, 0]` if left out. Its `wiring`, `furniture`, `stock` and `items` count from there too. |
 | `decks[].name` | Optional. Shown as the map panel's title on that deck. Without it the deck is "Deck 0", "Deck 1" and so on. |
 | `decks[].pressure` | Optional. The deck's starting air pressure as a percentage of normal ship air (101.3 kPa: 21% O2, 79% N2, a trace of CO2), from 0 (vacuum) to 200. Default 100. Each second, air evens out across every connected open space (joined by open floor, open doors and ladders), so a deck at 60% next to a full one shares their air as soon as time passes. |
 | `decks[].temperature` | Optional. The deck's starting air temperature in whole °C, from −270 (about as cold as deep space) to 200. Default 20. Vacuum has no temperature, so it doesn't matter on a deck at pressure 0. Warm and cold air mix where they meet, and heat slowly leaks out through the hull (the solid tiles around the map's border). |
@@ -517,6 +520,11 @@ editor) in the layout the map already uses, and in layers when it must.
   fuse, two dry fuel cell stacks, a second blown generator and the seized
   auxiliary generator), since networks don't climb between decks, and its
   own wiring with burnt runs and switches left off.
+
+- **`shuttle.json`**, the *Shuttle Kestrel*: a tiny two-deck ship that
+  isn't a box (an experiment): its decks are different sizes, the cockpit
+  sits at an `origin` over the cargo deck's ladder, and space lies around
+  the hull. It's drawn in layers. `--ship shuttle` starts a game on it.
 
 ### Stairs
 

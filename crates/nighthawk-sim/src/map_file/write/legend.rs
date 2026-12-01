@@ -105,6 +105,8 @@ pub struct Like {
     #[serde(default)]
     furniture_legend: Ordered,
     #[serde(default)]
+    outside: Option<String>,
+    #[serde(default)]
     decks: Vec<LikeDeck>,
 }
 
@@ -114,6 +116,14 @@ impl Like {
         self.schema
             .as_deref()
             .unwrap_or("../schema/map.schema.json")
+    }
+
+    /// The older map's `outside` structure, as the key of a tile of it, if
+    /// it named one that exists.
+    pub fn outside(&self, content: &Content) -> Option<Key> {
+        let id = self.outside.as_deref()?;
+        content.structure_index(id)?;
+        Some(Key::plain(id))
     }
 
     /// Whether the older map draws its furniture on a layer of its own.

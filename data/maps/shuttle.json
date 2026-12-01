@@ -1,0 +1,66 @@
+{
+  "$schema": "../schema/map.schema.json",
+  "id": "shuttle",
+  "name": "Shuttle Kestrel",
+  "legend": {
+    "@": "deck_plating",
+    ".": "deck_plating",
+    " ": "space",
+    "H": "hull_plating",
+    "#": "bulkhead",
+    "E": "emergency_light",
+    "+": "door",
+    ">": "ladder_up",
+    "<": "ladder_down",
+    "o": "hull_viewport"
+  },
+  "outside": "space",
+  "furniture_legend": {
+    "K": "locker",
+    "=": "bunk",
+    "h": "chair"
+  },
+  "intro": [
+    "A ship that isn't a box: two decks of different sizes, space all around."
+  ],
+  "decks": [
+    {
+      "name": "Cargo deck",
+      "rows": [
+        "    HHHHHHHHHH",
+        "  HHH....E...HHH",
+        "HHH......+..@..>HH",
+        "HHH......#.....HH",
+        "  HHH....#...HHH",
+        "    HHHHHHHHHH"
+      ],
+      "furniture": [
+        "",
+        "     KK",
+        "",
+        "   ==",
+        "            h"
+      ],
+      "stock": [
+        { "at": [5, 1], "contents": [ { "item": "scrap", "count": 2 } ] }
+      ],
+      "items": [
+        { "at": [11, 3], "items": [ { "item": "scrap", "material": "bone" } ] }
+      ]
+    },
+    {
+      "name": "Cockpit",
+      "origin": [11, 0],
+      "rows": [
+        "  HoHH",
+        " HH..H",
+        "HH..<H",
+        " HHHHH"
+      ],
+      "furniture": [
+        "",
+        "   h"
+      ]
+    }
+  ]
+}

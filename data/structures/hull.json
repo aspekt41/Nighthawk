@@ -23,6 +23,15 @@
       "glyph": "X",
       "material": "nanocarbon_alloy",
       "leak_cm2": 400
+    },
+    {
+      "id": "space",
+      "name": "open space",
+      "description": "Nothing at all: stars, and the cold between them. The hull beside it loses heat to it.",
+      "glyph": " ",
+      "material": "nanocarbon_alloy",
+      "see_through": true,
+      "outside": true
     }
   ]
 }

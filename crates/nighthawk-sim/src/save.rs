@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 37;
+pub const SAVE_VERSION: u32 = 38;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -126,9 +126,11 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        // Version 37 (D89) adds each thing's condition, as 36 (D88) added
-        // unease, so older saves no longer fit.
-        Some(SAVE_VERSION) => Ok(()),
+        // Version 38 adds `outside` to structures (deep space around a
+        // ship of any shape). It's `false` when left out, so a version 37
+        // save still fits. Version 37 (D89) added each thing's condition,
+        // as 36 (D88) added unease, so older saves don't.
+        Some(37 | SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
     }
@@ -191,13 +193,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 37"#));
+        assert!(text.contains(r#""version": 38"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 37,
+  "version": 38,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -325,6 +327,7 @@ mod tests {
           "leak_cm2": 0,
           "climb": null,
           "see_through": false,
+          "outside": false,
           "light": 0,
           "interlock_tiles": null,
           "supplies_w": 0,
@@ -475,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 37,", "");
+        let text = save_with("\"version\": 38,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
@@ -483,13 +486,23 @@ mod tests {
     fn saves_from_other_versions_are_rejected_clearly() {
         // A save from before sleep: exactly what an old save
         // file on disk looks like after this build is installed.
-        let text = save_with(r#""version": 37"#, r#""version": 36"#);
+        let text = save_with(r#""version": 38"#, r#""version": 36"#);
         let err = load_from_str(&text).unwrap_err();
         assert!(matches!(err, SaveError::UnsupportedVersion { found: 36 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 36, but this build reads only version 37"
+            "save file is version 36, but this build reads only version 38"
         );
+    }
+
+    #[test]
+    fn a_version_37_save_without_outside_still_loads() {
+        let text = save_with(r#""version": 38"#, r#""version": 37"#);
+        // Each structure's `"outside": false` line, gone, as in version 37.
+        let lines = text.lines().filter(|l| !l.contains("\"outside\""));
+        let old = lines.collect::<Vec<_>>().join("\n");
+        assert!(text.contains("\"outside\"") && !old.contains("\"outside\""));
+        assert!(load_from_str(&old).is_ok());
     }
 
     #[test]

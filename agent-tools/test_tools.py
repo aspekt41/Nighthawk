@@ -554,6 +554,14 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare.first_difference("a\nb", "a"), (2, "b", None))
         self.assertEqual(compare.first_difference("", "a"), (1, None, "a"))
 
+    def test_events_only_drops_each_commands_hash_and_save(self):
+        old = "0 Wait t=5 ev=63f5 hash=5efe save=de2d [Waited]\n"
+        new = "0 Wait t=5 ev=63f5 hash=1944 save=e4a5 [Waited]\n"
+        self.assertEqual(compare.events_only(old), "0 Wait t=5 ev=63f5 [Waited]\n")
+        game = ("today", 1, [])
+        self.assertFalse(compare.judge(game, (0, old, ""), (0, new, ""))[0])
+        self.assertTrue(compare.judge(game, (0, old, ""), (0, new, ""), events=True)[0])
+
     def test_notable_events_are_counted_and_the_rest_left_out(self):
         out = "1 Wait [BrokeDown {..}]\n2 reloaded\n3 [Powered { lights: 1 }, BrokeDown]"
         self.assertEqual(compare.tally(out), {"BrokeDown": 2, "Powered": 1, "reloaded": 1})

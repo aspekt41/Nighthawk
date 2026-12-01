@@ -156,7 +156,13 @@ agent-tools/compare.py --base 352f537              # against any commit, tag or 
 agent-tools/compare.py --base HEAD                 # just your uncommitted changes
 agent-tools/compare.py --runs 10 --commands 1000   # more and longer games
 agent-tools/compare.py --ships bench --modes wear,bare --debug
+agent-tools/compare.py --base HEAD --events-only   # a content-only change
 ```
+
+- `--events-only` compares each command's events but not its state hash
+  and save: content is part of the state, so adding a structure changes
+  every hash though the game plays the same. Use it to check a change to
+  content (or to a content type's fields) left the game as it was.
 
 - The games come from `crates/nighthawk-sim/examples/fuzz_play.rs`:
   walking, waiting, any action the interact menu allows, building,

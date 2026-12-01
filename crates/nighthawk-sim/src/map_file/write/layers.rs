@@ -39,7 +39,12 @@ fn at_line(at: Pos, name: &str, specs: &[Spec]) -> String {
 }
 
 /// Works out every deck's layers, keeping `like`'s furniture characters.
-pub fn layer(map: &LoadedMap, like: &Like) -> Result<Layered, WriteError> {
+/// Positions are written from each deck's origin (see `crop`).
+pub fn layer(
+    map: &LoadedMap,
+    like: &Like,
+    origins: &[(usize, usize)],
+) -> Result<Layered, WriteError> {
     let content = &map.content;
     let (w, h) = (index(map.map.width()), index(map.map.height()));
     let depth = index(map.map.depth());
@@ -60,16 +65,24 @@ pub fn layer(map: &LoadedMap, like: &Like) -> Result<Layered, WriteError> {
                 .push(at_line(piece.at, "contents", &contents));
         }
     }
-    lying(map, &mut decks)?;
-    for (deck, grid) in decks.iter_mut().zip(grids) {
-        deck.furniture = trimmed(grid);
+    lying(map, &mut decks, origins)?;
+    for ((deck, grid), &(ox, oy)) in decks.iter_mut().zip(grids).zip(origins) {
+        let moved = grid
+            .into_iter()
+            .skip(oy)
+            .map(|row| row.into_iter().skip(ox).collect());
+        deck.furniture = trimmed(moved.collect());
     }
     Ok(Layered { legend, decks })
 }
 
 /// Each tile's floor items, as its deck's `items` lines. The items are in
 /// reading order, so one tile's are all together.
-fn lying(map: &LoadedMap, decks: &mut [DeckLayers]) -> Result<(), WriteError> {
+fn lying(
+    map: &LoadedMap,
+    decks: &mut [DeckLayers],
+    origins: &[(usize, usize)],
+) -> Result<(), WriteError> {
     let mut lying: Vec<(Pos, Vec<crate::item::Item>)> = Vec::new();
     for f in &map.floor_items {
         match lying.last_mut() {
@@ -79,9 +92,21 @@ fn lying(map: &LoadedMap, decks: &mut [DeckLayers]) -> Result<(), WriteError> {
     }
     for (at, list) in lying {
         let specs = items::list(&list, &map.content)?;
-        decks[index(at.z)].items.push(at_line(at, "items", &specs));
+        decks[index(at.z)]
+            .items
+            .push(at_line(from_origin(at, origins), "items", &specs));
     }
     Ok(())
+}
+
+/// `at`, counted from its deck's origin.
+fn from_origin(at: Pos, origins: &[(usize, usize)]) -> Pos {
+    let (ox, oy) = origins[index(at.z)];
+    Pos::new(
+        at.x - super::super::to_i32(ox),
+        at.y - super::super::to_i32(oy),
+        at.z,
+    )
 }
 
 /// The character `drawn` has in `legend`, adding a new one (its own

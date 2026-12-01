@@ -329,7 +329,8 @@ precise error and exits with code 1 before entering raw mode.
   floor, `"lamp"`, a wall with light 20, `"airlock"`, a door with a
   breach interlock of 2 tiles, and `"airlock_open"`, `"generator"`, which
   supplies 100 W to the cable under it, `"dead_generator"`, and `"bulb"`,
-  a light 20 drawing 10 W, dark without power), cables (D76: `"cable"`
+  a light 20 drawing 10 W, dark without power, and `"space"`, deep space
+  around a ship that isn't a box, `outside`), cables (D76: `"cable"`
   `=`, `"burnt"` `%`, which conducts nothing, `"switch_on"` `/` and
   `"switch_off"` `|`; lay them in a test map with a `wiring_legend` and
   each deck's `wiring` rows) and items
