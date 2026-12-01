@@ -1,0 +1,18 @@
+{
+  "$schema": "schema/keys.schema.json",
+  "actions": {
+    "open": "o",
+    "close": "c",
+    "cut": "x",
+    "repair": "r",
+    "pick_up": "g",
+    "take_out": "t",
+    "smash": "s",
+    "dismantle": "d",
+    "pry": "p",
+    "weld": "w",
+    "flip": "f",
+    "crank": "m",
+    "maintain": "M"
+  }
+}

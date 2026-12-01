@@ -37,12 +37,6 @@
           "description": "A sentence or two for look mode.",
           "type": "string"
         },
-        "glyph": {
-          "description": "The character the power overlay draws it with.",
-          "type": "string",
-          "maxLength": 1,
-          "minLength": 1
-        },
         "id": {
           "description": "How maps, recipes and constructions refer to it, like `\"cable\"`.",
           "type": "string"
@@ -61,7 +55,6 @@
         "id",
         "name",
         "description",
-        "glyph",
         "material"
       ]
     }

@@ -4,85 +4,65 @@
     {
       "id": "blast_door",
       "name": "blast door",
-      "glyph": "+",
       "material": "steel",
-      "colour": "magenta",
       "description": "A heavy steel blast door on a rack drive, shut. It holds air, and it would take a laser that cuts steel to get through it."
     },
     {
       "id": "blast_door_open",
       "name": "open blast door",
-      "glyph": "'",
       "material": "steel",
-      "colour": "magenta",
       "walkable": true,
       "description": "A heavy steel blast door, run back into its housing. Air passes through it."
     },
     {
       "id": "jammed_blast_door",
       "name": "jammed blast door",
-      "glyph": "+",
       "material": "steel",
-      "colour": "magenta",
       "description": "A blast door stopped a hand's width open, its rack drive stripped. Something long and strong in that gap could lever it the rest of the way: a crowbar, not a pry bar."
     },
     {
       "id": "hull_viewport",
       "name": "hull viewport",
-      "glyph": "°",
       "material": "nanocarbon_alloy",
-      "colour": "cyan",
       "see_through": true,
       "description": "A small round viewport in the hull, a hand thick. Stars crawl past outside, very slowly."
     },
     {
       "id": "auxiliary_generator_seized",
       "name": "auxiliary generator",
-      "glyph": "G",
       "material": "steel",
-      "colour": "red",
       "description": "The auxiliary generator's access panel. The turbine behind it has seized: its bearings ran dry and welded themselves. A wrench, a new length of pipe for the shaft sleeve and a handful of fasteners would free it."
     },
     {
       "id": "auxiliary_generator",
       "name": "auxiliary generator",
-      "glyph": "G",
       "material": "steel",
-      "colour": "green",
       "supplies_w": 1200,
       "description": "The auxiliary generator, turning over with a deep hum and putting 1200 W into its network."
     },
     {
       "id": "fuel_cell_stack_dry",
       "name": "fuel cell stack",
-      "glyph": "F",
       "material": "steel",
-      "colour": "red",
       "description": "A stack of fuel cell plates in a frame, its electrolyte dried to a crust. Fresh battery paste in the cells and the seals taped would bring it back, with a screwdriver to open the plates."
     },
     {
       "id": "fuel_cell_stack",
       "name": "fuel cell stack",
-      "glyph": "F",
       "material": "steel",
-      "colour": "green",
       "supplies_w": 600,
       "description": "A fuel cell stack, warm to the touch and ticking, putting 600 W into its network."
     },
     {
       "id": "reactor_casing",
       "name": "reactor shielding",
-      "glyph": "▓",
       "material": "ceramic",
-      "colour": "magenta",
       "description": "Layered ceramic shielding around the fusion reactor, cold as the deck. Warning chevrons run around it at head height."
     },
     {
       "id": "reactor_core",
       "name": "reactor core",
-      "glyph": "Ø",
       "material": "ceramic",
-      "colour": "magenta",
       "description": "The reactor's core access port, locked down. The readouts on its rim say the plasma vessel is at hard vacuum and −200 °C. Starting it is a job for another day."
     }
   ]

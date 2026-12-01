@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use nighthawk_sim::{Content, ContentError, ContentFile, LoadedMap, MapError, parse_map};
 
+use crate::skin::{Skin, SkinError};
+
 /// The map a new game starts on, as a file name in `data/maps/` (no `.json`).
 pub const START_MAP: &str = "aft_ring";
 
@@ -33,8 +35,10 @@ pub enum LoadError {
     /// A mistake in one of the content folders, like `data/materials/`
     /// (the error names the folder and the file).
     Content(ContentError),
-    /// An action's key that clashes with one of the game's own keys.
-    Keys(String),
+    /// A mistake in the tile set or the action keys in `data/tui/`, like
+    /// a structure with no tile or an action key that clashes with one of
+    /// the game's own keys (the error names the file).
+    Skin(SkinError),
 }
 
 /// Lets `?` turn a content mistake into a `LoadError`, which is what
@@ -60,7 +64,7 @@ impl fmt::Display for LoadError {
             }
             LoadError::Map { path, source } => write!(f, "{}: {source}", path.display()),
             LoadError::Content(source) => write!(f, "data/{}: {source}", source.folder()),
-            LoadError::Keys(message) => write!(f, "data/actions: {message}"),
+            LoadError::Skin(source) => write!(f, "{source}"),
         }
     }
 }
@@ -121,12 +125,18 @@ fn read_folder(dir: &Path) -> Result<Vec<ContentFile>, LoadError> {
 
 /// Loads and checks every content folder in `data_dir` (`materials/`,
 /// `structures/` and so on). The sim decides which folders there are; this
-/// only says how to read one. Then checks the actions' keys fit this
-/// front-end's own keys.
+/// only says how to read one.
 pub fn load_content(data_dir: &Path) -> Result<Content, LoadError> {
-    let content = Content::load(|folder| read_folder(&data_dir.join(folder)))?;
-    crate::keys::check_action_keys(content.actions()).map_err(LoadError::Keys)?;
-    Ok(content)
+    Content::load(|folder| read_folder(&data_dir.join(folder)))
+}
+
+/// Loads this front-end's tile set and action keys from `data_dir`'s
+/// `tui/` folder, and checks they fit `content`. The sim never sees them.
+pub fn load_skin(data_dir: &Path, content: &Content) -> Result<Skin, LoadError> {
+    let dir = data_dir.join("tui");
+    let tiles = read(&dir.join(Skin::TILES_FILE))?;
+    let keys = read(&dir.join(Skin::KEYS_FILE))?;
+    Skin::parse(&tiles, &keys, content).map_err(LoadError::Skin)
 }
 
 /// Loads and checks `data/maps/<map_id>.json`, along with the structures
@@ -149,13 +159,22 @@ pub fn ship_file(target: &str) -> PathBuf {
 }
 
 /// Finds the data folder and loads the map new games start on: `ship`
-/// (a file name in `data/maps/` without `.json`), or [`START_MAP`].
-pub fn load_start_map(ship: Option<&str>) -> Result<LoadedMap, LoadError> {
+/// (a file name in `data/maps/` without `.json`), or [`START_MAP`]; and
+/// the tile set and keys to show it with.
+pub fn load_start(ship: Option<&str>) -> Result<(LoadedMap, Skin), LoadError> {
     let candidates = data_dir_candidates();
     let dir = find_data_dir(&candidates).ok_or_else(|| LoadError::NoDataDir {
         tried: candidates.clone(),
     })?;
-    load_map(dir, ship.unwrap_or(START_MAP))
+    let map = load_map(dir, ship.unwrap_or(START_MAP))?;
+    let skin = load_skin(dir, &map.content)?;
+    Ok((map, skin))
+}
+
+/// Just the map new games start on, for tests.
+#[cfg(test)]
+pub fn load_start_map(ship: Option<&str>) -> Result<LoadedMap, LoadError> {
+    load_start(ship).map(|(map, _)| map)
 }
 
 #[cfg(test)]
@@ -227,14 +246,15 @@ mod tests {
         assert!(err.to_string().contains("no_such_map.json"));
     }
 
-    /// A temporary data folder with copies of the real materials and
-    /// structures in it.
+    /// A temporary data folder with copies of the real content folders,
+    /// and the tile set and keys, in it (not `tui/schema/`, a folder).
     fn data_dir_with_content() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        for folder in nighthawk_sim::CONTENT_FOLDERS {
+        for folder in nighthawk_sim::CONTENT_FOLDERS.into_iter().chain(["tui"]) {
             fs::create_dir(dir.path().join(folder)).unwrap();
-            for entry in fs::read_dir(repo_data_dir().join(folder)).unwrap() {
-                let from = entry.unwrap().path();
+            let entries = fs::read_dir(repo_data_dir().join(folder)).unwrap();
+            let files = entries.map(|e| e.unwrap().path()).filter(|p| p.is_file());
+            for from in files {
                 fs::copy(
                     &from,
                     dir.path().join(folder).join(from.file_name().unwrap()),
@@ -251,7 +271,7 @@ mod tests {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let dir = data_dir_with_content();
         let headlamp = r#"{ "items": [{ "id":"headlamp","name":"headlamp","description":"Test lamp",
-            "glyph":"!","material":"steel","volume_ml":100,"solid_percent":50,"light":2,
+            "material":"steel","volume_ml":100,"solid_percent":50,"light":2,
             "wear":{"slot":"head","pockets":[]},"power":{"watts":10,"cell":"power_cell"} }] }"#;
         fs::write(dir.path().join("items/headlamp.json"), headlamp).unwrap();
         let content = load_content(dir.path()).unwrap();
@@ -262,7 +282,13 @@ mod tests {
             &content,
         )
         .unwrap();
-        let mut app = App::new(map, None, Some(1), || 1);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            None,
+            Some(1),
+            || 1,
+        );
         for c in "iaura".chars() {
             app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
@@ -313,18 +339,112 @@ mod tests {
         }
     }
 
+    /// What loading the tile set and keys in `dir` says, after `change`
+    /// is made to the text of `file` in its `tui/` folder.
+    fn skin_error(file: &str, change: impl Fn(String) -> String) -> String {
+        let dir = data_dir_with_content();
+        let path = dir.path().join("tui").join(file);
+        fs::write(&path, change(fs::read_to_string(&path).unwrap())).unwrap();
+        let content = load_content(dir.path()).unwrap();
+        let err = load_skin(dir.path(), &content).unwrap_err();
+        assert!(matches!(err, LoadError::Skin(_)));
+        err.to_string()
+    }
+
     #[test]
     fn an_action_key_that_clashes_with_a_game_key_stops_loading() {
-        let dir = data_dir_with_content();
-        let actions = dir.path().join("actions/basic.json");
-        let text = fs::read_to_string(&actions).unwrap();
-        fs::write(&actions, text.replace(r#""key": "x""#, r#""key": "h""#)).unwrap();
-        let err = load_map(dir.path(), "aft_ring").unwrap_err();
-        assert!(matches!(err, LoadError::Keys(_)));
+        let clash = skin_error("keys.json", |t| t.replace(r#""cut": "x""#, r#""cut": "h""#));
         assert_eq!(
-            err.to_string(),
-            r#"data/actions: action "cut" uses the key 'h', which is a movement key"#
+            clash,
+            r#"data/tui/keys.json: action "cut" uses the key 'h', which is a movement key"#
         );
+    }
+
+    #[test]
+    fn mistakes_in_the_action_keys_name_the_file_and_the_action() {
+        // Plain strings, not raw ones, where there's an apostrophe: the
+        // complexity checker misreads one inside a raw string.
+        let cases: [(&str, &str, &str); 5] = [
+            (
+                "\"cut\": \"x\"",
+                "\"cut\": \"w\"",
+                "actions \"cut\" and \"weld\" both use the key 'w'",
+            ),
+            (
+                "\"cut\": \"x\"",
+                "\"cut\": \"xx\"",
+                "action \"cut\"'s key is \"xx\", which isn't one character",
+            ),
+            (r#""cut": "x","#, "", r#"action "cut" has no key"#),
+            (
+                "\"cut\": \"x\"",
+                "\"cut\": \"x\", \"dance\": \"z\"",
+                "actions lists \"dance\", but there's no such action",
+            ),
+            (r#""actions""#, r#""verbs""#, "unknown field `verbs`"),
+        ];
+        for (old, new, message) in cases {
+            let error = skin_error("keys.json", |t| t.replace(old, new));
+            assert!(error.starts_with("data/tui/keys.json: "), "{error}");
+            assert!(error.contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn mistakes_in_the_tile_set_name_the_file_and_the_thing() {
+        let cases: [(&str, &str, &str); 8] = [
+            (
+                r#""door": { "glyph": "+", "colour": "light_red" },"#,
+                "",
+                r#"structure "door" has no tile"#,
+            ),
+            (r#""scrap": "*","#, "", r#"item "scrap" has no tile"#),
+            (
+                r#""steel": "grey","#,
+                "",
+                r#"material "steel" has no colour"#,
+            ),
+            (
+                "\"cable\": \"=\"",
+                "\"cable\": \"=\", \"rope\": \"~\"",
+                "cables lists \"rope\", but there's no such cable",
+            ),
+            (
+                r#""glyph": "·""#,
+                r#""glyph": "··""#,
+                "structure \"floor_grating\"'s glyph is \"··\"",
+            ),
+            (
+                "\"scrap\": \"*\"",
+                "\"scrap\": \"\"",
+                "item \"scrap\"'s glyph is \"\"",
+            ),
+            (
+                r#""steel": "grey""#,
+                r#""steel": "plaid""#,
+                "unknown variant `plaid`",
+            ),
+            (
+                r#""cable": "=""#,
+                r#""cable": "=", "cable": "%""#,
+                r#""cable" is listed twice"#,
+            ),
+        ];
+        for (old, new, message) in cases {
+            let error = skin_error("tiles.json", |t| t.replace(old, new));
+            assert!(error.starts_with("data/tui/tiles.json: "), "{error}");
+            assert!(error.contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_missing_tile_set_is_a_read_error_naming_it() {
+        let dir = data_dir_with_content();
+        fs::remove_file(dir.path().join("tui/tiles.json")).unwrap();
+        let content = load_content(dir.path()).unwrap();
+        let err = load_skin(dir.path(), &content).unwrap_err();
+        assert!(matches!(err, LoadError::Read { .. }));
+        assert!(err.to_string().contains("tiles.json"), "{err}");
     }
 
     #[test]

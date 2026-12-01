@@ -23,7 +23,7 @@ use crate::content::{ContentFile, FileError, first_duplicate, read_all};
 use crate::hash::Fnv64;
 use crate::item::Item;
 use crate::map::{Map, Tile};
-use crate::material::{Colour, Materials};
+use crate::material::Materials;
 use crate::pos::Pos;
 
 /// The longest side a piece of furniture may have, in tiles.
@@ -39,13 +39,8 @@ pub struct FurnitureType {
     pub name: String,
     /// A sentence or two for look mode.
     pub description: String,
-    /// The character the map draws on every tile it covers.
-    pub glyph: char,
     /// The id of the material it's mostly made of.
     pub material: String,
-    /// Optional: the colour to draw it in, instead of its material's.
-    #[serde(default)]
-    pub colour: Option<Colour>,
     /// Its width and height in tiles, from 1 to 4, as it stands unturned:
     /// `[2, 1]` is two tiles across and one down. Optional: `[1, 1]`.
     #[serde(default = "one_tile")]
@@ -148,9 +143,7 @@ impl FurnitureType {
     /// Feeds everything about it into a state hash.
     fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.name).str(&self.description);
-        h.u64(u64::from(self.glyph))
-            .str(&self.material)
-            .u64(self.colour.map_or(u64::MAX, |c| u64::from(c.hash_id())))
+        h.str(&self.material)
             .u8(self.size[0])
             .u8(self.size[1])
             .u8(u8::from(self.walkable))
@@ -615,29 +608,29 @@ pub(crate) mod tests {
     pub(crate) fn test_furniture_json() -> String {
         r#"{ "furniture": [
             { "id": "crate", "name": "crate", "description": "A crate.",
-              "glyph": "&", "material": "steel" },
+              "material": "steel" },
             { "id": "bench", "name": "bench", "description": "A bench.",
-              "glyph": "=", "material": "steel", "size": [2, 1],
+              "material": "steel", "size": [2, 1],
               "crafting_speed_percent": 200 },
             { "id": "stool", "name": "stool", "description": "A stool.",
-              "glyph": "h", "material": "steel", "walkable": true, "bed": true },
+              "material": "steel", "walkable": true, "bed": true },
             { "id": "cabinet", "name": "cabinet", "description": "A cabinet.",
-              "glyph": "{", "material": "steel", "blocks_sight": true, "colour": "red",
+              "material": "steel", "blocks_sight": true,
               "holds_ml": 1000 },
             { "id": "dock", "name": "dock", "description": "A dock.",
-              "glyph": "0", "material": "steel", "holds_ml": 1000, "charges_w": 100,
+              "material": "steel", "holds_ml": 1000, "charges_w": 100,
               "refills_ml_per_s": 100 },
             { "id": "pod", "name": "pod", "description": "A pod.",
-              "glyph": "0", "material": "steel", "size": [2, 1], "revives": true },
+              "material": "steel", "size": [2, 1], "revives": true },
             { "id": "battery", "name": "battery", "description": "A battery.",
-              "glyph": "B", "material": "steel", "stores_kj": 1, "battery_w": 50 },
+              "material": "steel", "stores_kj": 1, "battery_w": 50 },
             { "id": "crank", "name": "crank", "description": "A crank.",
-              "glyph": "K", "material": "steel", "crank_w": 20 },
+              "material": "steel", "crank_w": 20 },
             { "id": "heater", "name": "heater", "description": "A heater.",
-              "glyph": "H", "material": "steel", "draws_w": 50, "priority": 4,
+              "material": "steel", "draws_w": 50, "priority": 4,
               "thermostat_celsius": 25 },
             { "id": "scrubber", "name": "scrubber", "description": "A scrubber.",
-              "glyph": "S", "material": "steel", "draws_w": 30, "priority": 7,
+              "material": "steel", "draws_w": 30, "priority": 7,
               "scrubs_pa_per_s": 4 }
         ] }"#
             .into()
@@ -663,7 +656,7 @@ pub(crate) mod tests {
         assert_eq!(all.index_of("sofa"), None);
         let crate_ = &all.list()[0];
         assert_eq!(crate_.size, [1, 1]);
-        assert!(!crate_.walkable && !crate_.blocks_sight && crate_.colour.is_none());
+        assert!(!crate_.walkable && !crate_.blocks_sight);
         assert!(all.list()[2].walkable && all.list()[3].blocks_sight);
         assert_eq!((crate_.holds_ml, all.list()[3].holds_ml), (0, 1000));
         assert_eq!(crate_.crafting_speed_percent, 0, "not a workbench");
@@ -708,7 +701,7 @@ pub(crate) mod tests {
 
     #[test]
     fn mistakes_are_errors_naming_the_file_or_the_furniture() {
-        let typo = test_furniture_json().replace("\"glyph\"", "\"glyf\"");
+        let typo = test_furniture_json().replace("\"description\"", "\"descripton\"");
         assert!(error_of(&typo).starts_with("invalid furniture file beds.json: unknown field"));
         let twice = test_furniture_json().replace("\"bench\"", "\"crate\"");
         assert_eq!(error_of(&twice), "furniture \"crate\" is defined twice");
@@ -811,7 +804,7 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_furniture();
-        let changes: [fn(&mut FurnitureType); 23] = [
+        let changes: [fn(&mut FurnitureType); 21] = [
             |f| f.bed = true,
             |f| f.stores_kj = 1,
             |f| f.battery_w = 1,
@@ -829,9 +822,7 @@ pub(crate) mod tests {
             |f| f.id.push('!'),
             |f| f.name.push('!'),
             |f| f.description.push('!'),
-            |f| f.glyph = '%',
             |f| f.material.push('!'),
-            |f| f.colour = Some(Colour::Red),
             |f| f.size = [1, 2],
             |f| f.walkable = true,
             |f| f.blocks_sight = true,

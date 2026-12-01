@@ -98,7 +98,9 @@ cargo check --workspace           # type-check only: the fastest way to see erro
 - Build output goes in `target/`. It's ignored by git and safe to delete
   (`cargo clean`).
 - The game reads content from `data/`. To point it somewhere else, set
-  `NIGHTHAWK_DATA=/path/to/data`.
+  `NIGHTHAWK_DATA=/path/to/data`. How the terminal game draws each thing
+  and which key does each action are in `data/tui/` (its tile set and
+  keys), which the sim never sees; `data/README.md` describes both.
 - Saves go to `~/.local/share/nighthawk/save.json` (Linux) or
   `~/Library/Application Support/nighthawk/save.json` (macOS). To keep test
   runs away from your real save, set `NIGHTHAWK_SAVE_DIR=/tmp/nh-saves`.
@@ -116,7 +118,9 @@ cargo check --workspace           # type-check only: the fastest way to see erro
 `nighthawk-ship` loads a map, a save or a ship database into SQLite in
 memory, straight from the game's own data in memory, so you can ask it
 anything in SQL. Its tables are listed by `tables` and described in
-`crates/nighthawk-ship/src/schema.sql`.
+`crates/nighthawk-ship/src/schema.sql`. `draw` takes its glyphs from the
+terminal game's tile set (`data/tui/tiles.json`, the `kind_glyphs`
+table).
 
 ```sh
 cargo run -q -p nighthawk-ship -- find data/maps/nighthawk.json laser_cutter
@@ -152,7 +156,9 @@ Where tests live:
   file in `data/maps/`, so a broken map fails `cargo test`. `schemas.rs`
   checks the JSON Schemas in `data/schema/` match the content types
   (regenerate them with `NIGHTHAWK_WRITE_SCHEMAS=1 cargo test -p
-  nighthawk-sim --test schemas`), `reachable.rs` proves every craft can be made
+  nighthawk-sim --test schemas`; the tile set's and keys' schemas in
+  `data/tui/schema/` with `NIGHTHAWK_WRITE_SCHEMAS=1 cargo test -p
+  nighthawk-tui schemas`), `reachable.rs` proves every craft can be made
   on the ship from a fresh start (M2's exit test), and `new_content.rs`
   adds riveting as pure content and plays it, proving new content needs no Rust (D48).
 - **Screen tests** draw the UI into ratatui's `TestBackend`, a fake

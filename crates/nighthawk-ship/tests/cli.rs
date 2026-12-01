@@ -212,3 +212,25 @@ fn only_a_save_says_it_is_one() {
     assert!(!files::is_save("not json"));
     assert!(!files::is_save("{}"));
 }
+
+#[test]
+fn draw_takes_its_glyphs_from_the_tile_set_and_without_one_draws_question_marks() {
+    let file = map("aft_ring");
+    let query = "SELECT glyph FROM kind_glyphs WHERE kind = 'structure' AND id = 'bulkhead'";
+    assert_eq!(ok(&["sql", &file, query]), "glyph\n#\n(1 rows)\n");
+    // The same content in a folder of its own, with no tui/tiles.json.
+    let dir = tempfile::tempdir().unwrap();
+    for folder in nighthawk_sim::CONTENT_FOLDERS {
+        let to = dir.path().join(folder);
+        fs::create_dir(&to).unwrap();
+        for entry in fs::read_dir(files::default_data_dir().join(folder)).unwrap() {
+            let from = entry.unwrap().path();
+            fs::copy(&from, to.join(from.file_name().unwrap())).unwrap();
+        }
+    }
+    let data = dir.path().display().to_string();
+    let drawn = ok(&["--data", &data, "draw", &file, "0"]);
+    let first = drawn.lines().next().unwrap();
+    assert!(first.chars().all(|c| c == '?'), "{first}");
+    assert!(drawn.contains('@'), "the player needs no tile set");
+}

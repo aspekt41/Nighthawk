@@ -5,14 +5,12 @@
       "id": "bulkhead",
       "name": "bulkhead",
       "description": "A structural wall between compartments, airtight when whole.",
-      "glyph": "#",
       "material": "steel"
     },
     {
       "id": "partition_wall",
       "name": "partition wall",
       "description": "Metal plates bolted over a frame of pipe. Not as strong as a bulkhead, but it holds air, and a wrench can take it down again.",
-      "glyph": "#",
       "material": "steel"
     }
   ]

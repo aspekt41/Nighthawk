@@ -22,6 +22,7 @@ use crate::keys::{
     ListAction, TitleAction,
 };
 use crate::saves::SaveSlot;
+use crate::skin::Skin;
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
 use crate::ui::{self, BlackoutOption, Cursor, CursorMode, InvEntry, InventoryMode, Overlay};
@@ -65,6 +66,9 @@ pub struct App {
     slot: Option<SaveSlot>,
     /// The map every new game starts on, loaded once at startup.
     start_map: LoadedMap,
+    /// How things look and which keys do the actions (`data/tui/`),
+    /// loaded with the map.
+    pub skin: Skin,
     /// Picks the seed for a new game. In the real game it reads the clock;
     /// tests pass a function that returns a fixed number.
     new_seed: fn() -> u64,
@@ -120,10 +124,12 @@ pub struct App {
 }
 
 impl App {
-    /// The app as it opens. With `seed` (from `--seed`), it goes straight
-    /// into a new game on that seed; otherwise it shows the title menu.
+    /// The app as it opens, drawing with `skin`. With `seed` (from
+    /// `--seed`), it goes straight into a new game on that seed; otherwise
+    /// it shows the title menu.
     pub fn new(
         start_map: LoadedMap,
+        skin: Skin,
         slot: Option<SaveSlot>,
         seed: Option<u64>,
         new_seed: fn() -> u64,
@@ -134,6 +140,7 @@ impl App {
             quit: false,
             slot,
             start_map,
+            skin,
             new_seed,
             asking_direction: None,
             overlay: None,
@@ -172,7 +179,7 @@ impl App {
                 }
             }
             Screen::Playing(_) => {
-                if let Some(action) = keys::game_action(key, self.actions()) {
+                if let Some(action) = keys::game_action(key, self.actions(), &self.skin.keys) {
                     self.on_game(action);
                 }
             }
@@ -299,7 +306,7 @@ impl App {
             Screen::Editing(_) => None,
             Screen::Title(_) => return,
         };
-        let last = help::last_scroll(world, help);
+        let last = help::last_scroll(world, &self.skin.keys, help);
         let tab = |tab| {
             Some(HelpView {
                 tab,
@@ -459,7 +466,7 @@ impl App {
         if self.cursor.is_none() {
             return false;
         }
-        if let Some(action) = keys::cursor_action(key, self.actions()) {
+        if let Some(action) = keys::cursor_action(key, self.actions(), &self.skin.keys) {
             self.on_cursor(action);
         }
         true
@@ -1196,6 +1203,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(
             load_start_map(None).unwrap(),
+            crate::skin::Skin::shipped().clone(),
             Some(SaveSlot::in_dir(dir.path())),
             seed,
             fixed_seed,
@@ -1374,6 +1382,7 @@ mod tests {
         let slot = SaveSlot::in_dir(&blocker);
         let mut app = App::new(
             load_start_map(None).unwrap(),
+            crate::skin::Skin::shipped().clone(),
             Some(slot),
             Some(7),
             fixed_seed,
@@ -1424,7 +1433,13 @@ mod tests {
 
     #[test]
     fn without_a_save_folder_you_can_still_play_and_leave() {
-        let mut app = App::new(load_start_map(None).unwrap(), None, None, fixed_seed);
+        let mut app = App::new(
+            load_start_map(None).unwrap(),
+            crate::skin::Skin::shipped().clone(),
+            None,
+            None,
+            fixed_seed,
+        );
         assert!(!menu(&app).can_continue());
         app.on_title(TitleAction::Choose);
         assert!(app.log.iter().any(|l| l.contains("won't be saved")));
@@ -1438,7 +1453,13 @@ mod tests {
     fn continue_without_a_save_folder_explains() {
         // Can't normally be reached (Continue is greyed out), but `choose`
         // must still handle it.
-        let mut app = App::new(load_start_map(None).unwrap(), None, None, fixed_seed);
+        let mut app = App::new(
+            load_start_map(None).unwrap(),
+            crate::skin::Skin::shipped().clone(),
+            None,
+            None,
+            fixed_seed,
+        );
         app.choose(MenuItem::Continue);
         assert_eq!(
             menu(&app).message(),
@@ -1648,7 +1669,13 @@ mod tests {
         let content = crate::content::load_content(&data).unwrap();
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            Some(SaveSlot::in_dir(dir.path())),
+            Some(1),
+            fixed_seed,
+        );
         app.crafting = Some(0);
         for _ in 0..50 {
             app.apply(Command::Wait);
@@ -1668,7 +1695,13 @@ mod tests {
         let content = crate::content::load_content(&data).unwrap();
         let map = nighthawk_sim::parse_map(json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            Some(SaveSlot::in_dir(dir.path())),
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "ij"); // the inventory, on the suit's line
         press_all(&mut app, "u");
         assert_eq!(
@@ -2191,7 +2224,13 @@ mod tests {
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let slot = Some(SaveSlot::in_dir(dir.path()));
-        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            slot,
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "eg"); // pick up the scraps at your feet
         assert_eq!(world(&app).carried().len(), 2);
         (app, dir)
@@ -2283,7 +2322,13 @@ mod tests {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let content = crate::content::load_content(&data).unwrap();
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
-        let mut app = App::new(map, None, Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            None,
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "W");
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(last_log(&app), "You have nothing to put on or take off.");
@@ -2329,7 +2374,13 @@ mod tests {
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let slot = Some(SaveSlot::in_dir(dir.path()));
-        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            slot,
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "eg");
         (app, dir)
     }
@@ -2483,7 +2534,7 @@ mod tests {
         app.handle_key(key(KeyCode::BackTab));
         let keys = app.help.unwrap();
         assert_eq!(keys.tab, HelpTab::Keys);
-        let last = help::last_scroll(Some(world(&app)), keys);
+        let last = help::last_scroll(Some(world(&app)), &app.skin.keys, keys);
         for _ in 0..last + 5 {
             press_all(&mut app, "j");
         }

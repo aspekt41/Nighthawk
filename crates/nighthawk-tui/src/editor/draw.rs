@@ -13,8 +13,9 @@
 //! ```
 //!
 //! The palette and the help take the map's place while they're open.
-//! Glyphs and colours are the game's own (shared helpers in `ui.rs`), so
-//! the editor shows a ship as a player would see it in full light.
+//! Glyphs and colours are the game's own (the same tile set, through
+//! shared helpers in `ui.rs`), so the editor shows a ship as a player
+//! would see it in full light.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,6 +29,7 @@ use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 
 use super::{Asking, Editor, Mode, Picker, palette};
 use crate::help::{self, HelpView};
+use crate::skin::{Skin, TileSet};
 use crate::ui;
 
 /// The side panel's width: a little wider than the game's sidebar, for
@@ -36,8 +38,9 @@ const PANEL_WIDTH: u16 = 28;
 /// The bottom bar: a message line and a line of keys, inside a border.
 const BAR_HEIGHT: u16 = 4;
 
-/// Draws the editor, with the help over the map while it's open.
-pub fn render(editor: &Editor, help: Option<HelpView>, frame: &mut Frame) {
+/// Draws the editor in `skin`'s tile set, with the help over the map
+/// while it's open.
+pub fn render(editor: &Editor, skin: &Skin, help: Option<HelpView>, frame: &mut Frame) {
     let [top, bar] =
         Layout::vertical([Constraint::Min(5), Constraint::Length(BAR_HEIGHT)]).areas(frame.area());
     let [map_area, side] =
@@ -46,17 +49,18 @@ pub fn render(editor: &Editor, help: Option<HelpView>, frame: &mut Frame) {
     let block = Block::bordered().title(title);
     let inner = block.inner(map_area);
     match (&editor.mode, help) {
-        (_, Some(help)) => help::render_help(None, help, map_area, frame),
+        (_, Some(help)) => help::render_help(None, &skin.keys, help, map_area, frame),
         (Mode::Picking(picker), None) => {
             let content = &editor.map.content;
-            frame.render_widget(picker_panel(content, picker, map_area.height), map_area);
+            let picker = picker_panel(content, &skin.tiles, picker, map_area.height);
+            frame.render_widget(picker, map_area);
         }
         _ => {
             frame.render_widget(block, map_area);
-            frame.render_widget(DeckView::new(editor), inner);
+            frame.render_widget(DeckView::new(editor, &skin.tiles), inner);
         }
     }
-    let panel = Paragraph::new(panel_lines(editor))
+    let panel = Paragraph::new(panel_lines(editor, &skin.tiles))
         .wrap(Wrap { trim: false })
         .block(Block::bordered().title(format!(" At {}, {} ", editor.cursor.x, editor.cursor.y)));
     frame.render_widget(panel, side);
@@ -77,6 +81,7 @@ pub(super) fn origin(cursor: i32, size: i32, shown: i32) -> i32 {
 /// cell per tile, like the game's own map view.
 struct DeckView<'a> {
     editor: &'a Editor,
+    tiles: &'a TileSet,
     /// What's worked out once for the whole view rather than per cell:
     /// the top item on each tile, the furniture covering each tile, and
     /// the tiles the find matches.
@@ -86,7 +91,7 @@ struct DeckView<'a> {
 }
 
 impl<'a> DeckView<'a> {
-    fn new(editor: &'a Editor) -> Self {
+    fn new(editor: &'a Editor, tiles: &'a TileSet) -> Self {
         let map = &editor.map;
         let mut items = HashMap::new();
         for f in &map.floor_items {
@@ -100,6 +105,7 @@ impl<'a> DeckView<'a> {
         });
         DeckView {
             editor,
+            tiles,
             items,
             furniture: furniture.collect(),
             found: editor.matches.iter().copied().collect(),
@@ -128,6 +134,7 @@ impl<'a> DeckView<'a> {
     fn look(&self, pos: Pos, tile: Tile) -> (String, Style) {
         let map = &self.editor.map;
         let content = &map.content;
+        let tiles = self.tiles;
         if pos == map.player_start {
             let style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
             return ("@".into(), style);
@@ -137,23 +144,27 @@ impl<'a> DeckView<'a> {
             let style = Style::new()
                 .fg(Color::LightGreen)
                 .add_modifier(Modifier::BOLD);
-            return (cable.glyph.to_string(), style);
+            return (tiles.cable(&cable.id).to_string(), style);
         }
         if let Some(item) = self.items.get(&pos) {
-            return ui::item_look(content.item_types(), content.materials(), item);
+            return ui::item_look(tiles, content.item_types(), content.materials(), item);
         }
         let materials = content.materials();
         if let Some(piece) = self.furniture.get(&pos) {
             let kind = content.furniture().get(usize::from(piece.kind));
-            return ui::furniture_look(kind, materials.get(usize::from(piece.material)));
+            let made_of = materials.get(usize::from(piece.material));
+            return ui::furniture_look(tiles, kind, made_of);
         }
         let structure = map.map.structure_index(pos);
         let structure = structure.and_then(|n| content.structures().get(usize::from(n)));
         let material = map.map.material_index(pos);
         let material = material.and_then(|n| materials.get(usize::from(n)));
-        let own = structure.and_then(|s| s.colour);
-        let glyph = structure.map_or('?', |s| s.glyph);
-        (glyph.to_string(), ui::structure_style(tile, own, material))
+        let look = structure.map_or(crate::skin::Tile::UNKNOWN, |s| tiles.structure(&s.id));
+        let shade = material.and_then(|m| tiles.material(&m.id));
+        (
+            look.glyph.to_string(),
+            ui::structure_style(tile, look.colour, shade),
+        )
     }
 }
 
@@ -236,7 +247,7 @@ pub(super) fn tile_lines(map: &LoadedMap, at: Pos) -> Vec<String> {
 
 /// The side panel: the tile under the cursor, then the editor's own
 /// state (what's picked, the pen, what's found, unsaved changes).
-fn panel_lines(editor: &Editor) -> Vec<Line<'static>> {
+fn panel_lines(editor: &Editor, tiles: &TileSet) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::DarkGray);
     let mut lines: Vec<Line> = tile_lines(&editor.map, editor.cursor)
         .into_iter()
@@ -244,7 +255,7 @@ fn panel_lines(editor: &Editor) -> Vec<Line<'static>> {
         .collect();
     lines.push(Line::raw(""));
     let brush = editor.brush.map_or("nothing (p)".into(), |b| {
-        palette::line(&editor.map.content, b)
+        palette::line(&editor.map.content, tiles, b)
     });
     lines.push(Line::styled(format!("Brush: {brush}"), dim));
     let mut flags = Vec::new();
@@ -267,7 +278,12 @@ fn panel_lines(editor: &Editor) -> Vec<Line<'static>> {
 
 /// The palette, in the map's place: the filter typed so far, then as
 /// many of the matching brushes as fit, the highlighted one reversed.
-fn picker_panel(content: &Content, picker: &Picker, height: u16) -> Paragraph<'static> {
+fn picker_panel(
+    content: &Content,
+    tiles: &TileSet,
+    picker: &Picker,
+    height: u16,
+) -> Paragraph<'static> {
     let shown = palette::filtered(content, &picker.filter);
     // Two lines for the border, two for the filter and a gap.
     let rows = usize::from(height.saturating_sub(4)).max(1);
@@ -282,7 +298,7 @@ fn picker_panel(content: &Content, picker: &Picker, height: u16) -> Paragraph<'s
             true => Style::new().add_modifier(Modifier::REVERSED),
             false => Style::new(),
         };
-        Line::styled(palette::line(content, brush), style)
+        Line::styled(palette::line(content, tiles, brush), style)
     }));
     if shown.is_empty() {
         lines.push(Line::styled(

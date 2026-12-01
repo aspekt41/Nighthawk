@@ -8,6 +8,7 @@
 use nighthawk_sim::{Action, Command, Dir, PowerAct, Vertical};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::skin::ActionKeys;
 use crate::title::MenuItem;
 use crate::ui::Overlay;
 
@@ -267,22 +268,25 @@ pub enum CursorAction {
     DoFirst,
 }
 
-/// The number of the action in `actions` whose key is `code`, if any.
-fn action_for(code: KeyCode, actions: &[Action]) -> Option<u16> {
-    (0..)
-        .zip(actions)
-        .find(|(_, action)| code == KeyCode::Char(action.key))
-        .map(|(number, _)| number)
+/// The number of the action in `actions` whose key (in `keys`) is
+/// `code`, if any.
+fn action_for(code: KeyCode, actions: &[Action], keys: &ActionKeys) -> Option<u16> {
+    match code {
+        KeyCode::Char(c) => keys.action_for(c, actions),
+        _ => None,
+    }
 }
 
-/// Checks the actions' keys (from `data/actions/`) can't be confused with
-/// the game's own: none may be a movement key or one that puts the cursor
-/// away, and a shortcut action's key, which also works while playing, may
-/// not be one of the other keys used then. Two actions sharing a key is
-/// already a content error.
-pub fn check_action_keys(actions: &[Action]) -> Result<(), String> {
+/// Checks the actions' keys (from `data/tui/keys.json`) can't be confused
+/// with the game's own: none may be a movement key or one that puts the
+/// cursor away, and a shortcut action's key, which also works while
+/// playing, may not be one of the other keys used then. (Two actions
+/// sharing a key is checked as the keys are read.)
+pub fn check_action_keys(actions: &[Action], keys: &ActionKeys) -> Result<(), String> {
     for action in actions {
-        let key = action.key;
+        let Some(key) = keys.key(&action.id) else {
+            continue;
+        };
         let code = KeyCode::Char(key);
         let taken = if KEYMAP.iter().any(|&(bound, _)| bound == code) {
             Some("a movement key")
@@ -512,9 +516,9 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
 ];
 
 /// The action for a key pressed while playing, if any: the game's own
-/// keys, then a shortcut action's key (from `actions`), then moving.
-/// Ctrl-C saves and exits.
-pub fn game_action(key: KeyEvent, actions: &[Action]) -> Option<GameAction> {
+/// keys, then a shortcut action's key (one of `actions`, its key in
+/// `keys`), then moving. Ctrl-C saves and exits.
+pub fn game_action(key: KeyEvent, actions: &[Action], keys: &ActionKeys) -> Option<GameAction> {
     if !is_press(key) {
         return None;
     }
@@ -526,7 +530,7 @@ pub fn game_action(key: KeyEvent, actions: &[Action]) -> Option<GameAction> {
         .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
         .map(|&(_, action, _)| action);
     let shortcut = || {
-        action_for(key.code, actions)
+        action_for(key.code, actions, keys)
             .filter(|&n| actions[usize::from(n)].shortcut)
             .map(GameAction::BeginShortcut)
     };
@@ -599,10 +603,10 @@ pub fn help_action(key: KeyEvent) -> Option<HelpAction> {
 }
 
 /// The action for a key pressed while the cursor is up: a movement key
-/// moves it; Esc, `V`, `e` or `q` put it away; an action's key (from
-/// `actions`) or Enter chooses. Other keys do nothing, so a stray key
-/// can't spend time.
-pub fn cursor_action(key: KeyEvent, actions: &[Action]) -> Option<CursorAction> {
+/// moves it; Esc, `V`, `e` or `q` put it away; an action's key (one of
+/// `actions`, its key in `keys`) or Enter chooses. Other keys do nothing,
+/// so a stray key can't spend time.
+pub fn cursor_action(key: KeyEvent, actions: &[Action], keys: &ActionKeys) -> Option<CursorAction> {
     if !is_press(key) {
         return None;
     }
@@ -610,7 +614,7 @@ pub fn cursor_action(key: KeyEvent, actions: &[Action]) -> Option<CursorAction> 
         KeyCode::Esc => Some(CursorAction::Stop),
         KeyCode::Char(c) if CURSOR_STOP_KEYS.contains(&c) => Some(CursorAction::Stop),
         KeyCode::Enter => Some(CursorAction::DoFirst),
-        code => action_for(code, actions)
+        code => action_for(code, actions, keys)
             .map(CursorAction::Do)
             .or_else(|| direction(key).map(CursorAction::Move)),
     }
@@ -668,12 +672,17 @@ mod tests {
         map.content.action_index(id).unwrap()
     }
 
+    /// The shipped action keys, from `data/tui/keys.json`.
+    fn shipped_keys() -> &'static ActionKeys {
+        &crate::skin::Skin::shipped().keys
+    }
+
     fn game(key: KeyEvent) -> Option<GameAction> {
-        game_action(key, &actions())
+        game_action(key, &actions(), shipped_keys())
     }
 
     fn cursor(key: KeyEvent) -> Option<CursorAction> {
-        cursor_action(key, &actions())
+        cursor_action(key, &actions(), shipped_keys())
     }
 
     fn command_for(code: KeyCode) -> Option<Command> {
@@ -808,28 +817,30 @@ mod tests {
             Some(CursorAction::Do(number("cut")))
         );
         assert_eq!(cursor(press(KeyCode::Enter)), Some(CursorAction::DoFirst));
+        assert_eq!(cursor(press(KeyCode::F(1))), None, "not a character");
     }
 
     #[test]
     fn the_shipped_action_keys_are_the_agreed_ones_and_clash_with_nothing() {
         let actions = actions();
-        let keys: Vec<char> = actions.iter().map(|a| a.key).collect();
+        let keys: Vec<char> = actions.iter().map(|a| shipped_keys().shown(a)).collect();
         assert_eq!(
             keys,
             vec![
                 'o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w', 'f', 'm', 'M'
             ]
         );
-        assert_eq!(check_action_keys(&actions), Ok(()));
+        assert_eq!(check_action_keys(&actions, shipped_keys()), Ok(()));
     }
 
     #[test]
     fn action_keys_may_not_be_movement_cursor_or_playing_keys() {
         let with_key = |key: char, shortcut: bool| {
             let mut actions = actions();
-            actions[2].key = key;
+            let mut keys = shipped_keys().clone();
+            keys.set(&actions[2].id, key);
             actions[2].shortcut = shortcut;
-            check_action_keys(&actions)
+            check_action_keys(&actions, &keys)
         };
         assert_eq!(
             with_key('h', false),
@@ -847,6 +858,17 @@ mod tests {
                 .contains("already used while playing")
         );
         assert!(with_key('?', false).unwrap_err().contains("the help key"));
+    }
+
+    #[test]
+    fn an_action_with_no_key_is_left_out_of_the_check() {
+        // A saved game's content can have an action the keys don't know.
+        let keys = ActionKeys::default();
+        assert_eq!(check_action_keys(&actions(), &keys), Ok(()));
+        assert_eq!(
+            cursor_action(press(KeyCode::Char('x')), &actions(), &keys),
+            None
+        );
     }
 
     #[test]

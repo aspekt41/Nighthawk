@@ -5142,7 +5142,7 @@ mod tests {
         let scrap = Item::new(2, 0, carrying.item_types());
         carrying.worn[0].pockets[0].push(scrap);
         let mut retyped = world_with_items();
-        retyped.content.item_types.list_mut()[2].glyph = '%';
+        retyped.content.item_types.list_mut()[2].name.push('!');
         for other in [moved, carrying, retyped] {
             assert_ne!(base, other.state_hash());
         }

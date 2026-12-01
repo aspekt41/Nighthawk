@@ -93,6 +93,16 @@ M3.1 session, D75). Read this before your first edit.
   Dark tiles in view wake a sleeper too, by unease (D88): a sleep test
   room must be lit end to end, and wall lamps leave a shadow along their
   own wall, so light it from both sides. Set `world.unease` directly.
+- **Content has no looks or keys (D94).** Glyphs, colours and action
+  keys are the TUI's, in `data/tui/tiles.json` and `data/tui/keys.json`
+  (`crates/nighthawk-tui/src/skin.rs` and `skin/`), keyed by content id;
+  the sim never sees them. A new structure, piece of furniture, item,
+  cable or material needs a tile there, and a new action a key, or the
+  game won't start (the error names the id). Code that draws takes the
+  `Skin` (`App::skin`) or its `TileSet`, and looks things up by id
+  (`tiles.structure(&s.id).glyph`); tests use `Skin::shipped()`. Test
+  content made in a TUI test that isn't in the shipped tile set draws
+  as `?`.
 - **Edit JSON data as text.** Loading a data file and writing it back with
   Python's `json` module reformats the whole file (every short array
   spread over lines). Insert the new entry with an exact string
@@ -201,7 +211,7 @@ rather than accepting a skipped step.
    new number for each new system; never renumber or reuse one; never use
    `rand`'s helpers, `rand::rng()` or the clock. New state goes into
    `World::state_hash`; a new field on a content type goes into that
-   type's `hash_into`. Fixed lists that are hashed (`Effect`, `Colour`,
+   type's `hash_into`. Fixed lists that are hashed (`Effect`,
    `Vertical`) give each entry a never-reused `hash_id`; add new ones at
    the end.
    New state must also survive save/load (D23): it lives in `World`, so it's

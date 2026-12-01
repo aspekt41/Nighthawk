@@ -5,17 +5,13 @@
       "id": "emergency_generator_blown",
       "name": "emergency generator",
       "description": "The emergency generator's service panel. It's cold and silent, and a red fault lamp burns over the main fuse holder: the fuse has blown. Repair it with a new fuse and a screwdriver to restart it.",
-      "glyph": "G",
-      "material": "steel",
-      "colour": "red"
+      "material": "steel"
     },
     {
       "id": "emergency_generator",
       "name": "emergency generator",
       "description": "The emergency generator's service panel, its status lamp green. Behind it the generator hums steadily, feeding the emergency circuit.",
-      "glyph": "G",
       "material": "steel",
-      "colour": "green",
       "supplies_w": 400
     },
     {
@@ -23,9 +19,7 @@
       "name": "emergency light",
       "description": "An emergency lamp wired to the generator, glowing a steady white.",
       "unpowered_description": "An emergency lamp wired to the generator. It's dark: no power reaches it. The power overlay (P) shows where its cable runs.",
-      "glyph": "¤",
       "material": "steel",
-      "colour": "yellow",
       "light": 8,
       "draws_w": 15
     },
@@ -34,9 +28,7 @@
       "name": "power readout",
       "description": "The bay's power readout: EMERGENCY CIRCUIT LIVE. GENERATOR RUNNING.",
       "unpowered_description": "The bay's power readout, on its backup cell: EMERGENCY CIRCUIT DEAD. GENERATOR TRIPPED: MAIN FUSE BLOWN. Spare fuse in the emergency locker by the airlock. Fitting it takes a screwdriver (gear locker).",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 5,
       "priority": 9
     }

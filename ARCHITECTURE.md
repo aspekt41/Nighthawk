@@ -38,7 +38,7 @@ thing: no Rust outside tests may name an id like `"door"`
 | Folder | Module | What it is |
 |---|---|---|
 | `qualities/` | `quality.rs` | Tool qualities (LASER, SCREW, WRENCH…) and their levels |
-| `actions/` | `action.rs` | Verbs in the interact menu (open, cut, repair, pick up…): key, reach, time, effect |
+| `actions/` | `action.rs` | Verbs in the interact menu (open, cut, repair, pick up…): reach, time, effect |
 | `materials/` | `material.rs` | What things are made of, with real properties, tags (`metal`) and what works them |
 | `structures/` | `structure.rs` | What a tile *is* (bulkhead, door, hull breach), as a few physical properties |
 | `furniture/` | `furniture.rs` | Things standing on the floor, maybe several tiles across: lockers, chambers, a workbench |
@@ -49,6 +49,11 @@ thing: no Rust outside tests may name an id like `"door"`
 | `constructions/` | `construction.rs` | What you can build on a tile (the `B` screen) |
 | `wear/` | `wear.rs` | What wears out while it runs, how fast, and the tools and parts that keep it going (D89) |
 | `maps/` | `map_file.rs` (+ `map_file/wiring.rs`) | The ships: decks of rows, a legend (and each deck's own additions), items and furniture placed, and the wiring drawn over them. `aft_ring` starts a new game; `nighthawk` is the big ship, chosen with `--ship` (D91) |
+
+Content says what a thing *is*, never how it looks or which key does it:
+no glyphs, colours or keys (D94). Content ids are the names the sim and
+the front-end share; the terminal front-end's tile set and action keys are
+its own data, in `data/tui/` (see [The terminal front-end](#the-terminal-front-end)).
 
 `content.rs` loads them all, in the order of `CONTENT_FOLDERS` (a kind may
 refer only to kinds before it), into one `Content`. Each module has the
@@ -190,9 +195,10 @@ same.
 | Module | What it does |
 |---|---|
 | `main.rs` | Finds `data/`, loads content and the start map, opens the save slot, runs the draw-and-read-a-key loop |
-| `content.rs` | Finds the data folder (`$NIGHTHAWK_DATA`, `./data`, the build-time path) and reads each content folder |
+| `content.rs` | Finds the data folder (`$NIGHTHAWK_DATA`, `./data`, the build-time path) and reads each content folder, then the tile set and keys in `data/tui/` |
+| `skin.rs`, `skin/` | The front-end's own data, which the sim never sees: the tile set (`data/tui/tiles.json`, `skin/tiles.rs`: each structure, furniture, item and cable's glyph and colour, and each material's colour, by content id) and the action keys (`data/tui/keys.json`, `skin/action_keys.rs`). Both are checked against the content at startup (every id has an entry, none is unknown, glyphs are one character, keys are unique and clash with no game key), and an `App` holds them as its `skin`, which drawing and key handling take |
 | `saves.rs` | The save file on disk (`$NIGHTHAWK_SAVE_DIR`, or the platform's data folder) |
-| `keys.rs` | Keys to actions: plain lookup tables (`KEYMAP`, `GAME_KEYS`, `INVENTORY_KEYS`) that also describe each key for the help |
+| `keys.rs` | Keys to actions: plain lookup tables (`KEYMAP`, `GAME_KEYS`, `INVENTORY_KEYS`) that also describe each key for the help; an action's key comes from the skin's `ActionKeys`, checked against these by `check_action_keys` |
 | `app.rs` | `App`: which screen is open and what's highlighted (`inventory`, `crafting`, `building`, `wearing` are each an `Option<usize>`), the log, and what each action does. It sends `Command`s to the world |
 | `ui.rs` | Drawing: the map with overlays, the sidebar, the log, and each screen that takes the map's place. A `View` struct carries what's open |
 | `text.rs` | Every word the player reads: log lines for events, and the reasons for `Blocked` |

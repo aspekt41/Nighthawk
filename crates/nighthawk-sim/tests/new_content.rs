@@ -25,11 +25,11 @@ fn riveting(folder: &str) -> Option<&'static str> {
         }
         "items" => {
             r#"{ "items": [ { "id": "rivet_gun", "name": "rivet gun",
-                 "description": "A pneumatic rivet gun.", "glyph": "!", "material": "steel",
+                 "description": "A pneumatic rivet gun.", "material": "steel",
                  "volume_ml": 300, "solid_percent": 50, "qualities": { "RIVET": 1 } } ] }"#
         }
         "actions" => {
-            r#"{ "actions": [ { "id": "rivet", "name": "Rivet", "key": "z", "reach": 1,
+            r#"{ "actions": [ { "id": "rivet", "name": "Rivet", "reach": 1,
                  "clear_of_items": true, "done": "You rivet the {was} shut." } ] }"#
         }
         "recipes" => {

@@ -558,23 +558,23 @@ mod tests {
             (
                 "materials",
                 r#"{ "materials": [ { "id": "steel", "name": "Steel", "description": "S.",
-                     "colour": "grey", "density": 7850, "specific_heat": 490,
+                     "density": 7850, "specific_heat": 490,
                      "thermal_conductivity": 45000, "hardness": 150 } ] }"#,
             ),
             (
                 "structures",
                 r#"{ "structures": [ { "id": "deck", "name": "deck", "description": "D.",
-                     "glyph": ".", "walkable": true, "material": "steel" } ] }"#,
+                     "walkable": true, "material": "steel" } ] }"#,
             ),
             (
                 "furniture",
                 r#"{ "furniture": [ { "id": "crate", "name": "crate", "description": "C.",
-                     "glyph": "&", "material": "steel" } ] }"#,
+                     "material": "steel" } ] }"#,
             ),
             (
                 "items",
                 r#"{ "items": [ { "id": "bolt", "name": "bolt", "description": "B.",
-                     "glyph": "*", "material": "steel", "volume_ml": 1, "solid_percent": 100 } ] }"#,
+                     "material": "steel", "volume_ml": 1, "solid_percent": 100 } ] }"#,
             ),
             ("cables", r#"{ "cables": [] }"#),
             ("recipes", r#"{ "recipes": [] }"#),

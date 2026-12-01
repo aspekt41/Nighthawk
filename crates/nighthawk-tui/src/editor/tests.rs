@@ -142,7 +142,11 @@ fn editor_keys_are_letters_first_then_jumps_then_moves() {
 
 #[test]
 fn the_help_lists_every_editor_key() {
-    let lines = key_lines(None, HelpContext::Editing);
+    let lines = key_lines(
+        None,
+        &crate::skin::Skin::shipped().keys,
+        HelpContext::Editing,
+    );
     for &(c, _, what) in EDITOR_KEYS {
         let shown = if c == ' ' {
             "Space".into()
@@ -154,7 +158,11 @@ fn the_help_lists_every_editor_key() {
     assert!(lines.iter().any(|(k, _)| k == "HJKL"));
     assert!(lines.iter().any(|(k, _)| k == "?"));
     // Every list screen still lists its own keys.
-    let building = key_lines(None, HelpContext::Building);
+    let building = key_lines(
+        None,
+        &crate::skin::Skin::shipped().keys,
+        HelpContext::Building,
+    );
     assert!(building.contains(&("Esc B q".into(), "close".into())));
 }
 
@@ -636,7 +644,7 @@ fn draw(render: impl FnOnce(&mut ratatui::Frame)) -> (String, ratatui::buffer::B
 }
 
 fn screen(editor: &Editor) -> (String, ratatui::buffer::Buffer) {
-    draw(|frame| render(editor, None, frame))
+    draw(|frame| render(editor, crate::skin::Skin::shipped(), None, frame))
 }
 
 #[test]
@@ -783,7 +791,13 @@ fn app_with_ship() -> (App, tempfile::TempDir) {
     let copy = dir.path().join("ship.json");
     fs::copy(start_file(), &copy).unwrap();
     let map = crate::content::load_start_map(None).unwrap();
-    let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), None, || 7);
+    let mut app = App::new(
+        map,
+        crate::skin::Skin::shipped().clone(),
+        Some(SaveSlot::in_dir(dir.path())),
+        None,
+        || 7,
+    );
     app.ship_file = Some(copy);
     (app, dir)
 }

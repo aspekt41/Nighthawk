@@ -4,9 +4,7 @@
     {
       "id": "strip_light",
       "name": "strip light",
-      "glyph": "¤",
       "material": "steel",
-      "colour": "white",
       "light": 6,
       "draws_w": 10,
       "description": "A ceiling strip light in a wire cage, throwing a flat white light along the passage.",
@@ -15,52 +13,40 @@
     {
       "id": "junction_box",
       "name": "junction box",
-      "glyph": "▪",
       "material": "steel",
-      "colour": "yellow",
       "description": "A grey junction box let into the bulkhead, its cover held by four screws. Inside are terminal blocks and a row of spare fuses in clips."
     },
     {
       "id": "pipe_wall",
       "name": "pipe gallery",
-      "glyph": "║",
       "material": "steel",
-      "colour": "grey",
       "description": "A wall of pipes, ducts and cable trays packed between frames, airtight behind a skin of plate. A wrench would take the runs apart for pipe."
     },
     {
       "id": "floor_grating",
       "name": "deck grating",
-      "glyph": "·",
       "material": "steel",
-      "colour": "dark_grey",
       "walkable": true,
       "description": "Open steel grating over a trench of pipe runs. Your boots ring on it."
     },
     {
       "id": "carpet",
       "name": "carpeted deck",
-      "glyph": ".",
       "material": "polyester",
-      "colour": "red",
       "walkable": true,
       "description": "Hard-wearing carpet tiles over the deck plates, worn to the weave along the middle."
     },
     {
       "id": "observation_window",
       "name": "observation window",
-      "glyph": "□",
       "material": "glass",
-      "colour": "cyan",
       "see_through": true,
       "description": "A thick pane of laminated glass in a steel frame, airtight. You can see through it but not pass."
     },
     {
       "id": "stasis_terminal",
       "name": "stasis terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "Stasis control: 48 PODS. 47 RELEASED ON SCHEDULE. POD 31 HELD: OCCUPANT VITALS MARGINAL, WAKE DEFERRED. 3,960 DAYS DEFERRED.",
@@ -69,9 +55,7 @@
     {
       "id": "medbay_terminal",
       "name": "medbay terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "The medical bay's terminal: PATIENT LOG. 14 in stasis, 3 under observation. Observation bay quarantined by CMO order. Do not open bay 2.",
@@ -80,9 +64,7 @@
     {
       "id": "crew_terminal",
       "name": "notice terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "The crew deck's notice terminal: ALL HANDS: Water rationing in effect. Hydroponics yield down 60%. Report to stasis on your assigned day. No exceptions.",
@@ -91,9 +73,7 @@
     {
       "id": "maintenance_terminal",
       "name": "maintenance terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "The maintenance board: WORK ORDERS OPEN: 47. Junction 2-C burnt out, isolate before working. Cold-deck heating offline, suits only. Crowbar signed out: never returned.",
@@ -102,9 +82,7 @@
     {
       "id": "hydroponics_terminal",
       "name": "hydroponics terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "The hydroponics controller: GROW CYCLE HALTED. Tray lamps offline. Root rot in beds 3 to 9. Water reclaim frozen. Last operator login 412 days ago.",
@@ -113,9 +91,7 @@
     {
       "id": "engineering_terminal",
       "name": "engineering terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "The engineering status board: REACTOR SCRAMMED. Core cold. Auxiliary generator seized: bearings. Coolant pumps on standby, drawing 1200 W between them. Shut them off before you start the aux.",
@@ -124,9 +100,7 @@
     {
       "id": "bridge_terminal",
       "name": "navigation terminal",
-      "glyph": "≡",
       "material": "steel",
-      "colour": "cyan",
       "draws_w": 15,
       "priority": 8,
       "description": "The bridge's navigation terminal: COURSE HOLDING. Drive offline. Distress beacon transmitting, 9,412 days. No reply logged.",

@@ -27,9 +27,16 @@ chamber), which may cover several tiles.
 **Everything about a thing is here, not in Rust** (decision D43): which
 structures, furniture, materials, items, tool qualities, actions, recipes,
 crafts and constructions exist,
-what they're called, what keys do what, how long things take and what the
+what they're called, how long things take and what the
 log says. The game's code only knows what each *field* means. See [How to
 add things](#how-to-add-things) for worked examples.
+
+The content says what a thing **is**, never how it looks or which key
+does it: a structure is `bulkhead`, not a grey `#`. Each content id is a
+name the simulation and the front-end share. How the terminal game draws
+each thing, and which key does each action, are the terminal game's own
+data, in [`tui/`](#the-terminal-games-tile-set-and-keys-tui) (its tile
+set and keymap). Another front-end would bring its own.
 
 ### Schemas: your editor can check these files
 
@@ -85,9 +92,9 @@ usually following a recipe (below). The menu lists actions in file order.
 ```json
 {
   "actions": [
-    { "id": "cut", "name": "Cut", "key": "x", "reach": 2, "clear_line": true,
+    { "id": "cut", "name": "Cut", "reach": 2, "clear_line": true,
       "tool_from_material": true, "done": "You cut through the {was}." },
-    { "id": "pick_up", "name": "Pick up", "key": "g", "reach": 1, "on_own_tile": true,
+    { "id": "pick_up", "name": "Pick up", "reach": 1, "on_own_tile": true,
       "effect": "pick_up", "seconds": 2 }
   ]
 }
@@ -97,7 +104,6 @@ usually following a recipe (below). The menu lists actions in file order.
 |---|---|
 | `id` | Unique. How recipes and materials name it. |
 | `name` | How the menu shows it ("Cut"). Lower-cased, it's also the verb in messages: "There's nothing to cut there." |
-| `key` | The key that does it in the menu. Unique, and not a movement key (`hjkl yubn`, arrows, numpad, `.`), nor `V`, `e` or `q`, which put the cursor away. |
 | `reach` | How many steps away it works, diagonals counting as one; at least 1. |
 | `clear_line` | Optional. Something solid on the straight line to the tile blocks it (a laser). |
 | `on_own_tile` | Optional. It can be done to the tile you stand on (picking up). Otherwise you're told to step out first. |
@@ -107,7 +113,10 @@ usually following a recipe (below). The menu lists actions in file order.
 | `seconds` | Only for built-in effects: how long it takes (for picking up and taking out, per item). A recipe action takes its time from the recipe, and a `maintain` action from what it maintains. |
 | `done` | Only for recipe actions, and required: the log line when it's done. `{was}` is the structure's name before, `{now}` after: "You cut through the {was}." |
 | `on_bump` | Optional. Walking into a solid tile does this action, if it can be done there (walking into a shut door opens it). |
-| `shortcut` | Optional. Its key also works while playing, followed by a direction (`c` then `l` closes the door to the east). It may not be a key the game already uses while playing (`a t V e i S q Q`). |
+| `shortcut` | Optional. Its key also works while playing, followed by a direction (`c` then `l` closes the door to the east). Its key may not be one the game already uses while playing (`a t V e i S q Q`). |
+
+Which key does each action is up to the front-end: the terminal game's
+are in [`tui/keys.json`](#the-terminal-games-tile-set-and-keys-tui).
 
 Before anything is done the rules are checked in this order, and the first
 that fails is the reason shown: nothing could do it (`tool_from_material`
@@ -124,7 +133,7 @@ Each material has real physical properties, in whole numbers:
   "materials": [
     { "id": "steel", "name": "Steel",
       "description": "Structural steel: deck plating, ladders and bulkheads.",
-      "colour": "grey", "density": 7850, "melting_point": 1450,
+      "density": 7850, "melting_point": 1450,
       "specific_heat": 490, "thermal_conductivity": 45, "hardness": 150,
       "worked_by": { "cut": { "LASER": 2 } } }
   ]
@@ -135,7 +144,6 @@ Each material has real physical properties, in whole numbers:
 |---|---|
 | `id` | How structures and maps refer to it. |
 | `name`, `description` | Shown in look mode (`V`). |
-| `colour` | Walls made of it are drawn in this colour: `white`, `grey`, `dark_grey`, `red`, `yellow`, `green`, `cyan`, `blue`, `magenta`, `light_red`. |
 | `density` | kg/m³ |
 | `melting_point` | °C. Optional: leave it out for something that doesn't melt (cotton chars and burns). |
 | `specific_heat` | J/(kg·K) |
@@ -158,11 +166,10 @@ other change.
   "structures": [
     { "id": "door", "name": "door",
       "description": "A sliding pressure door, shut. It holds air.",
-      "glyph": "+", "material": "aluminium_alloy", "colour": "light_red" },
+      "material": "aluminium_alloy" },
     { "id": "door_open", "name": "open door",
       "description": "A sliding pressure door, open. Air passes through it.",
-      "glyph": "'", "material": "aluminium_alloy", "colour": "light_red",
-      "walkable": true }
+      "material": "aluminium_alloy", "walkable": true }
   ]
 }
 ```
@@ -171,7 +178,6 @@ other change.
 |---|---|
 | `id` | How map legends refer to it. |
 | `name`, `description` | Shown in look mode and in messages ("You bump into the hull plating."). |
-| `glyph` | The one character the map draws it with. |
 
 | `walkable` | Optional. You can walk on it, and air fills it and moves through it (floor, ladders, an open door). Left out, it's solid and airtight (a wall, a shut door). |
 | `leak_cm2` | Optional. A hole to space of this many cm² (a hull crack is 4, a breach 400): the space beside it leaks, faster the bigger the hole. Solid structures only. |
@@ -185,7 +191,6 @@ other change.
 | `priority` | Optional, for a structure that draws power: when its network can't power everything, the lowest priority switches off first (a brown-out). Default 5; the power readout is 9. |
 | `unpowered_description` | Optional, only with `draws_w`. What look mode says about it while it has no power, in place of `description`: a dark lamp, or a readout showing the fault. |
 | `material` | The material it's made of, unless a map legend says otherwise. |
-| `colour` | Optional. Draw it in this colour (same names as materials). Otherwise ladders are cyan, leaks red (bold from 100 cm²), floor dark grey, and solid structures their material's colour. Doors are `light_red`; a damaged door is `red`. |
 
 ## Furniture (`furniture/*.json`)
 
@@ -198,16 +203,14 @@ tile, and it's still one thing: a stasis chamber is two tiles long.
 { "furniture": [
   { "id": "stasis_chamber", "name": "stasis chamber",
     "description": "A coffin-sized pod of steel and scratched glass...",
-    "glyph": "0", "material": "steel", "colour": "cyan", "size": [2, 1] } ] }
+    "material": "steel", "size": [2, 1] } ] }
 ```
 
 | Field | Meaning |
 |---|---|
 | `id` | How map legends refer to it. |
 | `name`, `description` | Shown in look mode and in messages ("You bump into the stasis chamber."). |
-| `glyph` | The character drawn on every tile it covers. |
 | `material` | What it's mostly made of. |
-| `colour` | Optional. Draw it in this colour (same names as materials) instead of its material's. |
 | `size` | Optional. Its width and height in tiles, 1 to 4 each, as it stands unturned: `[2, 1]` is two across and one down. Default `[1, 1]`. A map can turn a piece a quarter (see `turned` under [Maps](#maps-mapsjson)), which swaps them. |
 | `walkable` | Optional. You can walk through it, like a chair. Left out, it's in the way: walking into it bumps it. Air always flows past furniture. |
 | `blocks_sight` | Optional. It's tall enough to hide what's behind it (and to cast a shadow), like a locker. Left out, you can see over it. |
@@ -373,16 +376,15 @@ carries nothing.
 ```json
 { "cables": [
   { "id": "cable", "name": "power cable", "description": "Insulated copper cable.",
-    "glyph": "=", "material": "copper" },
+    "material": "copper" },
   { "id": "burnt_cable", "name": "burnt-out cable", "description": "It carries nothing.",
-    "glyph": "%", "material": "copper", "conducts": false } ] }
+    "material": "copper", "conducts": false } ] }
 ```
 
 | Field | Meaning |
 |---|---|
 | `id` | Unique across all cable files. |
 | `name`, `description` | What look mode says about the wiring in a tile. |
-| `glyph` | How the power overlay draws it. |
 | `material` | What it's made of. |
 | `conducts` | Optional, default `true`. Whether power passes along it. A burnt-out cable or a switch that's off doesn't, and so splits the network. |
 
@@ -413,14 +415,14 @@ is, plus whatever is in its pockets.
   "items": [
     { "id": "basic_laser_cutter", "name": "basic laser cutter",
       "description": "A handheld fibre-laser cutter, about a kilowatt.",
-      "glyph": "(", "material": "aluminium_alloy",
+      "material": "aluminium_alloy",
       "volume_ml": 800, "solid_percent": 50, "qualities": { "LASER": 1 },
       "power": { "watts": 1000, "cell": "power_cell" } },
     { "id": "power_cell", "name": "power cell", "description": "A lithium cell.",
-      "glyph": "&", "material": "aluminium_alloy", "volume_ml": 150, "solid_percent": 80,
+      "material": "aluminium_alloy", "volume_ml": 150, "solid_percent": 80,
       "cell": { "capacity_kj": 300 } },
     { "id": "jumpsuit", "name": "jumpsuit", "description": "A crew jumpsuit.",
-      "glyph": "[", "material": "cotton_fabric", "volume_ml": 2000, "solid_percent": 30,
+      "material": "cotton_fabric", "volume_ml": 2000, "solid_percent": 30,
       "wear": { "slot": "body", "pockets": [
         { "name": "left hip pocket", "volume_ml": 1000, "max_mass_g": 2500 } ] } }
   ]
@@ -431,7 +433,6 @@ is, plus whatever is in its pockets.
 |---|---|
 | `id` | How maps refer to it. |
 | `name`, `description` | Shown in messages, look mode and the inventory. Items are named with their material: "scrap (Steel)". |
-| `glyph` | The character it's drawn with lying on the floor, in its material's colour. |
 | `material` | What it's made of, unless the map says otherwise. |
 | `volume_ml` | How much room it takes, in millilitres (above 0). |
 | `solid_percent` | How much of that volume is solid material, 1 to 100: 100 for a lump of scrap, 50 for a tool full of air and wiring. |
@@ -441,6 +442,56 @@ is, plus whatever is in its pockets.
 | `cell` | Optional. Makes it a power cell holding `capacity_kj` kilojoules when full (1 to 4000). Each cell keeps its own charge, in joules. A replacement cell may also specify `fits`, the ID of the standard cell whose slots it fits. |
 | `power` | Optional. It runs on a power cell: `cell` names the cell item it takes, and `watts` (at least 1) is what it draws. A light draws it every second it's on, and goes out, switched off, when its cell runs flat. A tool draws it for every second of work it does: a recipe or craft that needs one of its qualities takes the recipe's `seconds` × `watts` joules from its cell, and the tool only counts if its cell holds that much ("The basic laser cutter's cell is too low for that"). A tool that needs no cell is used first. `r` on the inventory screen loads the fullest cell you carry, `u` takes it out. Not both `cell` and `power`. |
 | `canister` | Optional. Makes it an oxygen canister holding `capacity_ml` millilitres of oxygen at normal pressure when full (1 to 100,000). Each canister keeps its own `o2_ml`. Not with `cell` or `power`. The oxygen canister holds 8 L: 3 min 42 s in the rescue suit. |
+
+## The terminal game's tile set and keys (`tui/`)
+
+The simulation never sees these two files: they're the terminal game's
+own, how it shows the content and how you act on it. Each is one file,
+an object from content ids to how that thing is shown, checked against
+the content when the game starts. Every structure, piece of furniture,
+item, kind of cable and material must have an entry, and every action a
+key; an entry for an id that doesn't exist, an id listed twice or a
+glyph that isn't one character stops the game with a message naming the
+file and the id. Each has a schema in `tui/schema/`, regenerated with
+`NIGHTHAWK_WRITE_SCHEMAS=1 cargo test -p nighthawk-tui schemas`.
+
+**The tile set**, `tui/tiles.json`:
+
+```json
+{ "$schema": "schema/tiles.schema.json",
+  "structures": { "bulkhead": { "glyph": "#" },
+                  "door": { "glyph": "+", "colour": "light_red" } },
+  "furniture": { "stasis_chamber": { "glyph": "0", "colour": "cyan" } },
+  "items": { "scrap": "*", "basic_laser_cutter": "(" },
+  "cables": { "cable": "=", "burnt_cable": "%" },
+  "materials": { "steel": "grey", "aluminium_alloy": "white" } }
+```
+
+| Section | Meaning |
+|---|---|
+| `structures` | Each structure's `glyph`, the one character the map draws it with, and optionally its `colour`. Without one, ladders are cyan, leaks red (bold from 100 cm²), floor dark grey, and solid structures their material's colour. Doors are `light_red`; a damaged door is `red`. |
+| `furniture` | Each kind of furniture's `glyph`, drawn on every tile it covers, and optionally its `colour`; without one it takes its material's. |
+| `items` | Each item's glyph, drawn lying on the floor in its material's colour. |
+| `cables` | Each kind of cable's glyph, how the power overlay draws it. |
+| `materials` | Each material's colour: what walls (and items) made of it are drawn in. |
+
+Colours are `white`, `grey`, `dark_grey`, `red`, `yellow`, `green`, `cyan`,
+`blue`, `magenta` and `light_red`, a short list every terminal can show
+(D16).
+
+**The keys**, `tui/keys.json`: the key for each action in `actions/`.
+
+```json
+{ "$schema": "schema/keys.schema.json",
+  "actions": { "open": "o", "close": "c", "cut": "x", "pick_up": "g" } }
+```
+
+Each key is one character, used by one action, and none may be a key the
+game already uses: a movement key (`hjkl yubn`, arrows, numpad, `.`), `V`,
+`e` or `q` (which put the cursor away) or `?` (help); a `shortcut`
+action's key, which works while playing too, may not be one used then
+either (`a t V e i S q Q`…). The interact menu lists the actions in the
+order of `actions/`, each with its key.
 
 ## Maps (`maps/*.json`)
 
@@ -590,6 +641,12 @@ None of these needs Rust or recompiling: add the JSON, restart the game.
 Put new entries in a new file if you like (every `.json` file in a folder
 is loaded); `cargo test` then checks them along with everything else.
 
+Each new thing takes two entries: the content (what it is, in its folder)
+and how the terminal game shows it (in `tui/tiles.json`, and for an
+action, its key in `tui/keys.json`). The game won't start until every
+thing has its tile and every action its key, and the error names what's
+missing: `data/tui/tiles.json: structure "hatch" has no tile`.
+
 ### A new kind of door
 
 A heavy steel hatch that's slow to open: two structures (shut and open)
@@ -598,9 +655,16 @@ and three recipes. In `structures/hatches.json`:
 ```json
 { "$schema": "../schema/structures.schema.json", "structures": [
   { "id": "hatch", "name": "hatch", "description": "A heavy steel hatch, shut.",
-    "glyph": "=", "material": "steel", "colour": "light_red" },
+    "material": "steel" },
   { "id": "hatch_open", "name": "open hatch", "description": "A heavy steel hatch, open.",
-    "glyph": "_", "material": "steel", "colour": "light_red", "walkable": true } ] }
+    "material": "steel", "walkable": true } ] }
+```
+
+How they look, in `tui/tiles.json`'s `structures`:
+
+```json
+"hatch": { "glyph": "=", "colour": "light_red" },
+"hatch_open": { "glyph": "_", "colour": "light_red" },
 ```
 
 And in `recipes/hatches.json`:
@@ -631,16 +695,20 @@ A tool that does it (in `items/`):
 
 ```json
 { "id": "rivet_gun", "name": "rivet gun", "description": "A pneumatic rivet gun.",
-  "glyph": "!", "material": "steel", "volume_ml": 300, "solid_percent": 50,
+  "material": "steel", "volume_ml": 300, "solid_percent": 50,
   "qualities": { "RIVET": 1 } }
 ```
 
-The verb, with its key and rules (in `actions/`):
+and its glyph (in `tui/tiles.json`'s `items`): `"rivet_gun": "!"`.
+
+The verb, with its rules (in `actions/`):
 
 ```json
-{ "id": "rivet", "name": "Rivet", "key": "z", "reach": 1, "clear_of_items": true,
+{ "id": "rivet", "name": "Rivet", "reach": 1, "clear_of_items": true,
   "done": "You rivet the {was} shut." }
 ```
+
+and its key (in `tui/keys.json`'s `actions`): `"rivet": "z"`.
 
 And what it does to what (in `recipes/`):
 

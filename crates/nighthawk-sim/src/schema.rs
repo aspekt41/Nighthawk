@@ -98,7 +98,10 @@ mod tests {
         let structure = &value["$defs"]["Structure"];
         assert_eq!(structure["additionalProperties"], false);
         let required = structure["required"].as_array().unwrap();
-        assert!(required.contains(&"glyph".into()), "glyph has no default");
+        assert!(
+            required.contains(&"material".into()),
+            "material has no default"
+        );
         assert!(!required.contains(&"walkable".into()), "walkable defaults");
         let walkable = structure["properties"]["walkable"]["description"]
             .as_str()
