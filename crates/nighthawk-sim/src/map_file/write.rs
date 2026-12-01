@@ -122,7 +122,28 @@ fn draw(map: &LoadedMap) -> Result<Drawing, WriteError> {
         drawing.cables.push(cables);
     }
     furnish(map, &mut drawing.tiles)?;
+    check_pieces(map, &drawing.tiles)?;
     Ok(drawing)
+}
+
+/// Checks every tile under each piece of furniture is drawn alike. One
+/// character says everything about a tile, and a piece is the run of
+/// tiles drawn with its character, so a locker two tiles wide standing on
+/// two different floors (or with a scrap beside it on one tile) can't be
+/// drawn: the loader would cut it in two.
+fn check_pieces(map: &LoadedMap, tiles: &[Vec<Vec<Key>>]) -> Result<(), WriteError> {
+    let at = |p: Pos| &tiles[index(p.z)][index(p.y)][index(p.x)];
+    for piece in &map.furniture {
+        let kind = &map.content.furniture()[usize::from(piece.kind)];
+        if piece.tiles(kind).any(|p| at(p) != at(piece.at)) {
+            let why = format!(
+                "the {} at {:?} stands on tiles that differ",
+                kind.id, piece.at
+            );
+            return Err(WriteError::Undrawable(why));
+        }
+    }
+    Ok(())
 }
 
 /// What the legend says about the tile at `p`, before furniture.

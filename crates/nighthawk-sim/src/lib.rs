@@ -77,8 +77,8 @@ pub use item::{
 pub use light::MAX_LIGHT;
 pub use map::{Map, StairsError, Tile};
 pub use map_file::{
-    DeckAir, ItemSpecError, LegendError, LoadedMap, MapError, WiringError, WriteError, parse_map,
-    write_map,
+    DeckAir, EditError, ItemSpecError, LegendError, LoadedMap, MapError, WiringError, WriteError,
+    parse_map, write_map,
 };
 pub use material::{Colour, Material, MaterialError};
 pub use pos::{Dir, Pos, Vertical};

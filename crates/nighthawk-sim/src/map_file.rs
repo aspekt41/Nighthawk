@@ -40,9 +40,11 @@ use crate::map::{Map, StairsError, Tile};
 use crate::pos::Pos;
 use crate::power::CellType;
 
+mod edit;
 mod wiring;
 mod write;
 
+pub use edit::EditError;
 pub use wiring::WiringError;
 pub use write::{WriteError, write_map};
 
