@@ -63,6 +63,8 @@ pub enum HelpContext {
     Wearing,
     Hauling,
     Character,
+    /// In the level editor, where there's a map but no game.
+    Editing,
 }
 
 /// What the help screen shows, while it's open.
@@ -88,30 +90,18 @@ impl HelpView {
 /// One line of the Keys tab: the keys, then what they do.
 type KeyLine = (String, String);
 
-/// The keys to list for `context`.
-pub fn key_lines(world: &World, context: HelpContext) -> Vec<KeyLine> {
+/// The keys to list for `context`. The keys of a game's actions come
+/// from its `world`; the level editor has none (`None`).
+pub fn key_lines(world: Option<&World>, context: HelpContext) -> Vec<KeyLine> {
     let line = |keys: &str, what: &str| (keys.to_string(), what.to_string());
     let choose = line("j k", "choose (or the arrows)");
     let mut lines = match context {
-        HelpContext::Playing => playing_keys(world),
+        HelpContext::Playing => world.map_or_else(Vec::new, playing_keys),
         HelpContext::Looking => vec![line("hjkl yubn", "move the cursor")],
-        HelpContext::Interacting => interact_keys(world),
+        HelpContext::Interacting => world.map_or_else(Vec::new, interact_keys),
+        HelpContext::Editing => editor_keys(),
         HelpContext::Inventory => inventory_keys(),
-        HelpContext::Crafting => vec![
-            choose,
-            line("Enter", "make the highlighted craft"),
-            line("Esc C q", "close"),
-        ],
-        HelpContext::Building => vec![
-            choose.clone(),
-            line("Enter", "build it, then a direction"),
-            line("Esc B q", "close"),
-        ],
-        HelpContext::Wearing => vec![
-            choose,
-            line("Enter", "put it on or take it off"),
-            line("Esc W q", "close"),
-        ],
+        HelpContext::Crafting | HelpContext::Building | HelpContext::Wearing => list_keys(context),
         HelpContext::Hauling => vec![
             choose,
             line("Tab h l", "the other side"),
@@ -130,6 +120,22 @@ pub fn key_lines(world: &World, context: HelpContext) -> Vec<KeyLine> {
     }
     lines.push(line("?", "this help"));
     lines
+}
+
+/// On the crafting, build or wear screen: a list to choose from, Enter
+/// to do the highlighted line, and the screen's own key to close it.
+fn list_keys(context: HelpContext) -> Vec<KeyLine> {
+    let (enter, close) = match context {
+        HelpContext::Crafting => ("make the highlighted craft", "Esc C q"),
+        HelpContext::Building => ("build it, then a direction", "Esc B q"),
+        _ => ("put it on or take it off", "Esc W q"),
+    };
+    let line = |keys: &str, what: &str| (keys.to_string(), what.to_string());
+    vec![
+        line("j k", "choose (or the arrows)"),
+        line("Enter", enter),
+        line(close, "close"),
+    ]
 }
 
 /// While playing: moving, then the keys in [`keys::GAME_KEYS`], then the
@@ -158,6 +164,26 @@ fn interact_keys(world: &World) -> Vec<KeyLine> {
     lines
 }
 
+/// In the level editor: moving, then [`keys::EDITOR_KEYS`].
+fn editor_keys() -> Vec<KeyLine> {
+    let line = |keys: &str, what: &str| (keys.to_string(), what.to_string());
+    let mut lines = vec![
+        line("hjkl", "move the cursor (or the arrows)"),
+        line("HJKL", "move it eight tiles"),
+    ];
+    let letters = keys::EDITOR_KEYS.iter();
+    lines.extend(letters.map(|&(key, _, what)| {
+        let key = if key == ' ' {
+            "Space".into()
+        } else {
+            key.to_string()
+        };
+        (key, what.to_string())
+    }));
+    lines.push(line("Ctrl-C", "quit, once it's saved"));
+    lines
+}
+
 /// On the inventory screen: choosing, then [`keys::INVENTORY_KEYS`].
 fn inventory_keys() -> Vec<KeyLine> {
     let mut lines = vec![("j k".to_string(), "choose (or the arrows)".to_string())];
@@ -179,10 +205,11 @@ fn context_title(context: HelpContext) -> &'static str {
         HelpContext::Wearing => "On the wear screen (W):",
         HelpContext::Hauling => "Moving items (/):",
         HelpContext::Character => "On the character screen (@):",
+        HelpContext::Editing => "In the level editor:",
     }
 }
 
-fn keys_tab(world: &World, context: HelpContext) -> Vec<Line<'static>> {
+fn keys_tab(world: Option<&World>, context: HelpContext) -> Vec<Line<'static>> {
     let mut lines = vec![Line::raw(context_title(context)), Line::raw("")];
     let key_style = Style::new().fg(Color::Yellow);
     lines.extend(key_lines(world, context).into_iter().map(|(keys, what)| {
@@ -343,16 +370,20 @@ fn ingredients_tab(world: &World) -> Vec<Line<'static>> {
     lines
 }
 
-/// The lines of the tab `help` shows.
-pub fn tab_lines(world: &World, help: HelpView) -> Vec<Line<'static>> {
-    match help.tab {
-        HelpTab::Keys => keys_tab(world, help.context),
-        HelpTab::Ingredients => ingredients_tab(world),
+/// The lines of the tab `help` shows. Without a world (in the level
+/// editor) there are no crafts to list ingredients for.
+pub fn tab_lines(world: Option<&World>, help: HelpView) -> Vec<Line<'static>> {
+    match (help.tab, world) {
+        (HelpTab::Keys, _) => keys_tab(world, help.context),
+        (HelpTab::Ingredients, Some(world)) => ingredients_tab(world),
+        (HelpTab::Ingredients, None) => vec![Line::raw(
+            "What the crafts you know use is listed here in a game.",
+        )],
     }
 }
 
 /// The furthest the tab `help` shows can scroll: its last line at the top.
-pub fn last_scroll(world: &World, help: HelpView) -> u16 {
+pub fn last_scroll(world: Option<&World>, help: HelpView) -> u16 {
     let lines = tab_lines(world, help).len();
     u16::try_from(lines.saturating_sub(1)).unwrap_or(u16::MAX)
 }
@@ -376,7 +407,7 @@ fn tab_bar(open: HelpTab) -> Line<'static> {
 
 /// Draws the help screen into `area` (the map's place): the tabs, the
 /// open tab's lines, scrolled, and its keys at the bottom.
-pub fn render_help(world: &World, help: HelpView, area: Rect, frame: &mut Frame) {
+pub fn render_help(world: Option<&World>, help: HelpView, area: Rect, frame: &mut Frame) {
     let block = Block::bordered().title(" Help ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -417,13 +448,13 @@ mod tests {
     #[test]
     fn the_keys_tab_lists_every_key_in_the_tables_the_keys_are_read_from() {
         let world = real_world();
-        let playing = key_lines(&world, HelpContext::Playing);
+        let playing = key_lines(Some(&world), HelpContext::Playing);
         for &(key, _, what) in keys::GAME_KEYS {
             assert!(playing.contains(&line(&key.to_string(), what)), "{key}");
         }
         assert!(playing.contains(&line("c", "Close, then a direction")));
         assert_eq!(playing.last(), Some(&line("?", "this help")));
-        let inventory = key_lines(&world, HelpContext::Inventory);
+        let inventory = key_lines(Some(&world), HelpContext::Inventory);
         for &(key, _, what) in keys::INVENTORY_KEYS {
             assert!(inventory.contains(&line(&key.to_string(), what)), "{key}");
         }
@@ -432,24 +463,24 @@ mod tests {
     #[test]
     fn each_place_lists_its_own_keys() {
         let world = real_world();
-        let interacting = key_lines(&world, HelpContext::Interacting);
+        let interacting = key_lines(Some(&world), HelpContext::Interacting);
         for action in world.content().actions() {
             assert!(interacting.contains(&line(&action.key.to_string(), &action.name)));
         }
         let stop = line("Esc V e q", "put the cursor away");
         assert!(interacting.contains(&stop));
-        assert!(key_lines(&world, HelpContext::Looking).contains(&stop));
-        let crafting = key_lines(&world, HelpContext::Crafting);
+        assert!(key_lines(Some(&world), HelpContext::Looking).contains(&stop));
+        let crafting = key_lines(Some(&world), HelpContext::Crafting);
         assert!(crafting.contains(&line("Enter", "make the highlighted craft")));
-        let you = texts(&keys_tab(&world, HelpContext::Character));
+        let you = texts(&keys_tab(Some(&world), HelpContext::Character));
         assert_eq!(you[0], "On the character screen (@):");
-        let hauling = key_lines(&world, HelpContext::Hauling);
+        let hauling = key_lines(Some(&world), HelpContext::Hauling);
         assert!(hauling.contains(&line(",", "move the whole stack")));
-        let tab = texts(&keys_tab(&world, HelpContext::Hauling));
+        let tab = texts(&keys_tab(Some(&world), HelpContext::Hauling));
         assert_eq!(tab[0], "Moving items (/):");
-        let wearing = key_lines(&world, HelpContext::Wearing);
+        let wearing = key_lines(Some(&world), HelpContext::Wearing);
         assert!(wearing.contains(&line("Esc W q", "close")));
-        let tab = texts(&keys_tab(&world, HelpContext::Wearing));
+        let tab = texts(&keys_tab(Some(&world), HelpContext::Wearing));
         assert_eq!(tab[0], "On the wear screen (W):");
         assert_eq!(tab[2], "  j k        choose (or the arrows)");
     }
@@ -519,13 +550,17 @@ mod tests {
     fn the_last_scroll_puts_the_last_line_at_the_top() {
         let world = real_world();
         let help = HelpView::new(HelpContext::Playing);
-        let last = usize::from(last_scroll(&world, help));
-        assert_eq!(last, tab_lines(&world, help).len() - 1);
+        let last = usize::from(last_scroll(Some(&world), help));
+        assert_eq!(last, tab_lines(Some(&world), help).len() - 1);
         let other = HelpView {
             tab: HelpTab::Ingredients,
             ..help
         };
-        assert_eq!(last_scroll(&world, other), 1, "two lines: nothing known");
+        assert_eq!(
+            last_scroll(Some(&world), other),
+            1,
+            "two lines: nothing known"
+        );
     }
 
     #[test]
@@ -535,7 +570,7 @@ mod tests {
         let help = HelpView::new(HelpContext::Playing);
         let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
         terminal
-            .draw(|f| render_help(&world, help, f.area(), f))
+            .draw(|f| render_help(Some(&world), help, f.area(), f))
             .unwrap();
         let buf = terminal.backend().buffer();
         let row = |y| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>();

@@ -127,6 +127,7 @@ agent-tools/play.py lll --lines 19:23              # only screen rows 19 to 23
 agent-tools/play.py lll --twice                    # same keys twice: identical screens?
 agent-tools/play.py --seed 7 --size 100x30 ...     # another seed or terminal size
 agent-tools/play.py --ship nighthawk ...           # new game on the big ship (D91)
+agent-tools/play.py --edit /tmp/copy.json '/locker{Enter}n'   # the level editor
 agent-tools/play.py --data /tmp/bad                # point at a bad data folder
 agent-tools/play.py --no-seed n                    # start on the title menu, press n
 ```
@@ -138,6 +139,9 @@ agent-tools/play.py --no-seed n                    # start on the title menu, pr
   `[game exited: N]`, and the tool exits 1.
 - `--save-dir DIR` keeps saves somewhere you choose, to test Continue
   across runs.
+- `--edit FILE` opens the level editor on a map file (or a ship's name in
+  `data/maps/`). `S` in the editor saves over that file, so give it a copy
+  in your scratch folder, never a file in `data/`.
 
 Use it whenever you need to see the game, instead of hand-written tmux
 commands.

@@ -1,4 +1,4 @@
-//! The title menu: New game / Continue / Quit.
+//! The title menu: New game / Continue / Edit a ship / Quit.
 //!
 //! This is only the menu's *state* (what's highlighted, what's available)
 //! and how it moves. Drawing it is in `ui.rs`, and what each choice does is
@@ -9,17 +9,25 @@
 pub enum MenuItem {
     NewGame,
     Continue,
+    /// Open the level editor on the ship new games start on.
+    Edit,
     Quit,
 }
 
 impl MenuItem {
     /// The items in the order they're shown.
-    pub const ALL: [MenuItem; 3] = [MenuItem::NewGame, MenuItem::Continue, MenuItem::Quit];
+    pub const ALL: [MenuItem; 4] = [
+        MenuItem::NewGame,
+        MenuItem::Continue,
+        MenuItem::Edit,
+        MenuItem::Quit,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             MenuItem::NewGame => "New game",
             MenuItem::Continue => "Continue",
+            MenuItem::Edit => "Edit a ship",
             MenuItem::Quit => "Quit",
         }
     }
@@ -29,6 +37,7 @@ impl MenuItem {
         match self {
             MenuItem::NewGame => 'n',
             MenuItem::Continue => 'c',
+            MenuItem::Edit => 'e',
             MenuItem::Quit => 'q',
         }
     }
@@ -138,11 +147,14 @@ mod tests {
     fn down_and_up_move_and_wrap() {
         let mut menu = TitleMenu::new(true); // on Continue
         menu.down();
+        assert_eq!(menu.selected(), MenuItem::Edit);
+        menu.down();
         assert_eq!(menu.selected(), MenuItem::Quit);
         menu.down();
         assert_eq!(menu.selected(), MenuItem::NewGame, "wraps to the top");
         menu.up();
         assert_eq!(menu.selected(), MenuItem::Quit, "wraps to the bottom");
+        menu.up();
         menu.up();
         assert_eq!(menu.selected(), MenuItem::Continue);
     }
@@ -151,7 +163,7 @@ mod tests {
     fn a_disabled_continue_is_skipped() {
         let mut menu = TitleMenu::new(false); // on New game
         menu.down();
-        assert_eq!(menu.selected(), MenuItem::Quit);
+        assert_eq!(menu.selected(), MenuItem::Edit);
         menu.up();
         assert_eq!(menu.selected(), MenuItem::NewGame);
     }

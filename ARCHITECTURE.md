@@ -201,6 +201,7 @@ same.
 | `character.rs` | The character screen (`@`, D83): each need beside what's around you, worded from `World::body_status` |
 | `haul.rs` | The move-items screen (`/`, D81): what's around you beside your pockets, drawn and moved a stack at a time |
 | `title.rs`, `args.rs` | The title menu; `--seed` and other options |
+| `editor.rs`, `editor/` | The level editor (`--edit`, `e` on the title menu): a third `Screen` that edits a `LoadedMap` with the sim's `map_file/edit.rs` operations, finds things (`editor/find.rs`), draws a whole deck (`editor/draw.rs`) and saves with `write_map` after checking the text loads back as the same map (`editor/file.rs`, its only file I/O). `T` play-tests the map in a game that's never saved |
 
 The front-end decides nothing about the rules: if a screen needs to know
 whether something is possible, it asks the world.

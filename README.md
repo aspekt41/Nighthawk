@@ -38,11 +38,38 @@ You need [rustup](https://rustup.rs). The Rust version is pinned in `rust-toolch
 cargo run -p nighthawk-tui                  # opens the title menu
 cargo run -p nighthawk-tui -- --seed 42     # skip the menu and play a specific ship
 cargo run -p nighthawk-tui -- --ship nighthawk   # new games on the big ship (M4.4)
+cargo run -p nighthawk-tui -- --edit aft_ring    # the level editor (an experiment)
 cargo test                                  # run all tests
 ```
 
 **Title menu:** `j`/`k` or arrows to move, Enter to choose, or `n` (New game),
-`c` (Continue), `q` (Quit). Continue is greyed out until you've saved.
+`c` (Continue), `e` (Edit a ship), `q` (Quit). Continue is greyed out until
+you've saved.
+
+**The level editor** (an experiment in how maps are stored and edited):
+`e` on the title menu opens the ship new games start on (with `--ship`,
+that ship), and `--edit <ship or file>` opens a ship in `data/maps/` by
+name or any map file by path (one with a `/` or ending in `.json`). It
+shows a whole deck in full light, with a cursor and a panel describing the
+tile under it: its structure and material, cable, furniture and what's in
+it, and items on the floor. `hjkl` or the arrows move the cursor, `HJKL`
+eight tiles, `<` and `>` change deck. `p` picks what to paint from
+everything in the content (type to narrow the list, arrows to choose,
+Enter to take it): a structure, a material, furniture, an item or a kind
+of cable. Space (or Enter) paints it at the cursor, `d` puts the pen down
+so every step paints, `x` erases (furniture, else items, else cable), `t`
+turns furniture, `i` puts the picked item in the furniture under the
+cursor, `@` moves where the player starts, `a` sets the deck's starting
+air (pressure % and °C), `w` shows the cable under everything. `/` finds
+everything whose id or name contains what you type, including items in
+lockers (so `laser_cutter` lights up the lockers holding laser cutters),
+and `n` and `N` jump between them, deck to deck. `u` undoes (up to 50
+changes). `S` saves over the file it came from, only after checking the
+written file loads back as exactly the map you edited; anything a map
+file can't say is refused with the reason. `T` play-tests: a new game on
+the map as it is, never saved, and `q` comes back to the editor. `q`
+leaves (asking first if there are unsaved changes, `Q` leaves anyway),
+`?` lists the keys.
 
 **In a game:** arrows, `hjkl` + `yubn` (vi keys) or the numpad to move; `.` or `5`
 to wait; `>` to climb a ladder up and `<` to climb down (ladders are drawn with

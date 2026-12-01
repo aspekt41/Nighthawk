@@ -416,6 +416,11 @@ class PlayOutputTests(unittest.TestCase):
         self.assertNotIn("--ship", command)
         big = play.game_command(Path("/repo"), self.args("--ship", "nighthawk"), "/s")
         self.assertIn("--seed 42 --ship 'nighthawk';", big)
+        self.assertNotIn("--edit", command)
+
+    def test_the_editor_opens_the_map_file_given(self):
+        edit = play.game_command(Path("/repo"), self.args("--edit", "/tmp/a b.json"), "/s")
+        self.assertIn("--seed 42 --edit '/tmp/a b.json';", edit)
 
     def test_quoting_survives_single_quotes(self):
         self.assertEqual(play.sh_quote("it's"), "'it'\\''s'")
