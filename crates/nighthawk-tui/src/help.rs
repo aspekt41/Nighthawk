@@ -23,6 +23,7 @@ use ratatui::{
 };
 
 use crate::keys;
+use crate::skin::ActionKeys;
 use crate::ui::{item_name, made_name, use_text};
 
 /// The help screen's tabs, in the order Tab steps through them.
@@ -90,15 +91,16 @@ impl HelpView {
 /// One line of the Keys tab: the keys, then what they do.
 type KeyLine = (String, String);
 
-/// The keys to list for `context`. The keys of a game's actions come
-/// from its `world`; the level editor has none (`None`).
-pub fn key_lines(world: Option<&World>, context: HelpContext) -> Vec<KeyLine> {
+/// The keys to list for `context`. A game's actions come from its
+/// `world`, and their keys from `keys`; the level editor has no world
+/// (`None`).
+pub fn key_lines(world: Option<&World>, keys: &ActionKeys, context: HelpContext) -> Vec<KeyLine> {
     let line = |keys: &str, what: &str| (keys.to_string(), what.to_string());
     let choose = line("j k", "choose (or the arrows)");
     let mut lines = match context {
-        HelpContext::Playing => world.map_or_else(Vec::new, playing_keys),
+        HelpContext::Playing => world.map_or_else(Vec::new, |w| playing_keys(w, keys)),
         HelpContext::Looking => vec![line("hjkl yubn", "move the cursor")],
-        HelpContext::Interacting => world.map_or_else(Vec::new, interact_keys),
+        HelpContext::Interacting => world.map_or_else(Vec::new, |w| interact_keys(w, keys)),
         HelpContext::Editing => editor_keys(),
         HelpContext::Inventory => inventory_keys(),
         HelpContext::Crafting | HelpContext::Building | HelpContext::Wearing => list_keys(context),
@@ -139,8 +141,9 @@ fn list_keys(context: HelpContext) -> Vec<KeyLine> {
 }
 
 /// While playing: moving, then the keys in [`keys::GAME_KEYS`], then the
-/// actions (from `data/actions/`) whose key works without the cursor.
-fn playing_keys(world: &World) -> Vec<KeyLine> {
+/// actions (from `data/actions/`) whose key (from `keys`) works without
+/// the cursor.
+fn playing_keys(world: &World, keys: &ActionKeys) -> Vec<KeyLine> {
     let line = |keys: &str, what: &str| (keys.to_string(), what.to_string());
     let mut lines = vec![
         line("hjkl yubn", "move, y u b n diagonally (or arrows)"),
@@ -148,18 +151,22 @@ fn playing_keys(world: &World) -> Vec<KeyLine> {
         line("> <", "climb up or down a ladder"),
     ];
     let shortcuts = world.content().actions().iter().filter(|a| a.shortcut);
-    lines.extend(shortcuts.map(|a| (a.key.to_string(), format!("{}, then a direction", a.name))));
+    lines.extend(shortcuts.map(|a| {
+        let what = format!("{}, then a direction", a.name);
+        (keys.shown(a).to_string(), what)
+    }));
     let game = keys::GAME_KEYS.iter();
     lines.extend(game.map(|&(key, _, what)| (key.to_string(), what.to_string())));
     lines.push(line("Ctrl-C", "save and quit"));
     lines
 }
 
-/// With the interact cursor up: moving it, then each action's key.
-fn interact_keys(world: &World) -> Vec<KeyLine> {
+/// With the interact cursor up: moving it, then each action's key (from
+/// `keys`).
+fn interact_keys(world: &World, keys: &ActionKeys) -> Vec<KeyLine> {
     let mut lines = vec![("hjkl yubn".to_string(), "move the cursor".to_string())];
     let actions = world.content().actions().iter();
-    lines.extend(actions.map(|a| (a.key.to_string(), a.name.clone())));
+    lines.extend(actions.map(|a| (keys.shown(a).to_string(), a.name.clone())));
     lines.push(("Enter".into(), "the first that can be done".into()));
     lines
 }
@@ -209,15 +216,19 @@ fn context_title(context: HelpContext) -> &'static str {
     }
 }
 
-fn keys_tab(world: Option<&World>, context: HelpContext) -> Vec<Line<'static>> {
+fn keys_tab(world: Option<&World>, keys: &ActionKeys, context: HelpContext) -> Vec<Line<'static>> {
     let mut lines = vec![Line::raw(context_title(context)), Line::raw("")];
     let key_style = Style::new().fg(Color::Yellow);
-    lines.extend(key_lines(world, context).into_iter().map(|(keys, what)| {
-        Line::from(vec![
-            Span::styled(format!("  {keys:<10} "), key_style),
-            Span::raw(what),
-        ])
-    }));
+    lines.extend(
+        key_lines(world, keys, context)
+            .into_iter()
+            .map(|(keys, what)| {
+                Line::from(vec![
+                    Span::styled(format!("  {keys:<10} "), key_style),
+                    Span::raw(what),
+                ])
+            }),
+    );
     lines
 }
 
@@ -370,11 +381,12 @@ fn ingredients_tab(world: &World) -> Vec<Line<'static>> {
     lines
 }
 
-/// The lines of the tab `help` shows. Without a world (in the level
-/// editor) there are no crafts to list ingredients for.
-pub fn tab_lines(world: Option<&World>, help: HelpView) -> Vec<Line<'static>> {
+/// The lines of the tab `help` shows, the actions' keys from `keys`.
+/// Without a world (in the level editor) there are no crafts to list
+/// ingredients for.
+pub fn tab_lines(world: Option<&World>, keys: &ActionKeys, help: HelpView) -> Vec<Line<'static>> {
     match (help.tab, world) {
-        (HelpTab::Keys, _) => keys_tab(world, help.context),
+        (HelpTab::Keys, _) => keys_tab(world, keys, help.context),
         (HelpTab::Ingredients, Some(world)) => ingredients_tab(world),
         (HelpTab::Ingredients, None) => vec![Line::raw(
             "What the crafts you know use is listed here in a game.",
@@ -383,8 +395,8 @@ pub fn tab_lines(world: Option<&World>, help: HelpView) -> Vec<Line<'static>> {
 }
 
 /// The furthest the tab `help` shows can scroll: its last line at the top.
-pub fn last_scroll(world: Option<&World>, help: HelpView) -> u16 {
-    let lines = tab_lines(world, help).len();
+pub fn last_scroll(world: Option<&World>, keys: &ActionKeys, help: HelpView) -> u16 {
+    let lines = tab_lines(world, keys, help).len();
     u16::try_from(lines.saturating_sub(1)).unwrap_or(u16::MAX)
 }
 
@@ -407,7 +419,13 @@ fn tab_bar(open: HelpTab) -> Line<'static> {
 
 /// Draws the help screen into `area` (the map's place): the tabs, the
 /// open tab's lines, scrolled, and its keys at the bottom.
-pub fn render_help(world: Option<&World>, help: HelpView, area: Rect, frame: &mut Frame) {
+pub fn render_help(
+    world: Option<&World>,
+    keys: &ActionKeys,
+    help: HelpView,
+    area: Rect,
+    frame: &mut Frame,
+) {
     let block = Block::bordered().title(" Help ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -419,7 +437,7 @@ pub fn render_help(world: Option<&World>, help: HelpView, area: Rect, frame: &mu
     ])
     .areas(inner);
     frame.render_widget(Paragraph::new(tab_bar(help.tab)), tabs);
-    let lines = Paragraph::new(tab_lines(world, help))
+    let lines = Paragraph::new(tab_lines(world, keys, help))
         .wrap(Wrap { trim: false })
         .scroll((help.scroll, 0));
     frame.render_widget(lines, body);
@@ -437,6 +455,11 @@ mod tests {
         World::new(crate::content::load_start_map(None).unwrap(), 1)
     }
 
+    /// The shipped action keys.
+    fn shipped() -> &'static ActionKeys {
+        &crate::skin::Skin::shipped().keys
+    }
+
     fn texts(lines: &[Line]) -> Vec<String> {
         lines.iter().map(ToString::to_string).collect()
     }
@@ -448,13 +471,13 @@ mod tests {
     #[test]
     fn the_keys_tab_lists_every_key_in_the_tables_the_keys_are_read_from() {
         let world = real_world();
-        let playing = key_lines(Some(&world), HelpContext::Playing);
+        let playing = key_lines(Some(&world), shipped(), HelpContext::Playing);
         for &(key, _, what) in keys::GAME_KEYS {
             assert!(playing.contains(&line(&key.to_string(), what)), "{key}");
         }
         assert!(playing.contains(&line("c", "Close, then a direction")));
         assert_eq!(playing.last(), Some(&line("?", "this help")));
-        let inventory = key_lines(Some(&world), HelpContext::Inventory);
+        let inventory = key_lines(Some(&world), shipped(), HelpContext::Inventory);
         for &(key, _, what) in keys::INVENTORY_KEYS {
             assert!(inventory.contains(&line(&key.to_string(), what)), "{key}");
         }
@@ -463,24 +486,25 @@ mod tests {
     #[test]
     fn each_place_lists_its_own_keys() {
         let world = real_world();
-        let interacting = key_lines(Some(&world), HelpContext::Interacting);
+        let interacting = key_lines(Some(&world), shipped(), HelpContext::Interacting);
         for action in world.content().actions() {
-            assert!(interacting.contains(&line(&action.key.to_string(), &action.name)));
+            let key = shipped().key(&action.id).unwrap().to_string();
+            assert!(interacting.contains(&line(&key, &action.name)));
         }
         let stop = line("Esc V e q", "put the cursor away");
         assert!(interacting.contains(&stop));
-        assert!(key_lines(Some(&world), HelpContext::Looking).contains(&stop));
-        let crafting = key_lines(Some(&world), HelpContext::Crafting);
+        assert!(key_lines(Some(&world), shipped(), HelpContext::Looking).contains(&stop));
+        let crafting = key_lines(Some(&world), shipped(), HelpContext::Crafting);
         assert!(crafting.contains(&line("Enter", "make the highlighted craft")));
-        let you = texts(&keys_tab(Some(&world), HelpContext::Character));
+        let you = texts(&keys_tab(Some(&world), shipped(), HelpContext::Character));
         assert_eq!(you[0], "On the character screen (@):");
-        let hauling = key_lines(Some(&world), HelpContext::Hauling);
+        let hauling = key_lines(Some(&world), shipped(), HelpContext::Hauling);
         assert!(hauling.contains(&line(",", "move the whole stack")));
-        let tab = texts(&keys_tab(Some(&world), HelpContext::Hauling));
+        let tab = texts(&keys_tab(Some(&world), shipped(), HelpContext::Hauling));
         assert_eq!(tab[0], "Moving items (/):");
-        let wearing = key_lines(Some(&world), HelpContext::Wearing);
+        let wearing = key_lines(Some(&world), shipped(), HelpContext::Wearing);
         assert!(wearing.contains(&line("Esc W q", "close")));
-        let tab = texts(&keys_tab(Some(&world), HelpContext::Wearing));
+        let tab = texts(&keys_tab(Some(&world), shipped(), HelpContext::Wearing));
         assert_eq!(tab[0], "On the wear screen (W):");
         assert_eq!(tab[2], "  j k        choose (or the arrows)");
     }
@@ -550,14 +574,14 @@ mod tests {
     fn the_last_scroll_puts_the_last_line_at_the_top() {
         let world = real_world();
         let help = HelpView::new(HelpContext::Playing);
-        let last = usize::from(last_scroll(Some(&world), help));
-        assert_eq!(last, tab_lines(Some(&world), help).len() - 1);
+        let last = usize::from(last_scroll(Some(&world), shipped(), help));
+        assert_eq!(last, tab_lines(Some(&world), shipped(), help).len() - 1);
         let other = HelpView {
             tab: HelpTab::Ingredients,
             ..help
         };
         assert_eq!(
-            last_scroll(Some(&world), other),
+            last_scroll(Some(&world), shipped(), other),
             1,
             "two lines: nothing known"
         );
@@ -570,7 +594,7 @@ mod tests {
         let help = HelpView::new(HelpContext::Playing);
         let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
         terminal
-            .draw(|f| render_help(Some(&world), help, f.area(), f))
+            .draw(|f| render_help(Some(&world), shipped(), help, f.area(), f))
             .unwrap();
         let buf = terminal.backend().buffer();
         let row = |y| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>();

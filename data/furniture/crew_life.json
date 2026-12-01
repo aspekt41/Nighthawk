@@ -5,16 +5,13 @@
       "id": "footlocker",
       "name": "footlocker",
       "description": "A dented steel footlocker with a crewman's number stencilled on the lid.",
-      "glyph": "□",
       "material": "steel",
-      "colour": "grey",
       "holds_ml": 40000
     },
     {
       "id": "desk",
       "name": "desk",
       "description": "A fold-down aluminium desk with a drawer that sticks. Someone scratched a tally of days into its edge and stopped at 211.",
-      "glyph": "τ",
       "material": "aluminium_alloy",
       "size": [2, 1],
       "holds_ml": 15000
@@ -23,9 +20,7 @@
       "id": "couch",
       "name": "couch",
       "description": "A lounge couch in sagging blue polyester, long enough to sleep on, and someone has: there's a pillow and a balled-up blanket at one end.",
-      "glyph": "≈",
       "material": "polyester",
-      "colour": "blue",
       "size": [2, 1],
       "bed": true
     },
@@ -33,9 +28,7 @@
       "id": "galley_stove",
       "name": "galley stove",
       "description": "A four-ring induction range with an oven beneath. It draws 1500 W while it heats, more than most networks can give, and every watt of it goes into the air. A thermostat cuts it out at 40 °C. It's first to go dark in a brown-out.",
-      "glyph": "▒",
       "material": "steel",
-      "colour": "light_red",
       "size": [2, 1],
       "draws_w": 1500,
       "priority": 1,
@@ -45,9 +38,7 @@
       "id": "refrigerator",
       "name": "refrigerator",
       "description": "A tall galley fridge, its door sealed shut by its own gasket. Whatever was inside went off long ago. It draws 120 W when it has power.",
-      "glyph": "▯",
       "material": "steel",
-      "colour": "white",
       "blocks_sight": true,
       "holds_ml": 60000,
       "draws_w": 120,
@@ -57,9 +48,7 @@
       "id": "galley_counter",
       "name": "galley counter",
       "description": "A steel counter with cupboards beneath, a rim to stop things sliding off under thrust.",
-      "glyph": "▬",
       "material": "steel",
-      "colour": "grey",
       "size": [2, 1],
       "holds_ml": 30000
     },
@@ -67,9 +56,7 @@
       "id": "washing_machine",
       "name": "washing machine",
       "description": "A front-loading crew laundry machine with a drum of grey water still in it. It pulls 400 W when it's on the grid.",
-      "glyph": "◘",
       "material": "steel",
-      "colour": "white",
       "holds_ml": 8000,
       "draws_w": 400,
       "priority": 1
@@ -78,34 +65,26 @@
       "id": "toilet",
       "name": "toilet",
       "description": "A vacuum toilet in white ceramic with a steel flush ring. It doesn't bear thinking about.",
-      "glyph": "ʘ",
-      "material": "ceramic",
-      "colour": "white"
+      "material": "ceramic"
     },
     {
       "id": "sink",
       "name": "washbasin",
       "description": "A ceramic washbasin with a push tap. A ring of dried scale shows where the water stood when it stopped.",
-      "glyph": "u",
-      "material": "ceramic",
-      "colour": "white"
+      "material": "ceramic"
     },
     {
       "id": "shower",
       "name": "shower stall",
       "description": "A cramped shower stall with a misting head and a drain grille. You can step into it.",
-      "glyph": "░",
       "material": "steel",
-      "colour": "cyan",
       "walkable": true
     },
     {
       "id": "vending_machine",
       "name": "vending machine",
       "description": "A snack and drink dispenser behind a starred glass front, three rows of its spirals emptied by hand. It lights up and draws 150 W when it has power.",
-      "glyph": "▮",
       "material": "steel",
-      "colour": "magenta",
       "blocks_sight": true,
       "holds_ml": 20000,
       "draws_w": 150,
@@ -115,27 +94,21 @@
       "id": "exercise_bike",
       "name": "exercise bike",
       "description": "A stationary bike whose flywheel drives a generator wired into the deck, so a crewman's workout fed the grid. Pedal it (crank) and it puts about 120 W into its network.",
-      "glyph": "φ",
       "material": "steel",
-      "colour": "green",
       "crank_w": 120
     },
     {
       "id": "games_table",
       "name": "games table",
       "description": "A low table with a chessboard etched into it. The pieces are magnetic; two are missing, and a third is a bolt.",
-      "glyph": "π",
       "material": "aluminium_alloy",
-      "colour": "yellow",
       "size": [2, 1]
     },
     {
       "id": "potted_plant",
       "name": "dead plant",
       "description": "A pot of dry compost holding the brown skeleton of a shrub. Somebody kept it going a long time.",
-      "glyph": "♣",
-      "material": "plant_matter",
-      "colour": "green"
+      "material": "plant_matter"
     }
   ]
 }

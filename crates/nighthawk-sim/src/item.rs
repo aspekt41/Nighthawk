@@ -64,8 +64,6 @@ pub struct ItemType {
     /// How it's shown to the player, like "basic laser cutter".
     pub name: String,
     pub description: String,
-    /// The character the map draws it with, lying on the floor.
-    pub glyph: char,
     /// The id of the material it's made of, unless a map says otherwise.
     pub material: String,
     /// How much room it takes up, in millilitres.
@@ -125,8 +123,7 @@ impl ItemType {
 
     fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.name).str(&self.description);
-        h.u64(u64::from(self.glyph))
-            .str(&self.material)
+        h.str(&self.material)
             .u64(u64::from(self.volume_ml))
             .u64(u64::from(self.solid_percent))
             .u8(self.light);
@@ -712,36 +709,36 @@ pub(crate) mod tests {
     /// (1000 kg/m³ in the test materials).
     pub(crate) fn test_items_json() -> String {
         r#"{ "items": [
-            { "id": "suit", "name": "suit", "description": "A suit.", "glyph": "[",
+            { "id": "suit", "name": "suit", "description": "A suit.",
               "material": "steel", "volume_ml": 2000, "solid_percent": 30,
               "wear": { "slot": "body", "pockets": [
                   { "name": "left pocket", "volume_ml": 1000, "max_mass_g": 2500 },
                   { "name": "right pocket", "volume_ml": 1000, "max_mass_g": 2500 } ] } },
-            { "id": "cutter", "name": "cutter", "description": "A cutter.", "glyph": "(",
+            { "id": "cutter", "name": "cutter", "description": "A cutter.",
               "material": "steel", "volume_ml": 800, "solid_percent": 50,
               "qualities": { "LASER": 1 } },
-            { "id": "scrap", "name": "scrap", "description": "Scrap.", "glyph": "*",
+            { "id": "scrap", "name": "scrap", "description": "Scrap.",
               "material": "steel", "volume_ml": 100, "solid_percent": 100 },
-            { "id": "lamp", "name": "lamp", "description": "A lamp.", "glyph": "!",
+            { "id": "lamp", "name": "lamp", "description": "A lamp.",
               "material": "steel", "volume_ml": 100, "solid_percent": 50, "light": 2 },
-            { "id": "cell", "name": "cell", "description": "A cell.", "glyph": "=",
+            { "id": "cell", "name": "cell", "description": "A cell.",
               "material": "steel", "volume_ml": 50, "solid_percent": 100,
               "cell": { "capacity_kj": 10 } },
-            { "id": "torch", "name": "torch", "description": "A torch.", "glyph": "!",
+            { "id": "torch", "name": "torch", "description": "A torch.",
               "material": "steel", "volume_ml": 100, "solid_percent": 50, "light": 3,
               "power": { "watts": 10, "cell": "cell" } },
-            { "id": "saw", "name": "saw", "description": "A saw.", "glyph": "(",
+            { "id": "saw", "name": "saw", "description": "A saw.",
               "material": "steel", "volume_ml": 300, "solid_percent": 50,
               "qualities": { "LASER": 2 }, "power": { "watts": 100, "cell": "cell" } },
-            { "id": "boots", "name": "boots", "description": "Boots.", "glyph": "[",
+            { "id": "boots", "name": "boots", "description": "Boots.",
               "material": "steel", "volume_ml": 1500, "solid_percent": 20,
               "wear": { "slot": "feet", "pockets": [
                   { "name": "boot pocket", "volume_ml": 100, "max_mass_g": 500 } ] } },
-            { "id": "hood", "name": "hood", "description": "A sealed hood.", "glyph": "[",
+            { "id": "hood", "name": "hood", "description": "A sealed hood.",
               "material": "steel", "volume_ml": 500, "solid_percent": 10,
               "wear": { "slot": "head", "pockets": [],
                         "air": { "ml_per_s": 10, "canister": "canister" } } },
-            { "id": "canister", "name": "canister", "description": "A canister.", "glyph": "&",
+            { "id": "canister", "name": "canister", "description": "A canister.",
               "material": "steel", "volume_ml": 100, "solid_percent": 50,
               "canister": { "capacity_ml": 1000 } }
         ] }"#
@@ -1061,11 +1058,10 @@ pub(crate) mod tests {
         // Each change, and which type (0 the suit, 1 the cutter, 4 the cell,
         // 5 the torch) it's made to.
         type Change = (usize, fn(&mut ItemType));
-        let changes: [Change; 9] = [
+        let changes: [Change; 8] = [
             (4, |t| t.cell.as_mut().unwrap().capacity_kj += 1),
             (5, |t| t.power.as_mut().unwrap().watts += 1),
             (1, |t| t.light += 1),
-            (0, |t| t.glyph = '%'),
             (0, |t| t.volume_ml += 1),
             (1, |t| t.qualities.clear()),
             (0, |t| t.wear = None),

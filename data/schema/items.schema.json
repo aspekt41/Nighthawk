@@ -93,12 +93,6 @@
         "description": {
           "type": "string"
         },
-        "glyph": {
-          "description": "The character the map draws it with, lying on the floor.",
-          "type": "string",
-          "maxLength": 1,
-          "minLength": 1
-        },
         "id": {
           "description": "How maps refer to it, like `\"basic_laser_cutter\"`.",
           "type": "string"
@@ -172,7 +166,6 @@
         "id",
         "name",
         "description",
-        "glyph",
         "material",
         "volume_ml",
         "solid_percent"

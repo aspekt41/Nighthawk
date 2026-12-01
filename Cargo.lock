@@ -711,6 +711,9 @@ version = "0.1.0"
 dependencies = [
  "nighthawk-sim",
  "ratatui",
+ "schemars",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

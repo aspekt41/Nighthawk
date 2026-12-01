@@ -5,9 +5,7 @@
       "id": "cargo_crate",
       "name": "cargo crate",
       "description": "A ribbed aluminium cargo crate with stencilled hazard flashes, its latches thrown. It's chest high and holds a lot.",
-      "glyph": "■",
       "material": "aluminium_alloy",
-      "colour": "yellow",
       "blocks_sight": true,
       "holds_ml": 120000
     },
@@ -15,9 +13,7 @@
       "id": "storage_rack",
       "name": "storage rack",
       "description": "Steel shelving bolted floor to ceiling, with cargo netting clipped across the front. Too high to see over.",
-      "glyph": "▥",
       "material": "steel",
-      "colour": "grey",
       "size": [2, 1],
       "blocks_sight": true,
       "holds_ml": 150000
@@ -26,26 +22,20 @@
       "id": "tool_cabinet",
       "name": "tool cabinet",
       "description": "A red roll cabinet of shallow drawers, each with a foam cut-out for a tool. Most of the cut-outs are empty.",
-      "glyph": "▧",
       "material": "steel",
-      "colour": "red",
       "holds_ml": 30000
     },
     {
       "id": "cable_spool",
       "name": "cable spool",
       "description": "A steel drum wound with insulated power cable, the end taped down. Plenty for a few runs.",
-      "glyph": "◎",
-      "material": "steel",
-      "colour": "light_red"
+      "material": "steel"
     },
     {
       "id": "freight_container",
       "name": "freight container",
       "description": "A steel freight container two paces on a side, its doors chained but the chain cut.",
-      "glyph": "█",
       "material": "steel",
-      "colour": "yellow",
       "size": [2, 2],
       "blocks_sight": true,
       "holds_ml": 1000000
@@ -54,9 +44,7 @@
       "id": "debris",
       "name": "debris",
       "description": "Ceiling panels, cable tray and a snapped strut, come down in a heap. You'll have to clear it to get past.",
-      "glyph": "▲",
-      "material": "steel",
-      "colour": "dark_grey"
+      "material": "steel"
     }
   ]
 }

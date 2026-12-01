@@ -14,19 +14,33 @@ pub const SCHEMA: &str = include_str!("schema.sql");
 pub const APPLICATION_ID: u32 = 0x4E48_574B;
 
 /// The database layout's version, stored as SQLite's `user_version`.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Version 2 moved the glyphs out of the content's tables into
+/// `kind_glyphs`, read from the terminal game's tile set.
+pub const SCHEMA_VERSION: u32 = 2;
 
-/// A new in-memory database holding `ship`: quick to make, and gone when
-/// it's dropped. `VACUUM INTO` writes it to a file.
-pub fn in_memory(ship: &Ship) -> Result<Connection> {
+/// How the terminal game's tile set draws one kind of thing: a row of
+/// `kind_glyphs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindGlyph {
+    /// `"structure"`, `"furniture"`, `"item"` or `"cable"`.
+    pub kind: &'static str,
+    /// The content id, like `"bulkhead"`.
+    pub id: String,
+    pub glyph: String,
+}
+
+/// A new in-memory database holding `ship`, drawn with `glyphs`: quick to
+/// make, and gone when it's dropped. `VACUUM INTO` writes it to a file.
+pub fn in_memory(ship: &Ship, glyphs: &[KindGlyph]) -> Result<Connection> {
     let mut conn = Connection::open_in_memory()?;
-    write(&mut conn, ship)?;
+    write(&mut conn, ship, glyphs)?;
     Ok(conn)
 }
 
-/// Creates the tables in an empty database and fills them from `ship`, all
-/// in one transaction: if anything fails, nothing is written.
-pub fn write(conn: &mut Connection, ship: &Ship) -> Result<()> {
+/// Creates the tables in an empty database and fills them from `ship` and
+/// `glyphs`, all in one transaction: if anything fails, nothing is
+/// written.
+pub fn write(conn: &mut Connection, ship: &Ship, glyphs: &[KindGlyph]) -> Result<()> {
     let tx = conn.transaction()?;
     tx.execute_batch(SCHEMA)?;
     tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -47,7 +61,17 @@ pub fn write(conn: &mut Connection, ship: &Ship) -> Result<()> {
     for step in steps {
         step(&tx, ship)?;
     }
+    write_glyphs(&tx, glyphs)?;
     tx.commit()
+}
+
+/// How the tile set draws each kind of thing.
+fn write_glyphs(tx: &Transaction, glyphs: &[KindGlyph]) -> Result<()> {
+    let mut add = tx.prepare("INSERT INTO kind_glyphs VALUES (?1, ?2, ?3)")?;
+    for g in glyphs {
+        add.execute(params![g.kind, g.id, g.glyph])?;
+    }
+    Ok(())
 }
 
 fn write_ship(tx: &Transaction, ship: &Ship) -> Result<()> {
@@ -82,12 +106,11 @@ fn write_materials(tx: &Transaction, ship: &Ship) -> Result<()> {
 
 /// The content's structures, with what each tile of one is like.
 fn write_structures(tx: &Transaction, ship: &Ship) -> Result<()> {
-    let mut add = tx.prepare("INSERT INTO structure_kinds VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+    let mut add = tx.prepare("INSERT INTO structure_kinds VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
     for s in ship.content.structures() {
         let tile = s.tile();
-        let glyph = s.glyph.to_string();
         let (walk, air, sight) = (tile.is_walkable(), tile.holds_air(), tile.blocks_sight());
-        add.execute(params![s.id, s.name, glyph, s.material, walk, air, sight])?;
+        add.execute(params![s.id, s.name, s.material, walk, air, sight])?;
     }
     Ok(())
 }
@@ -95,20 +118,18 @@ fn write_structures(tx: &Transaction, ship: &Ship) -> Result<()> {
 /// The content's kinds of furniture, item and cable.
 fn write_kinds(tx: &Transaction, ship: &Ship) -> Result<()> {
     let content = ship.content;
-    let mut add = tx.prepare("INSERT INTO furniture_kinds VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+    let mut add = tx.prepare("INSERT INTO furniture_kinds VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
     for f in content.furniture() {
         let [w, h] = f.size;
-        let glyph = f.glyph.to_string();
-        add.execute(params![f.id, f.name, glyph, f.material, w, h, f.holds_ml])?;
+        add.execute(params![f.id, f.name, f.material, w, h, f.holds_ml])?;
     }
-    let mut add = tx.prepare("INSERT INTO item_kinds VALUES (?1, ?2, ?3, ?4, ?5)")?;
+    let mut add = tx.prepare("INSERT INTO item_kinds VALUES (?1, ?2, ?3, ?4)")?;
     for i in content.item_types() {
-        let glyph = i.glyph.to_string();
-        add.execute(params![i.id, i.name, glyph, i.material, i.volume_ml])?;
+        add.execute(params![i.id, i.name, i.material, i.volume_ml])?;
     }
-    let mut add = tx.prepare("INSERT INTO cable_kinds VALUES (?1, ?2, ?3)")?;
+    let mut add = tx.prepare("INSERT INTO cable_kinds VALUES (?1, ?2)")?;
     for c in content.cables() {
-        add.execute(params![c.id, c.name, c.glyph.to_string()])?;
+        add.execute(params![c.id, c.name])?;
     }
     Ok(())
 }

@@ -5,7 +5,6 @@
       "id": "ladder_up",
       "name": "ladder up",
       "description": "A steel ladder up through a hatch to the deck above.",
-      "glyph": ">",
       "material": "steel",
       "walkable": true,
       "climb": "up"
@@ -14,7 +13,6 @@
       "id": "ladder_down",
       "name": "ladder down",
       "description": "A steel ladder down through a hatch to the deck below.",
-      "glyph": "<",
       "material": "steel",
       "walkable": true,
       "climb": "down"

@@ -24,30 +24,6 @@
     "structures"
   ],
   "$defs": {
-    "Colour": {
-      "description": "The colours a material can be drawn in. A short fixed list rather than\nany colour at all, so every terminal can show them (decision D16).",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "white",
-            "grey",
-            "dark_grey",
-            "red",
-            "yellow",
-            "green",
-            "cyan",
-            "blue",
-            "magenta"
-          ]
-        },
-        {
-          "description": "Doors, so they stand out from the walls around them.",
-          "type": "string",
-          "const": "light_red"
-        }
-      ]
-    },
     "Structure": {
       "description": "One kind of structure.",
       "type": "object",
@@ -57,18 +33,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Vertical"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "colour": {
-          "description": "Optional: the colour to draw it in, instead of the usual colour for\nwhat it is (a damaged door is red, though you walk through it).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Colour"
             },
             {
               "type": "null"
@@ -86,12 +50,6 @@
           "format": "uint32",
           "default": 0,
           "minimum": 0
-        },
-        "glyph": {
-          "description": "The character the map draws it with.",
-          "type": "string",
-          "maxLength": 1,
-          "minLength": 1
         },
         "id": {
           "description": "How maps refer to it, like `\"bulkhead\"`.",
@@ -174,7 +132,6 @@
         "id",
         "name",
         "description",
-        "glyph",
         "material"
       ]
     },

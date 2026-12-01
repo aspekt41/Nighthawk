@@ -54,14 +54,8 @@
           "description": "How recipes and materials refer to it, like `\"cut\"`.",
           "type": "string"
         },
-        "key": {
-          "description": "The key that does it in the interact menu.",
-          "type": "string",
-          "maxLength": 1,
-          "minLength": 1
-        },
         "name": {
-          "description": "How the menu shows it, like \"Cut\".",
+          "description": "How the menu shows it, like \"Cut\". Which key does it is up to the\nfront-end (the terminal game's is in `data/tui/keys.json`).",
           "type": "string"
         },
         "on_bump": {
@@ -91,7 +85,7 @@
           "minimum": 0
         },
         "shortcut": {
-          "description": "Its key also works while playing, followed by a direction, to do it\nto the tile that way (`c` then a direction closes a door).",
+          "description": "It can be done straight from playing, followed by a direction, to\ndo it to the tile that way (in the terminal game, `c` then a\ndirection closes a door).",
           "type": "boolean",
           "default": false
         },
@@ -105,7 +99,6 @@
       "required": [
         "id",
         "name",
-        "key",
         "reach"
       ]
     },

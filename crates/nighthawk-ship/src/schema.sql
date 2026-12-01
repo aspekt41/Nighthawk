@@ -24,7 +24,7 @@ CREATE TABLE intro (
     text TEXT NOT NULL
 );
 
--- The content the ship uses, so a query can name things and draw them.
+-- The content the ship uses, so a query can name things.
 CREATE TABLE materials (
     id   TEXT PRIMARY KEY,
     name TEXT NOT NULL
@@ -32,7 +32,6 @@ CREATE TABLE materials (
 CREATE TABLE structure_kinds (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
-    glyph        TEXT NOT NULL,
     material     TEXT NOT NULL REFERENCES materials (id),
     walkable     INTEGER NOT NULL,
     holds_air    INTEGER NOT NULL,
@@ -41,7 +40,6 @@ CREATE TABLE structure_kinds (
 CREATE TABLE furniture_kinds (
     id       TEXT PRIMARY KEY,
     name     TEXT NOT NULL,
-    glyph    TEXT NOT NULL,
     material TEXT NOT NULL REFERENCES materials (id),
     width    INTEGER NOT NULL,     -- tiles across, before turning
     height   INTEGER NOT NULL,
@@ -50,14 +48,22 @@ CREATE TABLE furniture_kinds (
 CREATE TABLE item_kinds (
     id        TEXT PRIMARY KEY,
     name      TEXT NOT NULL,
-    glyph     TEXT NOT NULL,
     material  TEXT NOT NULL REFERENCES materials (id),
     volume_ml INTEGER NOT NULL
 );
 CREATE TABLE cable_kinds (
-    id    TEXT PRIMARY KEY,
-    name  TEXT NOT NULL,
-    glyph TEXT NOT NULL
+    id   TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
+
+-- How the terminal game draws each kind of thing, from its tile set
+-- (data/tui/tiles.json): the content itself says what things are, not how
+-- they look. Empty if the data folder has no tile set.
+CREATE TABLE kind_glyphs (
+    kind  TEXT NOT NULL CHECK (kind IN ('structure', 'furniture', 'item', 'cable')),
+    id    TEXT NOT NULL,       -- the content id, like 'bulkhead'
+    glyph TEXT NOT NULL,
+    PRIMARY KEY (kind, id)
 );
 
 -- Each deck. A map gives each deck one starting pressure and temperature;
@@ -187,24 +193,26 @@ GROUP BY room;
 
 -- What to draw on each tile, as the game's map would at a glance: the
 -- player, else furniture, else the last item dropped there, else the
--- structure.
+-- structure. Anything the tile set has no glyph for is drawn '?'.
 CREATE VIEW glyphs AS
 WITH covered AS (
-    SELECT ft.x, ft.y, ft.z, min(k.glyph) AS glyph
-    FROM furniture_tiles ft JOIN furniture_kinds k ON k.id = ft.kind
+    SELECT ft.x, ft.y, ft.z, min(COALESCE(g.glyph, '?')) AS glyph
+    FROM furniture_tiles ft
+    LEFT JOIN kind_glyphs g ON g.kind = 'furniture' AND g.id = ft.kind
     GROUP BY ft.x, ft.y, ft.z
 ),
 top_items AS (
-    SELECT i.x, i.y, i.z, k.glyph, max(i.id) AS id
-    FROM items i JOIN item_kinds k ON k.id = i.kind
+    SELECT i.x, i.y, i.z, COALESCE(g.glyph, '?') AS glyph, max(i.id) AS id
+    FROM items i
+    LEFT JOIN kind_glyphs g ON g.kind = 'item' AND g.id = i.kind
     WHERE i.x IS NOT NULL
     GROUP BY i.x, i.y, i.z
 )
 SELECT t.x, t.y, t.z,
     CASE WHEN s.player_x = t.x AND s.player_y = t.y AND s.player_z = t.z THEN '@'
-         ELSE COALESCE(c.glyph, ti.glyph, k.glyph) END AS glyph
+         ELSE COALESCE(c.glyph, ti.glyph, g.glyph, '?') END AS glyph
 FROM tiles t
-JOIN structure_kinds k ON k.id = t.structure
 CROSS JOIN ship s
+LEFT JOIN kind_glyphs g ON g.kind = 'structure' AND g.id = t.structure
 LEFT JOIN covered c ON c.x = t.x AND c.y = t.y AND c.z = t.z
 LEFT JOIN top_items ti ON ti.x = t.x AND ti.y = t.y AND ti.z = t.z;

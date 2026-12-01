@@ -54,7 +54,7 @@ pub fn layer(
     for piece in &map.furniture {
         let kind = &content.furniture()[usize::from(piece.kind)];
         super::own_material(map, piece)?;
-        let glyph = glyph_for(&mut legend, (kind.id.clone(), piece.turned), kind.glyph);
+        let glyph = glyph_for(&mut legend, (kind.id.clone(), piece.turned));
         for p in piece.tiles(kind) {
             grids[index(p.z)][index(p.y)][index(p.x)] = glyph;
         }
@@ -109,15 +109,14 @@ fn from_origin(at: Pos, origins: &[(usize, usize)]) -> Pos {
     )
 }
 
-/// The character `drawn` has in `legend`, adding a new one (its own
-/// glyph if free) if it has none yet.
-fn glyph_for(legend: &mut Vec<(char, Drawn)>, drawn: Drawn, natural: char) -> char {
+/// The character `drawn` has in `legend`, adding a new one if it has none
+/// yet.
+fn glyph_for(legend: &mut Vec<(char, Drawn)>, drawn: Drawn) -> char {
     if let Some((c, _)) = legend.iter().find(|(_, d)| *d == drawn) {
         return *c;
     }
     let taken: HashMap<char, ()> = legend.iter().map(|(c, _)| (*c, ())).collect();
-    let free = std::iter::once(natural).chain(pool());
-    let c = free
+    let c = pool()
         .filter(|c| *c != ' ')
         .find(|c| !taken.contains_key(c))
         .expect("hundreds of characters");

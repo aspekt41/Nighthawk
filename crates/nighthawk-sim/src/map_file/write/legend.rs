@@ -41,24 +41,6 @@ impl Key {
             contents: Vec::new(),
         }
     }
-
-    /// The character content gives the most visible thing on the tile,
-    /// tried first for a new entry.
-    fn natural_glyph(&self, content: &Content) -> Option<char> {
-        if let Some(f) = &self.furniture {
-            return content
-                .furniture()
-                .iter()
-                .find(|k| &k.id == f)
-                .map(|k| k.glyph);
-        }
-        if let Some(spec) = self.items.last() {
-            let mut kinds = content.item_types().iter();
-            return kinds.find(|k| k.id == spec.item).map(|k| k.glyph);
-        }
-        let mut kinds = content.structures().iter();
-        kinds.find(|k| k.id == self.structure).map(|k| k.glyph)
-    }
 }
 
 /// A JSON object's entries in the order the file wrote them. (`serde_json`
@@ -281,7 +263,7 @@ pub fn choose(used: &[Vec<Key>], like: &Like, content: &Content) -> Legends {
                 .map_or_else(Vec::new, |d| like_legend(&d.legend, content))
         })
         .collect();
-    let mut chooser = Chooser::new(&shared, &decks, content);
+    let mut chooser = Chooser::new(&shared, &decks);
     let glyphs: Vec<HashMap<Key, char>> = used
         .iter()
         .zip(&decks)
@@ -308,20 +290,18 @@ pub fn choose(used: &[Vec<Key>], like: &Like, content: &Content) -> Legends {
 }
 
 /// Picks characters, remembering which are taken anywhere.
-struct Chooser<'a> {
-    content: &'a Content,
+struct Chooser {
     /// The shared legend as it will be written: `like`'s, then new entries.
     shared: Legend,
     /// Every character any legend already uses, so a new one is new.
     taken: HashSet<char>,
 }
 
-impl<'a> Chooser<'a> {
-    fn new(shared: &Legend, decks: &[Legend], content: &'a Content) -> Self {
+impl Chooser {
+    fn new(shared: &Legend, decks: &[Legend]) -> Self {
         let mut taken: HashSet<char> = ['@', ' '].into();
         taken.extend(shared.iter().chain(decks.iter().flatten()).map(|(c, _)| *c));
         Chooser {
-            content,
             shared: shared.clone(),
             taken,
         }
@@ -354,12 +334,11 @@ impl<'a> Chooser<'a> {
         chosen
     }
 
-    /// A character no legend uses yet, added to the shared legend.
+    /// A character no legend uses yet, added to the shared legend. (The
+    /// content has no characters of its own: how a thing is drawn on
+    /// screen is up to the front-end's tile set.)
     fn fresh(&mut self, key: &Key) -> char {
-        let natural = key.natural_glyph(self.content);
-        let c = natural
-            .into_iter()
-            .chain(pool())
+        let c = pool()
             .find(|c| !self.taken.contains(c))
             .expect("there are hundreds of characters to choose from");
         self.taken.insert(c);

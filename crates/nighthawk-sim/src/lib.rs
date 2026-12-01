@@ -80,7 +80,7 @@ pub use map_file::{
     DeckAir, EditError, ItemSpecError, LayerError, LegendError, LoadedMap, MapError, WiringError,
     WriteError, parse_map, write_layered_map, write_map,
 };
-pub use material::{Colour, Material, MaterialError};
+pub use material::{Material, MaterialError};
 pub use pos::{Dir, Pos, Vertical};
 pub use power::{CellType, MAX_CELL_KJ, Power};
 pub use quality::{LevelError, Levels, MAX_QUALITY_LEVEL, Quality, QualityError};

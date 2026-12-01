@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TilesFile",
+  "description": "`data/tui/tiles.json` as written: a section per kind of content, each\nan object from content ids to how they're drawn.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Optional: the JSON Schema this file follows, so editors can check\nit as you type (`\"$schema\": \"schema/tiles.schema.json\"`).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "cables": {
+      "description": "The character each kind of cable (`data/cables/`) is drawn with on\nthe power overlay, by id.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "furniture": {
+      "description": "How each kind of furniture (`data/furniture/`) is drawn, by id.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TileEntry"
+      }
+    },
+    "items": {
+      "description": "The character each item (`data/items/`) is drawn with, lying on\nthe floor, by id. Items take their material's colour.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "materials": {
+      "description": "The colour of each material (`data/materials/`), by id: what walls\nand items made of it are drawn in.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Colour"
+      }
+    },
+    "structures": {
+      "description": "How each structure (`data/structures/`) is drawn, by id.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TileEntry"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "structures",
+    "furniture",
+    "items",
+    "cables",
+    "materials"
+  ],
+  "$defs": {
+    "Colour": {
+      "description": "The colours the tile set can use. A short fixed list rather than any\ncolour at all, so every terminal can show them (decision D16).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "white",
+            "grey",
+            "dark_grey",
+            "red",
+            "yellow",
+            "green",
+            "cyan",
+            "blue",
+            "magenta"
+          ]
+        },
+        {
+          "description": "Doors, so they stand out from the walls around them.",
+          "type": "string",
+          "const": "light_red"
+        }
+      ]
+    },
+    "TileEntry": {
+      "description": "How one structure or kind of furniture is drawn.",
+      "type": "object",
+      "properties": {
+        "colour": {
+          "description": "Optional: the colour to draw it in. Left out, a structure takes the\nusual colour for what it is (a solid wall its material's), and\nfurniture its material's.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Colour"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "glyph": {
+          "description": "The one character the map draws it with (furniture: on every tile\nit covers).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "glyph"
+      ]
+    }
+  }
+}

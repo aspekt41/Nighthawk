@@ -7,6 +7,8 @@
 
 use nighthawk_sim::{Content, EditError, Item, LoadedMap, Pos};
 
+use crate::skin::TileSet;
+
 /// What painting puts down: one thing from the content, by its number
 /// in its list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,13 +46,11 @@ pub fn all(content: &Content) -> Vec<Brush> {
         .collect()
 }
 
-/// What a brush is, in the content's words: its kind, id, name and the
-/// glyph the map draws it with (materials have none of their own).
+/// What a brush is, in the content's words: its kind, id and name.
 struct Facts<'a> {
     kind: &'static str,
     id: &'a str,
     name: &'a str,
-    glyph: char,
 }
 
 /// The facts about `brush`. `Brush` numbers come from [`all`], so they're
@@ -60,35 +60,43 @@ fn facts(content: &Content, brush: Brush) -> Facts<'_> {
     match brush {
         Brush::Structure(n) => {
             let s = &content.structures()[usize::from(n)];
-            Facts::new("structure", &s.id, &s.name, s.glyph)
+            Facts::new("structure", &s.id, &s.name)
         }
         Brush::Material(n) => {
             let m = &content.materials()[usize::from(n)];
-            Facts::new("material", &m.id, &m.name, ' ')
+            Facts::new("material", &m.id, &m.name)
         }
         Brush::Furniture(n) => {
             let f = &content.furniture()[usize::from(n)];
-            Facts::new("furniture", &f.id, &f.name, f.glyph)
+            Facts::new("furniture", &f.id, &f.name)
         }
         Brush::Item(n) => {
             let i = &content.item_types()[usize::from(n)];
-            Facts::new("item", &i.id, &i.name, i.glyph)
+            Facts::new("item", &i.id, &i.name)
         }
         Brush::Cable(n) => {
             let c = &content.cables()[usize::from(n)];
-            Facts::new("cable", &c.id, &c.name, c.glyph)
+            Facts::new("cable", &c.id, &c.name)
         }
     }
 }
 
 impl<'a> Facts<'a> {
-    fn new(kind: &'static str, id: &'a str, name: &'a str, glyph: char) -> Self {
-        Facts {
-            kind,
-            id,
-            name,
-            glyph,
-        }
+    fn new(kind: &'static str, id: &'a str, name: &'a str) -> Self {
+        Facts { kind, id, name }
+    }
+}
+
+/// The glyph `tiles` draws `brush`'s thing with (materials have none of
+/// their own: a blank).
+fn glyph(content: &Content, tiles: &TileSet, brush: Brush) -> char {
+    let id = facts(content, brush).id;
+    match brush {
+        Brush::Structure(_) => tiles.structure(id).glyph,
+        Brush::Material(_) => ' ',
+        Brush::Furniture(_) => tiles.furniture(id).glyph,
+        Brush::Item(_) => tiles.item(id),
+        Brush::Cable(_) => tiles.cable(id),
     }
 }
 
@@ -97,11 +105,12 @@ pub fn name(content: &Content, brush: Brush) -> String {
     facts(content, brush).name.to_string()
 }
 
-/// The brush as the picker and the side panel show it:
-/// "structure # bulkhead".
-pub fn line(content: &Content, brush: Brush) -> String {
+/// The brush as the picker and the side panel show it, with its glyph in
+/// `tiles`: "structure # bulkhead".
+pub fn line(content: &Content, tiles: &TileSet, brush: Brush) -> String {
     let f = facts(content, brush);
-    format!("{:<9} {} {}", f.kind, f.glyph, f.name)
+    let glyph = glyph(content, tiles, brush);
+    format!("{:<9} {glyph} {}", f.kind, f.name)
 }
 
 /// The brushes whose kind, id or name contains `filter`, ignoring case,
@@ -178,7 +187,11 @@ mod tests {
         let c = &map.content;
         let lockers = filtered(c, "LOCKER");
         assert!(!lockers.is_empty());
-        assert!(lockers.iter().all(|&b| line(c, b).contains("locker")));
+        assert!(
+            lockers
+                .iter()
+                .all(|&b| line(c, &crate::skin::Skin::shipped().tiles, b).contains("locker"))
+        );
         // "cable" is a kind, so every cable is listed, along with the
         // items and structures named for cable.
         let cables = filtered(c, "cable");
@@ -199,11 +212,18 @@ mod tests {
         let c = &map.content;
         let steel = c.material_index("steel").unwrap();
         let locker = c.furniture_index("locker").unwrap();
-        assert!(line(c, Brush::Material(steel)).starts_with("material"));
+        assert!(
+            line(
+                c,
+                &crate::skin::Skin::shipped().tiles,
+                Brush::Material(steel)
+            )
+            .starts_with("material")
+        );
         assert_eq!(name(c, Brush::Furniture(locker)), "locker");
-        let cable = line(c, Brush::Cable(0));
+        let cable = line(c, &crate::skin::Skin::shipped().tiles, Brush::Cable(0));
         assert!(cable.starts_with("cable"), "{cable}");
-        let item = line(c, Brush::Item(0));
+        let item = line(c, &crate::skin::Skin::shipped().tiles, Brush::Item(0));
         assert!(item.starts_with("item"), "{item}");
     }
 

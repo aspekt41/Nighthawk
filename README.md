@@ -138,7 +138,9 @@ crates/
   nighthawk-ship/  experiment: ask a map or save questions in SQL (nighthawk-ship help)
 data/              game content as JSON, all of it: structures, materials, items,
                    tool qualities, actions and recipes (see data/README.md, which
-                   has a how-to; data/schema/ lets editors check the files)
+                   has a how-to; data/schema/ lets editors check the files);
+                   data/tui/ is the terminal game's own: its tile set (each
+                   thing's glyph and colour) and the key for each action
 docs/              research, scoping and the decision log
 scripts/check.sh   every quality check in one command
 scripts/bench.sh   how fast the sim is: 8 hours of game time on three ships

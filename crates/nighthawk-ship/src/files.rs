@@ -10,7 +10,7 @@ use nighthawk_sim::{
 };
 use rusqlite::Connection;
 
-use crate::export;
+use crate::export::{self, KindGlyph};
 use crate::ship::Ship;
 
 /// Any error, boxed. `Box<dyn Error>` holds any type of error at all, which
@@ -73,6 +73,36 @@ pub fn content(data: &Path) -> Fallible<Content> {
     loaded.map_err(|e| format!("{}: {e}", data.display()).into())
 }
 
+/// The sections of the tile set, and the kind of thing each is about.
+const TILE_SECTIONS: [(&str, &str); 4] = [
+    ("structures", "structure"),
+    ("furniture", "furniture"),
+    ("items", "item"),
+    ("cables", "cable"),
+];
+
+/// How the terminal game draws each kind of thing, from the tile set in
+/// `data`'s `tui/tiles.json`. Read loosely: the game itself checks the
+/// file, so here anything that isn't as expected is skipped, and with no
+/// file there are no glyphs (`draw` then shows `?`).
+pub fn kind_glyphs(data: &Path) -> Vec<KindGlyph> {
+    let text = fs::read_to_string(data.join("tui/tiles.json")).unwrap_or_default();
+    let tiles: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    let section = |name: &str| tiles.get(name).and_then(|s| s.as_object()).cloned();
+    TILE_SECTIONS
+        .into_iter()
+        .flat_map(|(name, kind)| {
+            let entries = section(name).into_iter().flatten();
+            entries.filter_map(move |(id, entry)| {
+                // Structures and furniture are `{ "glyph": "#", ... }`;
+                // items and cables are just the glyph.
+                let glyph = entry.get("glyph").unwrap_or(&entry).as_str()?.to_string();
+                Some(KindGlyph { kind, id, glyph })
+            })
+        })
+        .collect()
+}
+
 /// Whether `text` is a saved game rather than a map: saves begin with a
 /// `"format"` tag.
 pub fn is_save(text: &str) -> bool {
@@ -99,5 +129,5 @@ pub fn open(path: &Path, data: &Path) -> Fallible<Connection> {
         return Ok(Connection::open(path)?);
     }
     let loaded = load_text(&read(path)?, data)?;
-    Ok(export::in_memory(&loaded.ship())?)
+    Ok(export::in_memory(&loaded.ship(), &kind_glyphs(data))?)
 }

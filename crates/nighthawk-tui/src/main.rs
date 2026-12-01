@@ -12,6 +12,7 @@
 //! | `ui` | Drawing everything |
 //! | `text` | The log's words |
 //! | `content` | Finding `data/` and loading maps |
+//! | `skin` | The tile set and action keys: how content looks and is used |
 //! | `saves` | Finding the save folder and reading and writing saves |
 //! | `args` | Command-line options |
 //!
@@ -41,6 +42,7 @@ mod haul;
 mod help;
 mod keys;
 mod saves;
+mod skin;
 mod text;
 mod title;
 mod ui;
@@ -58,10 +60,11 @@ fn main() -> ExitCode {
         }
     };
 
-    // Load content before touching the terminal, so a bad map file prints a
-    // normal error message instead of garbling the screen.
-    let start_map = match content::load_start_map(options.ship.as_deref()) {
-        Ok(map) => map,
+    // Load content, and the tile set and keys that show it, before
+    // touching the terminal, so a bad map file prints a normal error
+    // message instead of garbling the screen.
+    let (start_map, skin) = match content::load_start(options.ship.as_deref()) {
+        Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("nighthawk: {e}");
             return ExitCode::FAILURE;
@@ -83,7 +86,7 @@ fn main() -> ExitCode {
     let slot = saves::default_save_dir().map(|dir| SaveSlot::in_dir(&dir));
     // In the editor, `--seed` is the seed its play-tests use.
     let seed = options.seed.filter(|_| editor.is_none());
-    let mut app = App::new(start_map, slot, seed, seed_from_clock);
+    let mut app = App::new(start_map, skin, slot, seed, seed_from_clock);
     let start = options.ship.as_deref().unwrap_or(content::START_MAP);
     app.ship_file = Some(content::ship_file(start));
     app.test_seed = options.seed;
