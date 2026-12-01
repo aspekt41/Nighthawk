@@ -579,11 +579,10 @@ fn saving_writes_a_file_that_loads_as_the_edited_map() {
 }
 
 #[test]
-fn a_map_the_file_cant_draw_isnt_saved_and_says_why() {
+fn a_map_rows_alone_cant_draw_is_saved_in_layers() {
     let (mut editor, _dir) = at_free_floor(&start_file());
-    let text = fs::read_to_string(&editor.path).unwrap();
     // A two-tile bunk with scrap on only one of its tiles can't be drawn
-    // one character per tile.
+    // one character per tile, so the file switches to layers.
     let bunk = furniture(&editor, "bunk");
     pick(&mut editor, bunk);
     press(&mut editor, KeyCode::Char(' '));
@@ -591,13 +590,11 @@ fn a_map_the_file_cant_draw_isnt_saved_and_says_why() {
     pick(&mut editor, scrap);
     press(&mut editor, KeyCode::Char(' '));
     press(&mut editor, KeyCode::Char('S'));
-    assert!(
-        editor.message.starts_with("Not saved"),
-        "{}",
-        editor.message
-    );
-    assert!(editor.unsaved);
-    assert_eq!(fs::read_to_string(&editor.path).unwrap(), text);
+    assert!(editor.message.starts_with("Saved"), "{}", editor.message);
+    let text = fs::read_to_string(&editor.path).unwrap();
+    assert!(text.contains("\"furniture_legend\""), "{text}");
+    let again = Editor::open(&editor.path, &editor.map.content).unwrap();
+    assert_eq!(again.map, editor.map);
 }
 
 #[test]
