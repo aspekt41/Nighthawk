@@ -18,6 +18,13 @@
         "$ref": "#/$defs/DeckFile"
       }
     },
+    "furniture_legend": {
+      "description": "Optional: which furniture each character in the decks' `furniture`\nrows stands, like `{ \"K\": \"locker\" }` or, turned a quarter,\n`{ \"c\": { \"furniture\": \"bunk\", \"turned\": true } }`. A space is\nalways no furniture.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/FurnitureEntry"
+      }
+    },
     "id": {
       "type": "string"
     },
@@ -65,6 +72,21 @@
     "DeckFile": {
       "type": "object",
       "properties": {
+        "furniture": {
+          "description": "Optional: furniture drawn over `rows` with the characters of the\nmap's `furniture_legend`, every tile of each piece, as in `rows`. A\nspace is no furniture. Then `rows` only need say what each tile is.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "items": {
+          "description": "Optional: items lying on the floor, by where:\n`{ \"at\": [column, row], \"items\": [...] }`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Lying"
+          }
+        },
         "legend": {
           "description": "Optional: more legend entries for this deck only, added to the\nmap's `legend`. An entry here for a character the map's legend\nalso has wins on this deck. A big ship keeps each deck's own\nlockers and crates next to the deck that uses them.",
           "type": "object",
@@ -96,6 +118,13 @@
             "type": "string"
           }
         },
+        "stock": {
+          "description": "Optional: what's inside pieces of furniture, each by where its\ntop-left tile is: `{ \"at\": [column, row], \"contents\": [...] }`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stock"
+          }
+        },
         "temperature": {
           "description": "The deck's starting air temperature in whole °C, from −270 (deep\nspace) to 200. Optional: 20 °C if left out.",
           "type": [
@@ -117,6 +146,17 @@
       "additionalProperties": false,
       "required": [
         "rows"
+      ]
+    },
+    "FurnitureEntry": {
+      "description": "What a furniture-layer character stands for: a kind of furniture by id,\nor one turned a quarter (`{ \"furniture\": \"bunk\", \"turned\": true }`).",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/TurnedEntry"
+        }
       ]
     },
     "ItemSpec": {
@@ -167,6 +207,33 @@
         }
       ]
     },
+    "Lying": {
+      "description": "Items lying on the floor at `at` (`[column, row]` on the deck).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemSpec"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "items"
+      ]
+    },
     "Placed": {
       "type": "object",
       "properties": {
@@ -211,6 +278,49 @@
       "additionalProperties": false,
       "required": [
         "structure"
+      ]
+    },
+    "Stock": {
+      "description": "What's inside the piece of furniture whose top-left tile is `at`\n(`[column, row]` on the deck).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "contents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemSpec"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "contents"
+      ]
+    },
+    "TurnedEntry": {
+      "type": "object",
+      "properties": {
+        "furniture": {
+          "type": "string"
+        },
+        "turned": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "furniture"
       ]
     }
   }

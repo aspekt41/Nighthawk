@@ -7,7 +7,7 @@
 //! the map (`--like`), every entry it already had keeps its character, so
 //! an edited map's text changes only where the ship did.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
@@ -103,6 +103,8 @@ pub struct Like {
     #[serde(default)]
     wiring_legend: Ordered,
     #[serde(default)]
+    furniture_legend: Ordered,
+    #[serde(default)]
     decks: Vec<LikeDeck>,
 }
 
@@ -114,6 +116,31 @@ impl Like {
             .unwrap_or("../schema/map.schema.json")
     }
 
+    /// Whether the older map draws its furniture on a layer of its own.
+    pub fn is_layered(&self) -> bool {
+        !self.furniture_legend.0.is_empty()
+    }
+
+    /// The older map's furniture legend, leaving out any entry that isn't
+    /// one character and real furniture. A map not yet in layers has
+    /// none, so its `rows` legends lend theirs: the character each kind of
+    /// furniture was first drawn with (`K` for a locker, say).
+    pub fn furniture(&self, content: &Content) -> Vec<(char, (String, bool))> {
+        let mut legend: Vec<(char, (String, bool))> = Vec::new();
+        let rows = std::iter::once(&self.legend).chain(self.decks.iter().map(|d| &d.legend));
+        let sources =
+            std::iter::once(&self.furniture_legend).chain(rows.filter(|_| !self.is_layered()));
+        for (c, v) in sources.flat_map(|o| o.0.iter()) {
+            let Some(entry) = furniture_entry(c, v, content) else {
+                continue;
+            };
+            if legend.iter().all(|(g, d)| *g != entry.0 && *d != entry.1) {
+                legend.push(entry);
+            }
+        }
+        legend
+    }
+
     /// The older map's wiring legend, as `(character, cable id)` pairs,
     /// leaving out any entry that isn't one character and an id.
     pub fn wiring(&self) -> Vec<(char, String)> {
@@ -122,6 +149,21 @@ impl Like {
             .filter_map(|(c, v)| Some((one_char(c)?, v.as_str()?.to_string())))
             .collect()
     }
+}
+
+/// A furniture legend entry (`"locker"`, or `{ "furniture": "bunk",
+/// "turned": true }`), or a `rows` legend entry that stands furniture,
+/// as its character and what it draws, if the furniture is real.
+fn furniture_entry(c: &str, v: &Value, content: &Content) -> Option<(char, (String, bool))> {
+    let (id, turned) = match v {
+        Value::String(id) => (id.clone(), false),
+        _ => (
+            v.get("furniture")?.as_str()?.to_string(),
+            v.get("turned") == Some(&Value::Bool(true)),
+        ),
+    };
+    content.furniture_index(&id)?;
+    Some((one_char(c).filter(|&c| c != ' ' && c != '@')?, (id, turned)))
 }
 
 /// The one character a legend key is, if it's exactly one.
@@ -240,8 +282,16 @@ pub fn choose(used: &[Vec<Key>], like: &Like, content: &Content) -> Legends {
         .zip(&decks)
         .map(|(chosen, own)| deck_legend(chosen, own))
         .collect();
+    // Entries no deck draws with are left out, so a legend only ever says
+    // what its map has.
+    let drawn: HashSet<(char, &Key)> = glyphs.iter().flatten().map(|(k, c)| (*c, k)).collect();
+    let shared = chooser
+        .shared
+        .iter()
+        .filter(|(c, k)| drawn.contains(&(*c, k)));
+    let shared = shared.cloned().collect();
     Legends {
-        shared: chooser.shared,
+        shared,
         decks: out_decks,
         glyphs,
     }
@@ -308,14 +358,11 @@ impl<'a> Chooser<'a> {
     }
 }
 
-/// A deck's own legend: `like`'s entries for the deck, leaving out any
-/// whose character this deck now uses for something else. (Every key this
-/// deck draws got its character from its own legend, which this keeps, or
-/// from the shared one, so nothing else is needed.)
+/// A deck's own legend: `like`'s entries for the deck that it still
+/// draws with. (Every key this deck draws got its character from its own
+/// legend, which this keeps, or from the shared one, so nothing else is
+/// needed.)
 fn deck_legend(chosen: &HashMap<Key, char>, own: &Legend) -> Legend {
-    let by_glyph: BTreeMap<char, &Key> = chosen.iter().map(|(k, c)| (*c, k)).collect();
-    own.iter()
-        .filter(|(c, k)| by_glyph.get(c).is_none_or(|used| *used == k))
-        .cloned()
-        .collect()
+    let used = |(c, k): &&(char, Key)| chosen.get(k) == Some(c);
+    own.iter().filter(used).cloned().collect()
 }

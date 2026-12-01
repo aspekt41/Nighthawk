@@ -82,3 +82,9 @@ pub fn lines(name: &str, lines: &[String], indent: &str) -> String {
         .collect();
     format!("{indent}\"{name}\": [\n{}\n{indent}]", quoted.join(",\n"))
 }
+
+/// `"name": [ ... ]` with one JSON value (already written) per line.
+pub fn objects(name: &str, lines: &[String], indent: &str) -> String {
+    let lines: Vec<String> = lines.iter().map(|l| format!("{indent}  {l}")).collect();
+    format!("{indent}\"{name}\": [\n{}\n{indent}]", lines.join(",\n"))
+}

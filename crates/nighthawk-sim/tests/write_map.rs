@@ -6,7 +6,7 @@ mod common;
 
 use std::fs;
 
-use nighthawk_sim::{DeckAir, Item, LoadedMap, Pos, World, write_map};
+use nighthawk_sim::{DeckAir, Item, LoadedMap, Pos, World, write_layered_map, write_map};
 
 /// Every shipped map's file name and text.
 fn shipped_maps() -> Vec<(String, String)> {
@@ -174,25 +174,38 @@ fn after_random_edits(edits: usize, mut check: impl FnMut(&str, u64, LoadedMap))
 }
 
 #[test]
-fn a_shipped_map_after_random_edits_saves_and_loads_as_the_same_map_or_says_why_not() {
-    let mut refused = 0;
+fn a_shipped_map_after_random_edits_saves_and_loads_as_the_same_map() {
+    let mut fell_back = 0;
     after_random_edits(400, |text, seed, map| {
         for like in [Some(text), None] {
-            match write_map(&map, like) {
-                Ok(written) => {
-                    let again = nighthawk_sim::parse_map(&written, &map.content);
-                    let again = again.unwrap_or_else(|e| panic!("seed {seed}: {e}"));
-                    assert!(again == map, "seed {seed}: the map changed on saving");
-                }
-                Err(nighthawk_sim::WriteError::Undrawable(why)) => {
-                    assert!(why.contains("stands on tiles that differ"), "{why}");
-                    refused += 1;
-                }
-                Err(e) => panic!("seed {seed}: {e}"),
-            }
+            let written = write_map(&map, like).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            let again = nighthawk_sim::parse_map(&written, &map.content);
+            let again = again.unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+            assert!(again == map, "seed {seed}: the map changed on saving");
+            fell_back += usize::from(written.contains("furniture_legend"));
         }
     });
-    // Some edits leave furniture on mixed floor, which this format can't
-    // draw: that's the limit the test is here to show.
-    assert!(refused > 0);
+    // Some edits leave furniture on mixed floor, which `rows` alone can't
+    // draw: those maps are written in layers instead.
+    assert!(fell_back > 0);
+}
+
+#[test]
+fn a_shipped_map_after_random_edits_saves_in_layers_as_the_same_map() {
+    after_random_edits(400, |text, seed, map| {
+        let written = write_layered_map(&map, Some(text)).unwrap();
+        let again = nighthawk_sim::parse_map(&written, &map.content);
+        assert!(again.unwrap() == map, "seed {seed}");
+    });
+}
+
+#[test]
+fn every_shipped_map_written_in_layers_loads_as_the_same_map_and_writes_the_same_again() {
+    for (name, text) in shipped_maps() {
+        let map = common::parse(&text);
+        let layered = write_layered_map(&map, Some(&text)).unwrap();
+        assert_eq!(common::parse(&layered), map, "{name}");
+        // Written again like itself, a layered map's text doesn't change.
+        assert_eq!(write_map(&map, Some(&layered)).unwrap(), layered, "{name}");
+    }
 }

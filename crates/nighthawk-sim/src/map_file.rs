@@ -41,12 +41,14 @@ use crate::pos::Pos;
 use crate::power::CellType;
 
 mod edit;
+mod layers;
 mod wiring;
 mod write;
 
 pub use edit::EditError;
+pub use layers::LayerError;
 pub use wiring::WiringError;
-pub use write::{WriteError, write_map};
+pub use write::{WriteError, write_layered_map, write_map};
 
 /// The glyph that marks the player's starting position.
 const PLAYER_START: char = '@';
@@ -228,6 +230,8 @@ pub enum MapError {
     Wearing(ItemSpecError),
     /// A mistake in the ship's wiring (D76).
     Wiring(WiringError),
+    /// A mistake in a furniture layer, or in a deck's `stock` or `items`.
+    Layer(LayerError),
     NoDecks,
     EmptyDeck {
         deck: usize,
@@ -289,6 +293,7 @@ impl fmt::Display for MapError {
             // their own function, so this `match` stays under the
             // complexity limit.
             MapError::Wiring(_)
+            | MapError::Layer(_)
             | MapError::DeckLegend { .. }
             | MapError::NoDecks
             | MapError::EmptyDeck { .. }
@@ -337,6 +342,7 @@ impl MapError {
     fn fmt_layout(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MapError::Wiring(e) => write!(f, "{e}"),
+            MapError::Layer(e) => write!(f, "{e}"),
             MapError::DeckLegend { deck, error } => write!(f, "deck {deck}'s legend: {error}"),
             MapError::EmptyDeck { deck } => write!(f, "deck {deck} has no rows"),
             MapError::RaggedRow {
@@ -386,6 +392,12 @@ pub(crate) struct MapFile {
     /// rows is, like `{ "=": "cable" }` (D76). A space is always no cable.
     #[serde(default)]
     wiring_legend: HashMap<String, String>,
+    /// Optional: which furniture each character in the decks' `furniture`
+    /// rows stands, like `{ "K": "locker" }` or, turned a quarter,
+    /// `{ "c": { "furniture": "bunk", "turned": true } }`. A space is
+    /// always no furniture.
+    #[serde(default)]
+    furniture_legend: HashMap<String, layers::FurnitureEntry>,
 }
 
 /// Some items, in a map: a type, optionally a material other than its own,
@@ -479,6 +491,19 @@ struct DeckFile {
     /// row or after the last row, is no cable.
     #[serde(default)]
     wiring: Vec<String>,
+    /// Optional: furniture drawn over `rows` with the characters of the
+    /// map's `furniture_legend`, every tile of each piece, as in `rows`. A
+    /// space is no furniture. Then `rows` only need say what each tile is.
+    #[serde(default)]
+    furniture: Vec<String>,
+    /// Optional: what's inside pieces of furniture, each by where its
+    /// top-left tile is: `{ "at": [column, row], "contents": [...] }`.
+    #[serde(default)]
+    stock: Vec<layers::Stock>,
+    /// Optional: items lying on the floor, by where:
+    /// `{ "at": [column, row], "items": [...] }`.
+    #[serde(default)]
+    items: Vec<layers::Lying>,
 }
 
 /// The highest starting pressure a deck may ask for, in percent.
@@ -492,13 +517,14 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
     let legends = deck_legends(&file.decks, &legend, content)?;
     let (width, height) = dimensions(&file.decks)?;
 
+    let mut built = build(&file.decks, &legends, (width, height))?;
+    let furniture = all_furniture(&file, &mut built, content)?;
     let Built {
         mut map,
         starts,
         floor_items,
-        furnished,
-    } = build(&file.decks, &legends, (width, height))?;
-    let furniture = cut_into_pieces(&furnished, content)?;
+        ..
+    } = built;
 
     let deck_air = finish(&mut map, &file, content)?;
     let deck_names = deck_names(&file.decks);
@@ -522,6 +548,18 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
             found: starts.len(),
         }),
     }
+}
+
+/// The furniture `rows` drew and the furniture layer drew, in reading
+/// order, with their stock; and the layers' items added to `built`.
+fn all_furniture(
+    file: &MapFile,
+    built: &mut Built,
+    content: &Content,
+) -> Result<Vec<Piece>, MapError> {
+    let mut pieces = cut_into_pieces(&built.furnished, content)?;
+    layers::lay(file, built, content, &mut pieces)?;
+    Ok(pieces)
 }
 
 /// Checks the drawn map's stairs, then gives it its air and wiring.

@@ -27,8 +27,10 @@ commands:
                         and y, and z if it has one) are marked
   export FILE OUT.db    write the database to a file
   tables FILE           list the tables and views, with their columns
-  rewrite MAP.json      print the map as the game would write it (what
-                        an editor saves): the same map, tidied
+  rewrite MAP.json [--layered]
+                        print the map as the game would write it (what
+                        an editor saves): the same map, tidied; with
+                        --layered, furniture, stock and items in layers
 
 --data DIR picks the content folder a map needs (default: the repo's data/).
 ";
@@ -56,7 +58,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Fallible<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         ["help" | "--help" | "-h"] => Ok(write!(out, "{USAGE}")?),
-        ["rewrite", file] => rewrite(Path::new(file), &data, out),
+        ["rewrite", file] => rewrite(Path::new(file), &data, false, out),
+        ["rewrite", file, "--layered"] => rewrite(Path::new(file), &data, true, out),
         [name, file, ref rest @ ..] => command(name, rest.len())?(&open(file, &data)?, rest, out),
         _ => Err(not_understood()),
     }
@@ -218,9 +221,13 @@ fn export(conn: &Connection, to: &Path, out: &mut dyn Write) -> Fallible<()> {
 }
 
 /// Loads a map and writes it out again, keeping its legend characters.
-fn rewrite(file: &Path, data: &Path, out: &mut dyn Write) -> Fallible<()> {
+fn rewrite(file: &Path, data: &Path, layered: bool, out: &mut dyn Write) -> Fallible<()> {
     let text = files::read(file)?;
     let map = nighthawk_sim::parse_map(&text, &files::content(data)?)?;
-    write!(out, "{}", nighthawk_sim::write_map(&map, Some(&text))?)?;
+    let write = match layered {
+        true => nighthawk_sim::write_layered_map,
+        false => nighthawk_sim::write_map,
+    };
+    write!(out, "{}", write(&map, Some(&text))?)?;
     Ok(())
 }

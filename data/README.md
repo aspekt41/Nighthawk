@@ -485,6 +485,23 @@ once, and the legend says what it stands on (something walkable).
 | `decks[].rows` | The deck drawn as text, one string per row. |
 | `wiring_legend` | Optional. One character → a kind of cable from `cables/`, for the decks' `wiring` rows: `{ "=": "cable", "%": "burnt_cable" }`. A space always means no cable, so it can't be a key. |
 | `decks[].wiring` | Optional. The ship's cable on that deck, drawn over `rows` in the characters of `wiring_legend`: cable runs under floors and through walls, one per tile. A space, or anything past the end of a short row or after the last row, is no cable. |
+| `furniture_legend` | Optional (layers, an experiment). One character → a kind of furniture, for the decks' `furniture` rows: `{ "K": "locker", "c": { "furniture": "stasis_chamber", "turned": true } }`. A space always means no furniture. |
+| `decks[].furniture` | Optional (layers). Furniture drawn over `rows` in the characters of `furniture_legend`, every tile of each piece, cut into pieces as in `rows`. Furniture here stands on any floor, so `rows` only need say what each tile is. A map can draw some furniture in `rows` and some here, but not both on one tile. |
+| `decks[].stock` | Optional (layers). What's inside furniture, each by its top-left tile, `[column, row]`: `{ "at": [7, 4], "contents": [ { "item": "screwdriver" } ] }`. So a locker is one character however it's stocked. |
+| `decks[].items` | Optional (layers). Items lying on the floor, by tile: `{ "at": [9, 9], "items": [ { "item": "scrap", "count": 4 } ] }`. |
+
+### Layers (an experiment)
+
+In the layout above, one character says everything about a tile: the
+structure, its material, the items lying there and the furniture with what's
+in it. So every differently stocked locker needs its own legend entry, and a
+piece of furniture two tiles wide can't stand on two different floors (it
+would need two characters, and the loader would cut it in two). The layers
+above split those apart: `rows` for what each tile is, `furniture` for what
+stands on it, `wiring` for the cable, and `stock` and `items` listed by
+where they are. `cargo run -q -p nighthawk-ship -- rewrite data/maps/aft_ring.json --layered`
+prints a map in layers. The game writes maps (`write_map`, for a level
+editor) in the layout the map already uses, and in layers when it must.
 
 ### The shipped maps
 
