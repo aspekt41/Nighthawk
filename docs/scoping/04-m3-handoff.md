@@ -37,7 +37,7 @@ Facts you'll need along the way:
 
 - **Next decision number:** D93. Add each new row at the end of the
   table in `docs/scoping/03-decisions.md` (four columns: id, decision,
-  why, areas), and update the range in `CONTRIBUTING.md` (D1–D91 now).
+  why, areas), and update the range in `CONTRIBUTING.md` (D1–D92 now).
 - **Save layout version:** 37 (reads only 37) (`SAVE_VERSION` in
   `crates/nighthawk-sim/src/save.rs`). If a change alters what's saved
   (a new field on a content type or on `World`), bump it, update the two
