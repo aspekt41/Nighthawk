@@ -12,7 +12,7 @@ sealed room at a time, with depth in the simulation.
 | Read | When |
 |---|---|
 | [Decision log](docs/scoping/03-decisions.md) | Before any design or architecture work; don't contradict a decision |
-| [Roadmap](docs/scoping/02-scope-and-roadmap.md) | To find the next step (M0-M6) and what's out of scope |
+| [Roadmap](docs/scoping/02-scope-and-roadmap.md) | To find the next step (M0–M7) and what's out of scope |
 | [M3 handoff](docs/scoping/04-m3-handoff.md) | Before starting M3 |
 | [Tech stack](docs/research/03-terminal-tech-stack.md) | Before adding a library or touching terminal handling |
 | [Progression loop](docs/research/02-progression-loop-design.md) | Before designing a game system |
