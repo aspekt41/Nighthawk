@@ -549,7 +549,15 @@ impl App {
             GameAction::Building => self.building = Some(0),
             GameAction::Haul => self.hauling = Some(HaulView::default()),
             GameAction::Character => self.character = true,
-            _ => self.wearing = Some(0),
+            _ => self.open_wear(),
+        }
+    }
+
+    /// Opens the wear screen on the first thing you could put on (see
+    /// [`ui::first_wear_entry`]).
+    fn open_wear(&mut self) {
+        if let Screen::Playing(world) = &self.screen {
+            self.wearing = Some(ui::first_wear_entry(world));
         }
     }
 
@@ -2310,6 +2318,31 @@ mod tests {
         assert_eq!(last_said(&app), "You put on the deck shoes (Polyester).");
         press_all(&mut app, "jjjkW");
         assert_eq!(app.wearing, None, "W closes it again");
+    }
+
+    #[test]
+    fn the_wear_screen_opens_on_the_first_thing_to_put_on() {
+        // A jumpsuit on, and work boots in the locker beside you: Enter
+        // puts the boots on, rather than taking the jumpsuit off.
+        let rows = ["####", "#@B#", "####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "legend": {{ "#": "bulkhead", "@": "deck_plating",
+                 "B": {{ "structure": "deck_plating", "furniture": "locker", "contents": [ {{ "item": "work_boots" }} ] }} }},
+                 "player_wears": [ {{ "item": "jumpsuit" }} ], "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let skin = crate::skin::Skin::shipped().clone();
+        let mut app = App::new(map, skin, None, Some(1), fixed_seed);
+        press_all(&mut app, "W");
+        assert_eq!(app.wearing, Some(1), "past the jumpsuit, on the boots");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(
+            last_said(&app).starts_with("You put on the work boots"),
+            "{}",
+            last_said(&app)
+        );
     }
 
     #[test]

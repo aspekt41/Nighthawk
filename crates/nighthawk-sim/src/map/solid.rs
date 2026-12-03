@@ -173,7 +173,7 @@ impl Map {
             }
             let air_mk = self.heat[i] / pressure;
             let pair = (pressure, capacity[i]);
-            let rate = heat::AIR_TO_SOLID_PER_MILLE;
+            let rate = heat::air_to_solid_per_mille(pressure);
             if let Some(flow) = heat::step_flow((air_mk, solid_mk[i]), pair, rate) {
                 self.air_to_solid(i, flow);
             }
@@ -285,6 +285,76 @@ mod tests {
 
     fn accounted(map: &Map) -> u64 {
         map.total_heat() + map.heat_lost() - map.heat_added()
+    }
+
+    #[test]
+    fn thin_air_follows_its_floor_instead_of_reading_hot() {
+        // A room at a hundredth of normal pressure, with you in it (100 W
+        // of body heat). Before, all of it went into the last wisps of
+        // air, which then read hundreds of degrees; now the floor takes
+        // nearly all of it, and the thin air soon evens out with it.
+        let room = (1, 1, 5, 4);
+        let mut map = ship(6, 5, &[room], 20);
+        let thin = Mix::STANDARD.scaled(1);
+        let tiles: Vec<Pos> = map
+            .positions()
+            .filter(|&p| map.air(p).is_some_and(|a| a.total() > 0))
+            .collect();
+        for p in tiles {
+            map.set_air(p, thin);
+            map.set_temperature(p, celsius_to_mk(20));
+        }
+        let before = accounted(&map);
+        run(&mut map, 10 * CONDUCTION_SECONDS, (Pos::new(2, 2, 0), 100));
+        let tenths = room_tenths(&map, room);
+        assert!(
+            (200..250).contains(&tenths),
+            "the air reads {tenths} tenths of a degree"
+        );
+        assert_eq!(accounted(&map), before, "every joule is still counted");
+    }
+
+    #[test]
+    fn heat_into_a_tile_shares_out_by_how_full_its_air_is() {
+        let mut map = ship(5, 3, &[(1, 1, 4, 2)], 20);
+        let p = Pos::new(2, 1, 0);
+        let i = map.index(p).unwrap();
+        let (air, solid) = (map.heat[i], map.solid[i]);
+        assert!(map.add_heat(p, 10));
+        let heat = 10 * heat::HEAT_PER_JOULE;
+        assert_eq!(map.heat[i] - air, heat, "normal air takes it all");
+        assert_eq!(map.solid[i], solid);
+        map.set_air(p, Mix::VACUUM);
+        assert!(map.add_heat(p, 10), "the floor takes it in vacuum");
+        assert_eq!(map.solid[i] - solid, heat);
+        let wall = Pos::new(0, 0, 0);
+        let w = map.index(wall).unwrap();
+        let before = map.solid[w];
+        assert!(
+            map.add_heat(wall, 10),
+            "a wall has no air, only its solid part"
+        );
+        assert_eq!(map.solid[w] - before, heat);
+        assert!(!map.add_heat(Pos::new(9, 9, 0), 10), "off the map");
+    }
+
+    #[test]
+    fn the_walls_close_more_of_the_gap_the_thinner_the_air() {
+        assert_eq!(
+            heat::air_to_solid_per_mille(101_325),
+            heat::AIR_TO_SOLID_PER_MILLE
+        );
+        assert_eq!(
+            heat::air_to_solid_per_mille(202_650),
+            heat::AIR_TO_SOLID_PER_MILLE / 2
+        );
+        assert_eq!(heat::air_to_solid_per_mille(10_133), 799);
+        assert_eq!(
+            heat::air_to_solid_per_mille(1_000),
+            1000,
+            "all of it, at most"
+        );
+        assert_eq!(heat::air_to_solid_per_mille(0), 1000);
     }
 
     #[test]

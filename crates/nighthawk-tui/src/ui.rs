@@ -31,7 +31,7 @@ use crate::choose::Choosing;
 use crate::haul::{self, HaulView};
 use crate::help::{self, HelpView};
 use crate::skin::{Colour, Skin, TileSet};
-use crate::text;
+use crate::text::{self, a_or_an};
 use crate::title::{MenuItem, TitleMenu};
 
 const SIDEBAR_WIDTH: u16 = 24;
@@ -1239,6 +1239,17 @@ pub fn wear_entries(world: &World) -> Vec<Dress> {
         .collect()
 }
 
+/// Where the wear screen's highlight starts: on the first thing you could
+/// put on, if there's anything (what you most likely opened it for), else
+/// on the first thing you wear. Starting on what you wear made Enter take
+/// your jumpsuit off when you meant to put a suit on.
+pub fn first_wear_entry(world: &World) -> usize {
+    match world.wearables_at_hand().is_empty() {
+        true => 0,
+        false => world.worn().len(),
+    }
+}
+
 /// The wear screen (`W`), in the map's place (decision D61).
 fn wear_panel(world: &World, selected: usize) -> Paragraph<'static> {
     Paragraph::new(wear_lines(world, selected)).block(Block::bordered().title(" Wear "))
@@ -1435,7 +1446,7 @@ fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
         _ => "Goes on",
     };
     let mut lines = vec![
-        Line::raw(format!("Builds a {name}{of}.")),
+        Line::raw(format!("Builds {}{of}.", a_or_an(&name))),
         Line::raw(format!("{goes} {}, beside you.", on.join(" or "))),
     ];
     if !construction.needs.is_empty() {
@@ -2079,12 +2090,6 @@ fn refill_fact(world: &World, loose: bool) -> Option<String> {
     } else {
         format!("Its canister refills beside {names} while you wear it, or inside with the suit.")
     })
-}
-
-/// "a stasis chamber", "an oxygen station": the article for a name.
-fn a_or_an(name: &str) -> String {
-    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
-    format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
 /// What a sealed suit breathes from (D67): "Sealed, it breathes 36 ml of
@@ -3847,6 +3852,22 @@ mod tests {
             .iter()
             .map(ToString::to_string)
             .collect()
+    }
+
+    #[test]
+    fn the_build_screen_says_an_before_a_vowel() {
+        // "Builds a oxygen scrubber" was wrong; the article follows the
+        // name. Every construction the workshop knows is checked.
+        let world = workshop(true);
+        let known = world.known_constructions();
+        let scrubber = known
+            .iter()
+            .position(|&n| world.content().constructions()[usize::from(n)].id == "oxygen_scrubber");
+        let texts = building_texts(&world, scrubber.expect("the workshop knows the scrubber"));
+        assert!(
+            texts.iter().any(|t| t == "Builds an oxygen scrubber."),
+            "{texts:?}"
+        );
     }
 
     #[test]

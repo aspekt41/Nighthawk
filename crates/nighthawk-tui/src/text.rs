@@ -408,9 +408,10 @@ pub fn pocket_name(world: &World, worn: usize, pocket: usize) -> String {
 }
 
 /// `name` after "a", or "an" if it starts with a vowel: "a shiv (Bone)",
-/// "an item".
-fn a_or_an(name: &str) -> String {
-    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+/// "an item", "an oxygen scrubber". Shared by every screen that names one
+/// thing.
+pub(crate) fn a_or_an(name: &str) -> String {
+    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']);
     format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
@@ -756,6 +757,15 @@ pub fn sound_text(sound: Sound) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::a_or_an;
+
+    #[test]
+    fn a_name_starting_with_a_vowel_takes_an() {
+        assert_eq!(a_or_an("oxygen scrubber"), "an oxygen scrubber");
+        assert_eq!(a_or_an("Airlock door"), "an Airlock door");
+        assert_eq!(a_or_an("locker"), "a locker");
+    }
+
     use super::*;
     use nighthawk_sim::{Pos, Tile};
 

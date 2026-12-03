@@ -74,13 +74,44 @@ pub const CONDUCTION_SECONDS: u64 = 60;
 /// warms in minutes but its floor and walls take hours.
 pub const SOLID_PER_MILLE: u64 = 2;
 
-/// How much of the gap between a tile's air and its solid part closes
-/// each step, in thousandths of the flow that would bring them to one
-/// temperature. At 80 a room's air follows its floor and walls over about
-/// twelve minutes: a 300 W heater in a cold 6 × 6 room puts its air about
-/// 7 °C above its floor within half an hour, while the floor and walls
-/// take the best part of a day to catch up.
+/// How much of the gap between a tile's air at normal pressure and its
+/// solid part closes each step, in thousandths of the flow that would
+/// bring them to one temperature. At 80 a room's air follows its floor and
+/// walls over about twelve minutes: a 300 W heater in a cold 6 × 6 room
+/// puts its air about 7 °C above its floor within half an hour, while the
+/// floor and walls take the best part of a day to catch up. Thinner air
+/// holds less heat, so the same walls even it out faster: see
+/// `air_to_solid_per_mille`.
 pub const AIR_TO_SOLID_PER_MILLE: u64 = 80;
+
+/// Normal ship air's pressure in pascals: the air at which
+/// [`AIR_TO_SOLID_PER_MILLE`] and [`air_share`] are as stated.
+/// (`Mix::total` can't be called while compiling, so this adds the three
+/// gases itself; `as` widens each `u32` safely.)
+const NORMAL_PA: u64 = crate::air::Mix::STANDARD.o2 as u64
+    + crate::air::Mix::STANDARD.n2 as u64
+    + crate::air::Mix::STANDARD.co2 as u64;
+
+/// [`AIR_TO_SOLID_PER_MILLE`] for air at `pressure` pascals. The walls
+/// pass heat to and from the air at the same rate whatever its pressure,
+/// so the thinner the air, the bigger the share of its gap they close in a
+/// step: ten times as much at a tenth of normal pressure, and all of it
+/// (1000) in air thinner still.
+pub(crate) fn air_to_solid_per_mille(pressure: u64) -> u64 {
+    let scaled =
+        u128::from(AIR_TO_SOLID_PER_MILLE) * u128::from(NORMAL_PA) / u128::from(pressure.max(1));
+    u64::try_from(scaled.min(1000)).unwrap_or(1000)
+}
+
+/// How much of `heat` put into a tile goes into its air, at `pressure`
+/// pascals: all of it at normal pressure or more, and less the thinner
+/// the air (a tenth at a tenth of normal pressure); the tile's walls and
+/// floor take the rest (see `Map::add_heat`).
+pub(crate) fn air_share(heat: u64, pressure: u64) -> u64 {
+    let part = u128::from(pressure.min(NORMAL_PA));
+    let share = u128::from(heat) * part / u128::from(NORMAL_PA);
+    u64::try_from(share).expect("a share is never more than the heat")
+}
 
 /// The same between two neighbouring solid parts on a deck. At 20 the
 /// walls are good insulators (a hollow panel): heat takes about an hour

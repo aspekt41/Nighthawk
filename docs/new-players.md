@@ -79,9 +79,9 @@ north wall of this short corridor, beside the airlock, is the emergency
 locker: `e`, `k`, Enter takes a fuse, a hull patch kit and a makeshift hammer.
 
 The rescue suit doesn't fit in your pockets, so put it on from the locker:
-press `W`, move down to **rescue suit**, press Enter. (Careful: Enter on the
-jumpsuit at the top of that list takes it *off*.) The sidebar now shows
-`Suit 3:42`, minutes of oxygen.
+press `W` (the highlight starts on the **rescue suit**, the first thing you
+could put on) and press Enter. The sidebar now shows `Suit 3:42`, minutes of
+oxygen.
 
 ### 4. Cross to the generator
 
@@ -198,12 +198,7 @@ rooms around it and out through the hull into space.
 
 ## Rough edges
 
-This is an early version:
-
-- **Heat can't hurt you yet.** A sealed room you live in warms for days
-  before it settles (see above), and nothing cools it but turning machines
-  off. Cold decks stay cold a long time after you seal them: their walls
-  must warm before their air will stay warm.
-- **Thin air reads hot.** In the venting passage the temperature can show
-  hundreds of degrees as the last air leaves. Don't trust it, and don't
-  linger out there.
+This is an early version. **Heat can't hurt you yet.** A sealed room you
+live in warms for days before it settles (see above), and nothing cools it
+but turning machines off. Cold decks stay cold a long time after you seal
+them: their walls must warm before their air will stay warm.

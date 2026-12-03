@@ -340,7 +340,7 @@ impl Editor {
         let at = self.cursor;
         let item = palette::new_item(&self.map.content, kind);
         let name = palette::name(&self.map.content, Brush::Item(kind));
-        self.change(&format!("Put a {name} in."), |m| {
+        self.change(&format!("Put {} in.", crate::text::a_or_an(&name)), |m| {
             m.put_in_furniture(at, item)
         });
     }

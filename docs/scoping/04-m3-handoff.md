@@ -10,7 +10,7 @@ Written at the end of M2 (D73) for a fresh agent starting M3. Source of truth is
 4. The plan is D74; M3.1 (D75), M3.2 (D77), M3.3 (D78), M3.4 (D79) were done at time of writing; continue from the roadmap.
 
 **Facts you'll need** (checked against the repo):
-- **Next decision number: D97.** Add rows at the end of the `docs/scoping/03-decisions.md` table (four columns: id, decision, why, areas).
+- **Next decision number: D98.** Add rows at the end of the `docs/scoping/03-decisions.md` table (four columns: id, decision, why, areas).
 - **Save version: 40** (reads only 40; `SAVE_VERSION` in `crates/nighthawk-sim/src/save.rs`). If saved layout changes (new field on a content type or `World`): bump it, update the two version tests in `save.rs` ("version N" asserts and old-save message), then `agent-tools/bless.py -p nighthawk-sim the_save_format_is_stable crates/nighthawk-sim/src/save.rs EXPECTED_SAVE`.
 - **Golden hash:** content is in the state hash, so content changes move `EXPECTED_STATE_HASH` (`crates/nighthawk-sim/tests/determinism.rs`). If the failure still says 1866 s and 74 ambient sounds, the game played the same: take the new hash and say why in the commit. If those numbers change, find out why first.
 - **M2 exit test** `crates/nighthawk-sim/tests/reachable.rs` proves every craft is makeable from a fresh start; extend it so everything buildable is proved reachable.

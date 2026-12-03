@@ -480,17 +480,35 @@ impl Map {
         heat::temperature(self.heat[i], self.air[i].total())
     }
 
-    /// Puts `joules` of heat into the air at `p`, as a machine's waste heat
-    /// does (D78), and returns whether it went in: a tile with no air has
-    /// nothing to warm.
+    /// Puts `joules` of heat into the tile at `p`, as a machine's waste
+    /// heat does (D78) and your body's does (D83), and returns whether it
+    /// went in: a tile with neither air nor a solid part has nothing to
+    /// warm.
+    ///
+    /// The air takes its share in proportion to how full it is (all of it
+    /// at normal pressure or more), and the tile's walls and floor take the
+    /// rest. In thin air there's little to carry heat away, so it goes into
+    /// what you touch: otherwise a few watts would heat the last wisps of
+    /// a venting room to hundreds of degrees.
     pub(crate) fn add_heat(&mut self, p: Pos, joules: u64) -> bool {
-        let Some(i) = self.index(p).filter(|&i| self.air[i].total() > 0) else {
+        let Some(i) = self.index(p) else {
             return false;
         };
+        let (pressure, has_solid) = (self.air[i].total(), self.solid_capacity_of(i) > 0);
+        if pressure == 0 && !has_solid {
+            return false;
+        }
         let heat = joules * heat::HEAT_PER_JOULE;
-        self.heat[i] += heat;
+        let to_air = match has_solid {
+            true => heat::air_share(heat, pressure),
+            false => heat,
+        };
+        self.heat[i] += to_air;
+        self.solid[i] += heat - to_air;
         self.heat_added += heat;
-        self.heat_changed(i);
+        if to_air > 0 {
+            self.heat_changed(i);
+        }
         true
     }
 
