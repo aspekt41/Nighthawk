@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn opening_a_missing_or_broken_file_says_which() {
-        let content = load_start_map(None).unwrap().content;
+        let content = load_start_map(Some("aft_ring")).unwrap().content;
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("none.json");
         let err = open(&missing, &content).unwrap_err();
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn an_unchanged_map_saves_as_the_game_writes_it_and_loads_back_the_same() {
-        let content = load_start_map(None).unwrap().content;
+        let content = load_start_map(Some("aft_ring")).unwrap().content;
         let map = open(&start_file(), &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("copy.json");
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_save_that_cant_be_written_or_checked_leaves_the_file_alone() {
-        let content = load_start_map(None).unwrap().content;
+        let content = load_start_map(Some("aft_ring")).unwrap().content;
         let map = open(&start_file(), &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         // No such folder: the write fails, and says where.

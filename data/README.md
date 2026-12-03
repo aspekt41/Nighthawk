@@ -384,8 +384,8 @@ Same `id`, `name`, `outside`, `player_wears`, `intro`, `decks[].name/pressure/te
 
 ### The shipped maps
 
-- **`aft_ring.json`**, *Aft habitation ring*: the starting ship, two decks of 38 × 14; most tests play on it.
-- **`nighthawk.json`**, *The Nighthawk* (D91): five decks of 64 × 32 (stasis and medical, crew quarters, maintenance, hydroponics, engineering and command), about 820 pieces of furniture. Each deck has its own power source to restore (networks don't climb decks) and its own wiring with burnt runs and switches off. `--ship nighthawk`.
+- **`nighthawk.json`**, *The Nighthawk* (D91), the ship new games start on (D95): five decks of 64 × 32 (stasis and medical, crew quarters, maintenance, hydroponics, engineering and command), about 820 pieces of furniture. Each deck has its own power source to restore (networks don't climb decks) and its own wiring with burnt runs and switches off.
+- **`aft_ring.json`**, *Aft habitation ring*: a small two-deck ring (38 × 14) with the same generator rescue; most tests play on it. `--ship aft_ring`.
 - **`shuttle.json`**, *Shuttle Kestrel*: a tiny non-box ship (experiment): differently sized decks, the cockpit at an `origin`, space around the hull. `--ship shuttle`.
 
 ### Stairs

@@ -1202,7 +1202,7 @@ mod tests {
     fn new_app(seed: Option<u64>) -> (App, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(
-            load_start_map(None).unwrap(),
+            load_start_map(Some("aft_ring")).unwrap(),
             crate::skin::Skin::shipped().clone(),
             Some(SaveSlot::in_dir(dir.path())),
             seed,
@@ -1381,7 +1381,7 @@ mod tests {
         std::fs::write(&blocker, "").unwrap();
         let slot = SaveSlot::in_dir(&blocker);
         let mut app = App::new(
-            load_start_map(None).unwrap(),
+            load_start_map(Some("aft_ring")).unwrap(),
             crate::skin::Skin::shipped().clone(),
             Some(slot),
             Some(7),
@@ -1434,7 +1434,7 @@ mod tests {
     #[test]
     fn without_a_save_folder_you_can_still_play_and_leave() {
         let mut app = App::new(
-            load_start_map(None).unwrap(),
+            load_start_map(Some("aft_ring")).unwrap(),
             crate::skin::Skin::shipped().clone(),
             None,
             None,
@@ -1454,7 +1454,7 @@ mod tests {
         // Can't normally be reached (Continue is greyed out), but `choose`
         // must still handle it.
         let mut app = App::new(
-            load_start_map(None).unwrap(),
+            load_start_map(Some("aft_ring")).unwrap(),
             crate::skin::Skin::shipped().clone(),
             None,
             None,

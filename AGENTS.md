@@ -39,7 +39,7 @@ From the repository root; toolchain pinned in `rust-toolchain.toml`.
 scripts/check.sh                                  # ALL gates: fmt, clippy, tests, docs, coverage, complexity
 scripts/bench.sh                                  # how fast the sim is: 8 hours on three ships (D90)
 cargo run -p nighthawk-tui                        # run the game (needs a real terminal; see below)
-cargo run -p nighthawk-tui -- --ship nighthawk    # new games on the big ship (D91)
+cargo run -p nighthawk-tui -- --ship aft_ring     # new games on the small test ring (default: the Nighthawk, D95)
 cargo test --workspace                            # all tests (run from root, not a crate dir)
 cargo test -p nighthawk-sim <name_fragment>       # a subset of tests
 cargo fmt --all                                   # format
@@ -168,11 +168,14 @@ Linux and tests on Linux and macOS, this one also in release mode.
 - **Expected extra events:** test content using `scrap` teaches
   constructions, so tests picking up scrap and comparing every event see
   `InspiredToBuild`; update them and say why.
-- **Two ships (D91):** `data/maps/aft_ring.json`, the default start
-  (`common::start_world`, most scripted tests); `data/maps/nighthawk.json`,
-  five 64 × 32 decks (`--ship nighthawk`; `tests/nighthawk.rs`). Content
-  tests (`tests/content.rs`, `tests/reachable.rs`) cover every shipped map,
-  so new content need only be on *some* ship (or made).
+- **Ships (D91, D95):** `data/maps/nighthawk.json`, five 64 × 32 decks,
+  is what new games start on (`tests/nighthawk.rs` plays its opening);
+  `data/maps/aft_ring.json`, a small two-deck ring (`--ship aft_ring`), is
+  the test fixture: `common::start_world` and most scripted sim tests, and
+  TUI tests via `load_start_map(Some("aft_ring"))`; `shuttle.json` is a demo
+  of a ship that isn't a box. Content tests (`tests/content.rs`,
+  `tests/reachable.rs`) cover every shipped map, so new content need only be
+  on *some* ship (or made).
 - **New furniture** needs a smash and a dismantle recipe; a dismantling tool
   other than SCREW goes in `dismantling_tool` in `tests/content.rs`.
 - **Shipped maps are ids only (D94):** deck `tiles` rows are runs like
@@ -347,11 +350,8 @@ In the same commit as the code:
   file if agents are affected.
 - Changed a content format: `data/README.md`.
 
-Repository markdown is the source of truth. Mirror scoping-doc changes to
-the owner's Claude Docs copy (*Nighthawk — Research & Scoping*, a tab per
-file) when your tools reach it, else say it needs updating: a decision is a
-row inserted after the last in the Decisions tab's table; a roadmap change
-replaces the exact text in its cell.
+The repository's markdown is the only copy of the docs (D95): there's no
+outside copy to mirror.
 
 ## Commits
 

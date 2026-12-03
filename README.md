@@ -35,8 +35,8 @@ deeper in, where the reclaimed rooms are your base.
   pure, deterministic library, so the same seed and moves replay exactly.
 - **Status:** early and in active development. Milestones M0 to M3 are done
   (the world, items and crafting, building and power). M4, a bigger and more
-  dangerous ship, is under way: the big ship is playable with `--ship
-  nighthawk`, while creatures, lore and warm clothing are still to come.
+  dangerous ship, is under way: the big ship, the Nighthawk, is where new
+  games start, while creatures, lore and warm clothing are still to come.
   See [the roadmap](docs/scoping/02-scope-and-roadmap.md).
 
 ## Install and play
@@ -48,14 +48,14 @@ settings) is in [TOOLING.md](TOOLING.md). From the repository root:
 ```sh
 cargo run -p nighthawk-tui                       # the title menu
 cargo run -p nighthawk-tui -- --seed 42          # straight into a game, from seed 42
-cargo run -p nighthawk-tui -- --ship nighthawk   # new games on the big ship
+cargo run -p nighthawk-tui -- --ship aft_ring    # new games on the small ring
 cargo run -p nighthawk-tui -- --edit aft_ring    # the level editor
 cargo run -p nighthawk-tui -- --help             # every option
 ```
 
-- **Ships** are in `data/maps/`: `aft_ring` (the default, two decks),
-  `nighthawk` (five decks of 64 x 32) and `shuttle` (a small, oddly shaped
-  test ship).
+- **Ships** are in `data/maps/`: `nighthawk` (the default, five decks of
+  64 x 32), `aft_ring` (a small two-deck ring) and `shuttle` (a small, oddly
+  shaped test ship).
 - **Title menu:** `n` new game, `c` continue, `e` edit a ship, `q` quit.
 - **In a game:** press `?` for the keys you can use where you are. Move with
   the arrows, `hjkl`/`yubn` or the numpad. `q` saves and returns to the menu,
@@ -92,9 +92,6 @@ and `scripts/bench.sh` measures how fast the sim is.
 - Research: [genre landscape](docs/research/01-genre-landscape.md),
   [progression loop](docs/research/02-progression-loop-design.md),
   [terminal tech stack](docs/research/03-terminal-tech-stack.md)
-
-The research and scoping docs are also mirrored in a commentable Claude Docs
-copy; the markdown here is the source of truth.
 
 ## Layout
 

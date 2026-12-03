@@ -72,12 +72,12 @@ mod tests {
 
     #[test]
     fn an_empty_query_finds_nothing() {
-        assert!(matches(&load_start_map(None).unwrap(), "").is_empty());
+        assert!(matches(&load_start_map(Some("aft_ring")).unwrap(), "").is_empty());
     }
 
     #[test]
     fn lockers_holding_a_laser_cutter_are_found_by_what_they_hold() {
-        let map = load_start_map(None).unwrap();
+        let map = load_start_map(Some("aft_ring")).unwrap();
         let found = matches(&map, "Laser_Cutter");
         assert!(!found.is_empty());
         let cutter = map.content.item_type_index("basic_laser_cutter").unwrap();
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn structures_cable_and_floor_items_are_found_in_reading_order() {
-        let mut map = load_start_map(None).unwrap();
+        let mut map = load_start_map(Some("aft_ring")).unwrap();
         let bulkheads = matches(&map, "bulkhead");
         assert!(bulkheads.len() > 10);
         let order: Vec<_> = bulkheads.iter().map(|&p| reading(p)).collect();
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn items_inside_items_are_found_too() {
-        let mut map = load_start_map(None).unwrap();
+        let mut map = load_start_map(Some("aft_ring")).unwrap();
         let types = map.content.item_types();
         let pocketed = types.iter().position(|t| !t.pockets().is_empty()).unwrap();
         let pocketed = u16::try_from(pocketed).unwrap();

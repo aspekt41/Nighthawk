@@ -452,7 +452,7 @@ mod tests {
     use nighthawk_sim::{Command, Dir, Pos, parse_map};
 
     fn real_world() -> World {
-        World::new(crate::content::load_start_map(None).unwrap(), 1)
+        World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1)
     }
 
     /// The shipped action keys.

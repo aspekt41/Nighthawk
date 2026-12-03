@@ -12,8 +12,9 @@ use nighthawk_sim::{Content, ContentError, ContentFile, LoadedMap, MapError, par
 
 use crate::skin::{Skin, SkinError};
 
-/// The map a new game starts on, as a file name in `data/maps/` (no `.json`).
-pub const START_MAP: &str = "aft_ring";
+/// The map a new game starts on unless `--ship` names another, as a file
+/// name in `data/maps/` (no `.json`): the Nighthawk, the big ship (D95).
+pub const START_MAP: &str = "nighthawk";
 
 /// Environment variable that points at a data folder somewhere else.
 const DATA_ENV: &str = "NIGHTHAWK_DATA";
@@ -220,7 +221,7 @@ mod tests {
     #[test]
     fn ship_files_are_found_in_the_data_folder_or_given_as_paths() {
         let start = ship_file(START_MAP);
-        assert!(start.ends_with("maps/aft_ring.json"), "{start:?}");
+        assert!(start.ends_with("maps/nighthawk.json"), "{start:?}");
         assert!(start.is_file());
         assert_eq!(ship_file("/tmp/copy.json"), PathBuf::from("/tmp/copy.json"));
     }
@@ -228,14 +229,14 @@ mod tests {
     #[test]
     fn the_start_world_loads_from_the_default_locations() {
         let map = load_start_map(None).unwrap();
-        assert_eq!(map.name, "Aft habitation ring");
-        assert_eq!(map.deck_names[0], "Stasis bay");
+        assert_eq!(map.name, "The Nighthawk");
+        assert_eq!(map.deck_names[0], "Stasis and medical deck");
     }
 
     #[test]
     fn loads_the_real_starting_map() {
         let world = nighthawk_sim::World::new(load_map(&repo_data_dir(), START_MAP).unwrap(), 1);
-        assert_eq!(world.area_name(), "Stasis bay");
+        assert_eq!(world.area_name(), "Stasis and medical deck");
         assert_eq!(world.seconds(), 0);
     }
 

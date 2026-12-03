@@ -40,7 +40,7 @@ format-on-save); it reads the same toolchain file.
 ```sh
 cargo run -p nighthawk-tui                              # debug build; title menu
 cargo run -p nighthawk-tui -- --seed 42                 # skip the menu (args after --)
-cargo run -p nighthawk-tui -- --ship nighthawk          # new games on the big ship
+cargo run -p nighthawk-tui -- --ship aft_ring           # new games on the small ring (the Nighthawk is the default)
 cargo run -p nighthawk-tui -- --edit /tmp/copy.json     # level editor on a map file
 cargo run -p nighthawk-tui --release                    # optimised
 cargo build --workspace

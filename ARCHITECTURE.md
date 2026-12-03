@@ -45,7 +45,7 @@ never a particular thing: no Rust outside tests names an id like `"door"`
 | `crafts/` | `craft.rs` | Items to items (`C` screen) |
 | `constructions/` | `construction.rs` | What you build on a tile (`B` screen) |
 | `wear/` | `wear.rs` | What wears out, how fast, what mends it (D89) |
-| `maps/` | `map_file.rs`, `map_file/` | Ships: decks, items, furniture, wiring. `aft_ring` starts a game; `nighthawk` is the big ship (`--ship`, D91) |
+| `maps/` | `map_file.rs`, `map_file/` | Ships: decks, items, furniture, wiring. `nighthawk` starts a game (D95); `aft_ring` and `shuttle` with `--ship` |
 
 `content.rs` loads the folders in `CONTENT_FOLDERS` order (a kind may refer
 only to earlier kinds) into one `Content`. Each module has a `Deserialize` type

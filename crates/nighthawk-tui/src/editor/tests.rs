@@ -49,7 +49,9 @@ fn editor_on(file: &Path) -> (Editor, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("ship.json");
     fs::copy(file, &copy).unwrap();
-    let content = crate::content::load_start_map(None).unwrap().content;
+    let content = crate::content::load_start_map(Some("aft_ring"))
+        .unwrap()
+        .content;
     (Editor::open(&copy, &content).unwrap(), dir)
 }
 
@@ -790,7 +792,7 @@ fn app_with_ship() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("ship.json");
     fs::copy(start_file(), &copy).unwrap();
-    let map = crate::content::load_start_map(None).unwrap();
+    let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
     let mut app = App::new(
         map,
         crate::skin::Skin::shipped().clone(),

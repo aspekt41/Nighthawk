@@ -2405,7 +2405,7 @@ mod tests {
 
     #[test]
     fn render_draws_whichever_screen_the_app_is_on() {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         let on_title = crate::app::App::new(map.clone(), Skin::shipped().clone(), None, None, || 1);
         assert!(draw_screen(80, 24, |f| render(&on_title, f)).contains("N I G H T H A W K"));
         let playing = crate::app::App::new(map, Skin::shipped().clone(), None, Some(5), || 1);
@@ -2667,7 +2667,7 @@ mod tests {
 
     #[test]
     fn the_real_map_shows_its_ladder_and_deck_name() {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         let mut world = World::new(map, 1);
         // Walk to the ladder at (27, 2) and look at the screen there.
         for _ in 0..5 {
@@ -2790,7 +2790,7 @@ mod tests {
 
     #[test]
     fn the_heat_overlay_shows_the_cold_crew_deck_and_is_labelled() {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         let mut world = World::new(map, 1);
         let heat = View {
             overlay: Some(Overlay::Heat),
@@ -2992,7 +2992,7 @@ mod tests {
     // --- Look mode and materials -----------------------------------------------
 
     fn real_world() -> World {
-        World::new(crate::content::load_start_map(None).unwrap(), 1)
+        World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1)
     }
 
     /// The real world, after taking the gear (the cutter and the lamp)
@@ -3645,7 +3645,7 @@ mod tests {
     fn the_app_draws_its_inventory_in_whichever_face_it_is_in() {
         use crate::keys::GameAction;
         let mut app = crate::app::App::new(
-            crate::content::load_start_map(None).unwrap(),
+            crate::content::load_start_map(Some("aft_ring")).unwrap(),
             Skin::shipped().clone(),
             None,
             Some(7),

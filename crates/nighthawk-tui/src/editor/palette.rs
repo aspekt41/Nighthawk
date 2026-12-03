@@ -163,7 +163,7 @@ mod tests {
     use crate::content::load_start_map;
 
     fn map() -> LoadedMap {
-        load_start_map(None).unwrap()
+        load_start_map(Some("aft_ring")).unwrap()
     }
 
     #[test]

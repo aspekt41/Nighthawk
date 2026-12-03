@@ -32,8 +32,8 @@ usage: nighthawk-tui [--seed <number>] [--ship <name>] [--edit <ship or file>]
 
   --seed <number>   start from a specific seed (0 to 18446744073709551615);
                     the same seed and the same moves give the same game
-  --ship <name>     start new games on another ship in data/maps/, like
-                    nighthawk (the big ship, still being built)
+  --ship <name>     start new games on another ship in data/maps/ than
+                    the Nighthawk: aft_ring (a small ring) or shuttle
   --edit <ship>     open the level editor on a ship in data/maps/ (like
                     aft_ring), or on a map file (any path with a / or
                     ending in .json); saving writes over that file

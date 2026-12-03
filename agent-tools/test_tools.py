@@ -522,7 +522,8 @@ class PlayInTmuxTests(unittest.TestCase):
     def test_a_real_game_shows_its_screen_and_leaves_no_session_behind(self):
         # play.py builds the game first (quick when nothing changed), so
         # this never runs a stale binary that can't read today's data.
-        status, out, _ = run(play, ["lll", "--grep", "Pos"])
+        # The small ring is the fixture: the default ship may change.
+        status, out, _ = run(play, ["--ship", "aft_ring", "lll", "--grep", "Pos"])
         self.assertEqual(status, 0, out)
         self.assertIn("Pos 13, 7", out)
         sessions = subprocess.run(
