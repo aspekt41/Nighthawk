@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::air::{Mix, vent_ppm, vented_amount};
 use crate::hash::Fnv64;
 use crate::heat::{self, ROOM_TEMPERATURE_MK};
-use crate::pos::{Dir, Pos, Vertical};
+use crate::pos::{Pos, Vertical};
 use crate::space::Survey;
 use crate::wear::CONDITION_FULL;
 use std::sync::Arc;
@@ -21,6 +21,8 @@ mod reference;
 // along, and the wrapper that holds it and the wiring.
 mod kept;
 mod layout;
+// The heat in every tile's solid part, and how it moves (D96).
+mod solid;
 
 /// What a tile is like, for the simulation: the properties of its
 /// structure (decision D47), like whether you can walk on it and whether it
@@ -182,6 +184,7 @@ impl std::error::Error for StairsError {}
 /// | `Map::set_condition` | wear | throws away the wiring, only when something breaks or is mended |
 /// | `Map::set_air`, `Map::convert_air` | air | marks its space unsettled and moving |
 /// | `Map::add_heat`, `Map::set_temperature` | heat | marks its space moving |
+/// | `Map::conduct_heat` | heat in air and solid parts | marks each space whose air it warmed or cooled moving |
 /// | `Map::set_material` | material | nothing: the layout and wiring don't depend on it |
 ///
 /// Code *inside* `map.rs` and `map/` can write the fields directly, so
@@ -215,11 +218,24 @@ pub struct Map {
     /// pressure (Pa) times its temperature (mK). See [`crate::heat`].
     /// Tiles with no air have no heat.
     heat: Vec<u64>,
+    /// The heat in each tile's solid part (D96), in the same order and
+    /// units: its capacity (see `capacities`) times its temperature (mK).
+    /// Deep space (`outside` tiles) has none.
+    solid: Vec<u64>,
+    /// How much heat a tile's solid part holds per millikelvin, for each
+    /// material (an index into the world's list, like `made_of`): see
+    /// [`heat::solid_capacity`]. Worked out from the content, which never
+    /// changes in a game, so it's not saved: the world fills it in when a
+    /// map is built or loaded (`Map::set_solid_capacities`). Empty for maps
+    /// built in code, whose tiles then have no solid part.
+    #[serde(skip)]
+    capacities: Vec<u64>,
     /// Heat lost to space so far, through the hull or with vented air.
     /// Heat on the ship plus heat lost always equals the heat the ship
     /// started with.
     heat_lost: u64,
-    /// Heat machines have put into the air so far (D78): heat on the ship
+    /// Heat machines have put into the air so far (D78), and heat a solid
+    /// part gained when what it's made of changed (D96): heat on the ship
     /// plus heat lost always equals the heat the ship started with plus
     /// this.
     heat_added: u64,
@@ -278,6 +294,8 @@ impl Map {
             air: vec![Mix::VACUUM; len],
             vented: [0; 3],
             heat: vec![0; len],
+            solid: vec![0; len],
+            capacities: Vec::new(),
             heat_lost: 0,
             heat_added: 0,
             breathed: 0,
@@ -375,10 +393,13 @@ impl Map {
     }
 
     /// Sets what the tile at `p` is made of. Positions off the map are
-    /// ignored.
+    /// ignored. Its solid part keeps its temperature, so holds more or
+    /// less heat (D96).
     pub(crate) fn set_material(&mut self, p: Pos, material: u16) {
         if let Some(i) = self.index(p) {
+            let capacity = self.solid_capacity_of(i);
             self.made_of[i] = material;
+            self.recapacity(i, capacity);
         }
     }
 
@@ -401,12 +422,18 @@ impl Map {
     /// This is the only way a tile changes in a game (loading a save
     /// uses [`Map::rebuild_tiles`]), so it's where the kept layout and
     /// wiring are thrown away, to be worked out again (D90).
+    ///
+    /// Every structure's solid part is the same share of its tile, so it
+    /// keeps its heat, unless the tile becomes deep space or stops being
+    /// it (D96).
     pub(crate) fn place(&mut self, p: Pos, structure: u16, tile: Tile) {
         if let Some(i) = self.index(p) {
+            let capacity = self.solid_capacity_of(i);
             self.structure[i] = structure;
             self.tiles[i] = tile;
             self.condition[i] = CONDITION_FULL;
             self.tiles_changed();
+            self.recapacity(i, capacity);
         }
     }
 
@@ -518,19 +545,21 @@ impl Map {
         }
     }
 
-    /// Sets the temperature of all the air on deck `z`. Used when a map is
-    /// first built, after its air is in.
+    /// Sets the temperature of all the air and solid parts on deck `z`.
+    /// Used when a map is first built, after its air is in.
     pub(crate) fn set_deck_temperature(&mut self, z: i32, mk: u32) {
         let on_deck: Vec<Pos> = self.positions().filter(|p| p.z == z).collect();
         for p in on_deck {
             self.set_temperature(p, mk);
+            self.set_solid_temperature(p, mk);
         }
     }
 
-    /// All the heat on the ship. Together with [`Map::heat_lost`] it always
-    /// adds up to the heat the ship started with.
+    /// All the heat on the ship, in its air and its solid parts. Together
+    /// with [`Map::heat_lost`] it always adds up to the heat the ship
+    /// started with plus [`Map::heat_added`].
     pub fn total_heat(&self) -> u64 {
-        self.heat.iter().sum()
+        self.heat.iter().chain(&self.solid).sum()
     }
 
     /// Heat lost to space so far, through the hull or with vented air.
@@ -538,10 +567,11 @@ impl Map {
         self.heat_lost
     }
 
-    /// One second of heat moving (decision D34): neighbouring tiles of air
-    /// even out a little, and tiles against the outer hull lose some to
-    /// space. (Heat carried by moving air is handled by
-    /// [`Map::spread_air`], as the air moves.)
+    /// One second of heat moving in the air (decision D34): neighbouring
+    /// tiles of air even out a little. (Heat carried by moving air is
+    /// handled by [`Map::spread_air`], as the air moves; heat moving into
+    /// and through the solid parts, and out to space, by
+    /// [`Map::conduct_heat`], once a minute, D96.)
     ///
     /// Heat moves only within a space (the links join its tiles), so each
     /// space is worked on its own. A space where no heat moved last
@@ -562,39 +592,16 @@ impl Map {
         self.keep_layout(layout);
     }
 
-    /// One second of heat moving in space number `n` of `layout`: between
-    /// its tiles, then out through the hull. Returns whether any moved.
+    /// One second of heat moving between the tiles of air in space number
+    /// `n` of `layout`. Returns whether any moved.
     fn spread_heat_in(&mut self, layout: &mut layout::Layout, n: usize) -> bool {
-        let (tiles, links, hull, scratch) = layout.heat_parts(n);
+        let (tiles, links, scratch) = layout.heat_parts(n);
         for &i in tiles {
             scratch.pressure[i] = self.air[i].total();
         }
         let pressure = &scratch.pressure;
         let temperatures = &mut scratch.temperatures;
-        let mut moved = heat::exchange(&mut self.heat, pressure, temperatures, tiles, links);
-        // Only tiles beside the hull lose heat to it: for the rest, the
-        // loss through no faces is nothing.
-        for &(i, faces) in hull {
-            let lost = heat::hull_loss(self.heat[i], pressure[i], faces);
-            self.heat[i] -= lost;
-            self.heat_lost += lost;
-            moved |= lost > 0;
-        }
-        moved
-    }
-
-    /// Whether `p` is part of the outer hull: a solid tile of the ship
-    /// with deep space behind it, either past the map's border or in an
-    /// `outside` tile beside it (a ship that isn't a box).
-    pub fn is_outer_hull(&self, p: Pos) -> bool {
-        let solid = self.get(p).is_some_and(|t| !t.holds_air() && !t.outside);
-        let on_border = p.x == 0 || p.y == 0 || p.x == self.width - 1 || p.y == self.height - 1;
-        let beside_space = || {
-            let sides = [Dir::North, Dir::East, Dir::South, Dir::West];
-            let outside = |d: Dir| self.get(p.step(d)).is_some_and(|t| t.outside);
-            sides.into_iter().any(outside)
-        };
-        solid && (on_border || beside_space())
+        heat::exchange(&mut self.heat, pressure, temperatures, tiles, links)
     }
 
     /// Fills every air-holding tile on deck `z` with `mix`. Used when a map
@@ -822,12 +829,25 @@ impl Map {
         }
     }
 
-    /// Checks no tile has heat without air to hold it.
+    /// Checks every tile has solid heat, no tile has heat without air to
+    /// hold it, and none has solid heat without a solid part (deep space).
     fn check_heat(&self) -> Result<(), String> {
+        if self.solid.len() != self.tiles.len() {
+            let (tiles, solid) = (self.tiles.len(), self.solid.len());
+            return Err(format!("map has {tiles} tiles but solid heat for {solid}"));
+        }
         let warm_vacuum =
             (0..self.heat.len()).find(|&i| self.heat[i] > 0 && self.air[i].total() == 0);
-        match warm_vacuum {
-            Some(i) => Err(format!("tile at {:?} has heat but no air", self.pos_of(i))),
+        if let Some(i) = warm_vacuum {
+            return Err(format!("tile at {:?} has heat but no air", self.pos_of(i)));
+        }
+        let warm_nothing =
+            (0..self.solid.len()).find(|&i| self.solid[i] > 0 && self.solid_capacity_of(i) == 0);
+        match warm_nothing {
+            Some(i) => Err(format!(
+                "tile at {:?} has solid heat but nothing solid",
+                self.pos_of(i)
+            )),
             None => Ok(()),
         }
     }
@@ -880,7 +900,7 @@ impl Map {
         for &condition in self.condition.iter().chain(&self.cable_condition) {
             h.u64(u64::from(condition));
         }
-        for &heat in &self.heat {
+        for &heat in self.heat.iter().chain(&self.solid) {
             h.u64(heat);
         }
         for mix in &self.air {
@@ -1453,74 +1473,16 @@ mod heat_tests {
     }
 
     #[test]
-    fn only_tiles_beside_the_outer_hull_face_it() {
-        let map = room();
-        let faces = |x, y| map.hull_faces(map.index_of(Pos::new(x, y, 0)).unwrap());
-        assert_eq!(faces(1, 1), 2, "a corner touches two hull tiles");
-        assert_eq!(faces(2, 1), 1);
-        assert_eq!(faces(2, 2), 0, "the middle touches none");
-        assert_eq!(faces(0, 0), 0, "the hull itself holds no air");
-    }
-
-    #[test]
-    fn the_outer_hull_is_the_solid_border() {
+    fn air_alone_keeps_its_heat_however_long_it_waits() {
+        // A map built in code has no solid parts: the air of a sealed
+        // room neither gains nor loses heat, wherever it is (D96).
         let mut map = room();
-        assert!(map.is_outer_hull(Pos::new(0, 2, 0)));
-        assert!(!map.is_outer_hull(Pos::new(2, 2, 0)), "floor inside");
-        assert!(!map.is_outer_hull(Pos::new(9, 9, 9)), "off the map");
-        map.set(Pos::new(0, 2, 0), Tile::FLOOR);
-        assert!(
-            !map.is_outer_hull(Pos::new(0, 2, 0)),
-            "open border tiles aren't hull"
-        );
-    }
-
-    #[test]
-    fn a_wall_beside_space_is_outer_hull_and_space_is_not() {
-        // A 7-wide map: space down its west side, so the room's west
-        // wall (x = 1) is hull though it isn't on the border.
-        let space = Tile {
-            outside: true,
-            see_through: true,
-            ..Tile::WALL
-        };
-        let mut map = Map::filled(7, 5, 1, Tile::WALL);
-        for y in 0..5 {
-            map.set(Pos::new(0, y, 0), space);
-        }
-        for (x, y) in (2..5).flat_map(|x| (1..4).map(move |y| (x, y))) {
-            map.set(Pos::new(x, y, 0), Tile::FLOOR);
-        }
-        assert!(map.is_outer_hull(Pos::new(1, 2, 0)), "beside space");
-        assert!(!map.is_outer_hull(Pos::new(0, 2, 0)), "space isn't hull");
-        let faces = map.hull_faces(map.index_of(Pos::new(2, 2, 0)).unwrap());
-        assert_eq!(faces, 1, "the room's west tile faces the hull by space");
-    }
-
-    #[test]
-    fn inner_bulkheads_are_not_hull() {
-        // A wall inside the map has ship on both sides, not space.
-        let mut map = Map::filled(7, 3, 1, Tile::WALL);
-        for x in 1..6 {
-            map.set(Pos::new(x, 1, 0), Tile::FLOOR);
-        }
-        map.set(Pos::new(3, 1, 0), Tile::WALL);
-        // (2, 1) has hull above and below, and the inner wall to its east.
-        assert_eq!(map.hull_faces(map.index_of(Pos::new(2, 1, 0)).unwrap()), 2);
-    }
-
-    #[test]
-    fn the_hull_slowly_cools_a_room_and_the_heat_is_accounted_for() {
-        let mut map = room();
-        let start = map.total_heat();
+        let start = map.clone();
         for _ in 0..600 {
             map.spread_heat();
-            assert_eq!(total_accounted(&map), start);
         }
-        let middle = map.temperature(Pos::new(2, 2, 0)).unwrap();
-        assert!(middle < ROOM_TEMPERATURE_MK, "cooler after ten minutes");
-        assert!(middle > celsius_to_mk(15), "but only a little: {middle} mK");
-        assert!(map.heat_lost() > 0);
+        map.conduct_heat();
+        assert_eq!(map, start);
     }
 
     #[test]

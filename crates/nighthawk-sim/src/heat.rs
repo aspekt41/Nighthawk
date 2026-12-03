@@ -9,17 +9,39 @@
 //! rounding: the same trick as the air (D28). A tile's temperature is
 //! worked out when needed: heat ÷ pressure.
 //!
-//! Each second, heat moves in three ways (see [`crate::Map::spread_heat`]
-//! and [`carry`]):
+//! Each second, heat in the air moves in two ways (see
+//! [`crate::Map::spread_heat`] and [`carry`]):
 //! - **with moving air**: when air rushes from one tile into another, it
 //!   takes its warmth with it;
 //! - **between neighbours**: warm air and cold air side by side mix and
 //!   even out, slowly, over minutes rather than the single second air
-//!   pressure takes;
-//! - **out through the hull**: tiles beside the outer hull lose heat to
-//!   deep space, about a degree an hour in a big room at room temperature.
+//!   pressure takes.
 //!
-//! Vacuum has no temperature at all: no air, no heat.
+//! Vacuum has no air temperature at all: no air, no heat in it.
+//!
+//! # The solid part of every tile (D96)
+//!
+//! Every tile of the ship also has a *solid part*: a wall is a hollow
+//! panel, a floor tile its deck plate and the ceiling over it. Each is
+//! [`SOLID_PER_MILLE`] thousandths solid, of the tile's material, so it
+//! holds heat in proportion to that material's density and specific heat
+//! ([`solid_capacity`]). Solid heat is kept in the same units as the air's
+//! (a joule is [`HEAT_PER_JOULE`] of them), so heat can pass between the
+//! two without converting.
+//!
+//! Once a game minute ([`CONDUCTION_SECONDS`]), heat moves through the
+//! solid parts (see `Map::conduct_heat`, in `map/solid.rs`):
+//! - **between a tile's air and its solid part**, so a room's air follows
+//!   its walls and floor over minutes ([`AIR_TO_SOLID_PER_MILLE`]);
+//! - **between neighbouring solid parts** on a deck, so heat soaks through
+//!   walls over hours and along decks over weeks
+//!   ([`SOLID_TO_SOLID_PER_MILLE`]);
+//! - **out to deep space**, from every solid part with a side facing it
+//!   (past the map's edge, or an `outside` tile), a small fixed share of
+//!   its heat above deep space per face ([`SPACE_LOSS_PER_BILLION`]).
+//!
+//! That's the only way heat leaves the ship, apart from air venting
+//! through hull damage. Air reaches space only through the walls.
 
 /// 0 °C in millikelvin. Temperatures are stored above absolute zero so
 /// they're never negative.
@@ -37,13 +59,43 @@ pub const SPACE_TEMPERATURE_MK: u32 = 3_000;
 /// enough to watch cold creep out of an opened room.
 pub const MIXING_PER_MILLE: u64 = 100;
 
-/// How fast a tile loses heat through each face of outer hull beside it,
-/// in billionths of its heat above deep space per second. A big room like
-/// the stasis bay, with about a quarter of its tiles against the hull,
-/// cools by roughly 1 °C an hour from room temperature. (The real ship's
-/// walls, insulation and furniture would hold heat too; this rate stands
-/// in for all of that.)
-pub const HULL_LOSS_PER_BILLION: u64 = 4_200;
+/// How often heat moves through the ship's solid parts, in seconds: once
+/// a game minute (D96). Every tile's solid part is visited each time, so
+/// doing it every second would slow a night's sleep many times over;
+/// solid heat moves over hours, so a minute's steps lose nothing a player
+/// could see. The rates below are per step.
+pub const CONDUCTION_SECONDS: u64 = 60;
+
+/// How much of each tile is solid, in thousandths of its cubic metre: a
+/// bulkhead is a hollow panel, a floor tile its deck plate and the
+/// ceiling over it. The same for every structure, so cutting a wall into
+/// floor leaves its solid part as it was. At 2, a steel tile holds about
+/// nine times the heat of the air in a room tile, so a heated room's air
+/// warms in minutes but its floor and walls take hours.
+pub const SOLID_PER_MILLE: u64 = 2;
+
+/// How much of the gap between a tile's air and its solid part closes
+/// each step, in thousandths of the flow that would bring them to one
+/// temperature. At 80 a room's air follows its floor and walls over about
+/// twelve minutes: a 300 W heater in a cold 6 × 6 room puts its air about
+/// 7 °C above its floor within half an hour, while the floor and walls
+/// take the best part of a day to catch up.
+pub const AIR_TO_SOLID_PER_MILLE: u64 = 80;
+
+/// The same between two neighbouring solid parts on a deck. At 20 the
+/// walls are good insulators (a hollow panel): heat takes about an hour
+/// to soak through one, and weeks to spread across a deck, so a heated
+/// room keeps most of its heat and a cold room stays cold long after it's
+/// sealed.
+pub const SOLID_TO_SOLID_PER_MILLE: u64 = 20;
+
+/// How fast a solid part loses heat to deep space through each side
+/// facing it, in billionths of its heat above deep space per second (a
+/// millionth; applied a minute's worth at a time). A dead 64 × 32 deck at
+/// 14 °C loses about 250 W this way, cooling by a degree and a half a
+/// day, so the ship drifts colder over weeks, and a few hundred watts
+/// keep a room warm.
+pub const SPACE_LOSS_PER_BILLION: u64 = 1_000;
 
 /// How much a tile's heat (pascals × millikelvin) rises for each joule of
 /// energy put into its air: what a machine's waste heat adds (D78). A
@@ -241,46 +293,76 @@ fn flow(
         return None;
     }
     let (from, to) = if ta >= tb { (a, b) } else { (b, a) };
-    let amount = flow_amount(ta.abs_diff(tb), pressure[a], pressure[b]);
+    let amount = flow_amount(ta.abs_diff(tb), pressure[a], pressure[b], MIXING_PER_MILLE);
     (amount > 0).then_some((from, to, amount))
 }
 
-/// [`MIXING_PER_MILLE`] of a temperature `difference` times the combined
-/// heat capacity of air at `pa` and `pb` pascals, rounded down.
+/// `per_mille` thousandths of a temperature `difference` times the
+/// combined heat capacity of two stores of heat holding `ca` and `cb`
+/// units per millikelvin, rounded down: the share of the flow that would
+/// bring them to one temperature (D96). For air, a tile's capacity is its
+/// pressure.
 ///
 /// Worked in 64 bits when every step fits, which is nearly always and
 /// much quicker, and in 128 bits otherwise. Both round the same way at
 /// the same steps, so they give exactly the same answer.
-fn flow_amount(difference: u64, pa: u64, pb: u64) -> u64 {
+fn flow_amount(difference: u64, ca: u64, cb: u64, per_mille: u64) -> u64 {
     // `?` inside the closure gives up (returns `None`) at the first step
     // that would overflow.
     let narrow = || {
-        let capacity = pa.checked_mul(pb)? / (pa + pb);
-        Some(
-            difference
-                .checked_mul(capacity)?
-                .checked_mul(MIXING_PER_MILLE)?
-                / 1000,
-        )
+        let capacity = ca.checked_mul(cb)? / (ca + cb);
+        Some(difference.checked_mul(capacity)?.checked_mul(per_mille)? / 1000)
     };
     narrow().unwrap_or_else(|| {
-        let capacity = u128::from(pa) * u128::from(pb) / u128::from(pa + pb);
-        let amount = u128::from(difference) * capacity * u128::from(MIXING_PER_MILLE) / 1000;
+        let capacity = u128::from(ca) * u128::from(cb) / u128::from(ca + cb);
+        let amount = u128::from(difference) * capacity * u128::from(per_mille) / 1000;
         u64::try_from(amount).expect("a flow is less than a tile's heat")
     })
 }
 
-/// The heat a tile holding `heat` at `pressure` loses in one second
-/// through `hull_faces` faces of outer hull. Air already colder than deep
-/// space loses nothing (and never gains: space doesn't warm the ship).
-pub(crate) fn hull_loss(heat: u64, pressure: u64, hull_faces: u64) -> u64 {
-    let floor = pressure * u64::from(SPACE_TEMPERATURE_MK);
+/// How much heat a tile's solid part holds per millikelvin, in heat units,
+/// if made of a material of `density` (kg/m³) and `specific_heat`
+/// (J/(kg·K)): [`SOLID_PER_MILLE`] of a cubic metre of it. Steel's is
+/// about 900,000, against 101,325 for a tile of air at normal pressure.
+///
+/// Materials are checked on loading to be no denser than 30,000 kg/m³
+/// with a specific heat of no more than 15,000 J/(kg·K) (see
+/// `material.rs`), so this, and a whole ship's heat, fit in 64 bits.
+pub fn solid_capacity(density: u32, specific_heat: u32) -> u64 {
+    // kg × J/(kg·K) is J/K; a thousandth of that is J/mK.
+    let per_kelvin = SOLID_PER_MILLE * u64::from(density) * u64::from(specific_heat) / 1000;
+    per_kelvin * HEAT_PER_JOULE / 1000
+}
+
+/// The heat that flows in one step between two stores at temperatures
+/// `ta` and `tb` (mK) holding `ca` and `cb` units per millikelvin (both
+/// more than 0), at `per_mille` of the flow that would even them out
+/// (D96): `(whether a gives it, the amount)`, or `None` if nothing flows.
+/// The amount is rounded down, so neither overshoots the other's
+/// temperature.
+pub(crate) fn step_flow(
+    (ta, tb): (u64, u64),
+    (ca, cb): (u64, u64),
+    per_mille: u64,
+) -> Option<(bool, u64)> {
+    if ta == tb {
+        return None;
+    }
+    let amount = flow_amount(ta.abs_diff(tb), ca, cb, per_mille);
+    (amount > 0).then_some((ta > tb, amount))
+}
+
+/// The heat a solid part holding `heat` at `capacity` units per
+/// millikelvin loses to deep space in one step through `faces` sides
+/// facing it: [`SPACE_LOSS_PER_BILLION`] of its heat above deep space per
+/// face per second, a step's worth at once. Anything already as cold as
+/// deep space loses nothing (and never gains: space doesn't warm the
+/// ship).
+pub(crate) fn space_loss(heat: u64, capacity: u64, faces: u64) -> u64 {
+    let floor = capacity.saturating_mul(u64::from(SPACE_TEMPERATURE_MK));
     let above_space = heat.saturating_sub(floor);
-    share(
-        above_space,
-        HULL_LOSS_PER_BILLION * hull_faces,
-        1_000_000_000,
-    )
+    let per_billion = SPACE_LOSS_PER_BILLION * CONDUCTION_SECONDS * faces;
+    share(above_space, per_billion, 1_000_000_000)
 }
 
 #[cfg(test)]
@@ -464,7 +546,7 @@ mod tests {
         ];
         for (difference, pa, pb) in cases {
             assert_eq!(
-                flow_amount(difference, pa, pb),
+                flow_amount(difference, pa, pb, MIXING_PER_MILLE),
                 wide(difference, pa, pb),
                 "{difference} mK between {pa} and {pb} Pa"
             );
@@ -492,30 +574,79 @@ mod tests {
     }
 
     #[test]
-    fn the_hull_leaks_about_a_degree_an_hour_from_a_big_room() {
-        // One room tile in four against the hull, as in the stasis bay.
-        // Mixing keeps the room at one temperature, so follow four tiles as
-        // one lump that loses heat through the one hull tile's face.
-        let pressure = 4 * 101_325;
-        let mut heat = heat_at(pressure, 20);
-        for _ in 0..3600 {
-            heat -= hull_loss(heat / 4, pressure / 4, 1);
+    fn a_steel_tile_holds_about_nine_times_the_heat_of_its_air() {
+        let steel = solid_capacity(7850, 490);
+        // 2 thousandths of a cubic metre of steel: 15.7 kg, taking 7.7 kJ
+        // per kelvin, which is 7.7 J per millikelvin.
+        assert_eq!(steel, 7693 * HEAT_PER_JOULE / 1000);
+        assert_eq!(steel / 101_325, 8, "times a tile of normal air");
+        assert_eq!(solid_capacity(0, 490), 0, "nothing solid holds nothing");
+        // The heaviest material allowed, at its hottest, still fits.
+        let heaviest = solid_capacity(30_000, 15_000);
+        assert!(
+            heaviest
+                .checked_mul(u64::from(celsius_to_mk(MAX_CELSIUS)) * 100_000)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_step_moves_a_share_of_the_gap_from_the_warmer_store() {
+        // Two equal stores 1000 mK apart: evening them out would move 500
+        // units per unit of capacity... at 100 per mille, a tenth of that.
+        let flow = step_flow((2000, 1000), (1000, 1000), 100);
+        assert_eq!(flow, Some((true, 50_000)));
+        assert_eq!(
+            step_flow((1000, 2000), (1000, 1000), 100),
+            Some((false, 50_000)),
+            "the other way round"
+        );
+        assert_eq!(step_flow((7, 7), (5, 5), 100), None, "the same temperature");
+        assert_eq!(step_flow((8, 7), (1, 1), 100), None, "too little to move");
+    }
+
+    #[test]
+    fn a_thin_store_takes_on_a_big_ones_temperature_without_overshooting() {
+        // Air (capacity 1000) against a solid part a thousand times bigger.
+        let (mut air, mut solid) = (heat_at(1000, -20), 1_000_000 * u64::from(celsius_to_mk(20)));
+        for _ in 0..100 {
+            let ta = air / 1000;
+            let ts = solid / 1_000_000;
+            if let Some((air_gives, amount)) = step_flow((ta, ts), (1000, 1_000_000), 500) {
+                assert!(!air_gives, "the cold air never gives the warm wall heat");
+                air += amount;
+                solid -= amount;
+            }
         }
-        let tenths = mk_to_tenths_celsius(temperature(heat, pressure).unwrap());
-        assert!((185..=192).contains(&tenths), "{tenths} tenths of a degree");
+        assert_eq!(celsius_of(air, 1000), 20, "the air warms to the wall");
+        assert_eq!(
+            solid / 1_000_000,
+            u64::from(celsius_to_mk(20)) - 40,
+            "the wall barely cools"
+        );
     }
 
     #[test]
-    fn more_hull_loses_more_and_no_hull_loses_nothing() {
-        let heat = heat_at(1000, 20);
-        assert_eq!(hull_loss(heat, 1000, 0), 0);
-        assert!(hull_loss(heat, 1000, 2) > hull_loss(heat, 1000, 1));
-    }
-
-    #[test]
-    fn air_colder_than_space_loses_nothing_to_it() {
-        assert_eq!(hull_loss(1000, 1000, 4), 0, "1 K is below deep space");
-        assert_eq!(hull_loss(0, 0, 4), 0, "vacuum");
+    fn deep_space_takes_a_little_through_each_face_and_never_gives() {
+        let capacity = solid_capacity(7850, 490);
+        let heat = capacity * u64::from(ROOM_TEMPERATURE_MK);
+        let one = space_loss(heat, capacity, 1);
+        // A millionth of 290 K a second, for a minute: about 0.017 K.
+        let lost_mk = one / capacity;
+        assert_eq!(lost_mk, 17);
+        assert_eq!(
+            space_loss(heat, capacity, 2),
+            2 * one + 1,
+            "two faces, twice as much"
+        );
+        assert_eq!(space_loss(heat, capacity, 0), 0, "no faces");
+        let at_space = capacity * u64::from(SPACE_TEMPERATURE_MK);
+        assert_eq!(space_loss(at_space, capacity, 4), 0, "as cold as space");
+        assert_eq!(
+            space_loss(at_space / 2, capacity, 4),
+            0,
+            "colder than space"
+        );
     }
 
     #[test]

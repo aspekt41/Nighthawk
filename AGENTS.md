@@ -333,7 +333,10 @@ legend says what `@` is:
 - **Heat and air:** waste heat and breathing change them; `Map::heat_added`
   and `Map::converted` balance the conservation tests. Your body adds 100 W
   to your tile's air each second (D83, `body::BODY_HEAT_W`), so small rooms
-  warm as you wait.
+  warm as you wait. Walls and floors hold heat too (D96, `map/solid.rs`),
+  moving once a game minute: `Map::set_temperature` sets only the air, which
+  then follows its tile's solid part (`set_solid_temperature` sets that);
+  `Map::filled` maps have no solid parts until `set_solid_capacities`.
 - **Integration tests** share `crates/nighthawk-sim/tests/common/mod.rs`
   (loads the real `data/`). Every test file must call `common::start_world`
   so no helper is unused; never silence that with `#[allow]`.

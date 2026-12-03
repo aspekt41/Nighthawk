@@ -610,6 +610,7 @@ fn all_furniture(
 /// Returns each deck's starting air.
 fn finish(map: &mut Map, file: &MapFile, content: &Content) -> Result<Vec<DeckAir>, MapError> {
     map.check_stairs().map_err(MapError::Stairs)?;
+    map.set_solid_capacities(content.solid_capacities());
     let air = fill_air(map, &file.decks)?;
     lay_wiring(map, file, content).map_err(MapError::Wiring)?;
     Ok(air)
@@ -1518,10 +1519,18 @@ mod temperature_tests {
     }
 
     #[test]
-    fn a_vacuum_deck_has_no_temperature() {
+    fn a_vacuum_deck_has_no_air_temperature_but_its_walls_do() {
         let map = map_with(r#""pressure": 0, "temperature": 5,"#).unwrap().map;
-        assert_eq!(map.temperature(Pos::new(1, 0, 0)), None);
-        assert_eq!(map.total_heat(), 0);
+        let floor = Pos::new(1, 0, 0);
+        assert_eq!(map.temperature(floor), None);
+        assert_eq!(map.solid_temperature(floor), Some(celsius_to_mk(5)));
+        // All the heat there is is in the solid parts.
+        let tiles = u64::try_from(map.tile_count()).unwrap();
+        let steel = crate::heat::solid_capacity(1000, 500);
+        assert_eq!(
+            map.total_heat(),
+            tiles * steel * u64::from(celsius_to_mk(5))
+        );
     }
 
     #[test]

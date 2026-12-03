@@ -122,7 +122,10 @@ impl LoadedMap {
 
     /// Gives the tile at `at` the air its deck starts with, as loading
     /// does: the deck's mix if it holds air, vacuum if not, and the
-    /// deck's temperature either way.
+    /// deck's temperature either way, in its solid part too (D96).
+    /// Changing a tile's material or structure in a game keeps its solid
+    /// part's temperature and counts the heat that takes; a map being
+    /// drawn has no such history, so that's forgotten.
     fn refill_air(&mut self, at: Pos) {
         let air = self.deck_air(at.z);
         let holds = self.map.get(at).is_some_and(|t| t.holds_air());
@@ -132,6 +135,9 @@ impl LoadedMap {
         };
         self.map.set_air(at, mix);
         self.map.set_temperature(at, celsius_to_mk(air.celsius));
+        self.map
+            .set_solid_temperature(at, celsius_to_mk(air.celsius));
+        self.map.forget_heat_history();
     }
 
     /// Deck `z`'s starting air (normal air at 20 °C if the map doesn't
@@ -173,6 +179,8 @@ impl LoadedMap {
             return Err(EditError::NoSuchContent);
         }
         self.map.set_material(at, material);
+        // A different material holds a different amount of heat.
+        self.refill_air(at);
         Ok(())
     }
 

@@ -89,7 +89,7 @@
           "type": "string"
         },
         "outside": {
-          "description": "Deep space around the ship, not part of it: what a map draws\noutside its hull, so a ship can be any shape and its decks any\nsize. A solid tile beside it is outer hull, which loses heat to\nspace, as one on the map's edge does. Only for solid structures.\nOptional: part of the ship.",
+          "description": "Deep space around the ship, not part of it: what a map draws\noutside its hull, so a ship can be any shape and its decks any\nsize. It holds no heat, and a tile beside it loses heat to space\nthrough that side, as one on the map's edge does (D96). Only for\nsolid structures. Optional: part of the ship.",
           "type": "boolean",
           "default": false
         },

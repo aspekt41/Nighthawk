@@ -160,8 +160,8 @@ minutes later: *You finish building the oxygen scrubber. Power comes on.*
 ### 9. Sleep on it
 
 Stand beside your chamber and press `Z`. You sleep until rested; any warning
-would wake you. This is the sidebar after a day in the bay and an unbroken
-9 hours 20 minutes of sleep (`@` adds: oxygen 21.1 kPa, CO₂ down to 2 Pa):
+would wake you. This is the sidebar when you wake, after the whole route and
+2 hours 18 minutes of sleep (`@` adds: oxygen 21.0 kPa, CO₂ 32 Pa):
 
 ```text
 Energy 100% █████
@@ -171,10 +171,14 @@ Nerve  100% █████
 Air   100.1 kPa
 O2 21.0%  N2 79.0%
 CO2 0.0%
-Temp  135.4 °C
+Temp  18.6 °C
 ```
 
-That temperature is not a typo: see the rough edges below.
+The bay's walls and floor hold heat as well as its air. You, the lights and
+the scrubber put about 380 W into it, and the walls soak it up slowly: the
+bay warms to the mid 20s over the next day or two and settles around 30 °C
+after a week, while the heat leaks on through the bulkheads to the colder
+rooms around it and out through the hull into space.
 
 ## What next
 
@@ -182,8 +186,8 @@ That temperature is not a typo: see the rough edges below.
   about 1% a day, the generator 1% every two days. `M` in the use menu
   maintains the most worn thing on a tile; both want the wrench, and the
   generator's room is still in vacuum, so wear the suit.
-- **Mind the doors.** The corridor south of the bay is −12 °C with thinner
-  air, and its stairs climb to colder decks. Close each door behind you, or
+- **Mind the doors.** The corridor south of the bay has thinner air, and its
+  stairs climb to decks at −20 °C and colder. Close each door behind you, or
   the bay's air leaks out.
 - **Light the way.** Dark rooms wear down your nerve. Carry the hand lamp, or
   build wall lights into bulkheads with cable behind them.
@@ -196,9 +200,10 @@ That temperature is not a typo: see the rough edges below.
 
 This is an early version:
 
-- **The bay keeps getting hotter.** Nothing on this deck loses heat to space
-  yet, so you, the lights and the scrubber warm the sealed bay by about 4 °C
-  an hour, without limit. Heat can't hurt you for now.
+- **Heat can't hurt you yet.** A sealed room you live in warms for days
+  before it settles (see above), and nothing cools it but turning machines
+  off. Cold decks stay cold a long time after you seal them: their walls
+  must warm before their air will stay warm.
 - **Thin air reads hot.** In the venting passage the temperature can show
   hundreds of degrees as the last air leaves. Don't trust it, and don't
   linger out there.

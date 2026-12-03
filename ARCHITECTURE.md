@@ -99,9 +99,9 @@ millilitres): no floats, so every machine plays the same game.
 | Module | System |
 |---|---|
 | `pos.rs` | 3D `Pos { x, y, z }` (D8), eight directions |
-| `map.rs`, `map/` | Tile grid with air and heat, plus kept layout and wiring (below) |
+| `map.rs`, `map/` | Tile grid with air and heat, plus kept layout and wiring (below); `map/solid.rs` the heat in each tile's walls and floor (D96) |
 | `air.rs`, `space.rs`, `airlock.rs` | Gas spreading per connected space, venting, `Survey`, breach interlocks |
-| `heat.rs` | Heat moving, lost through hull, added by machines; conservation is tested |
+| `heat.rs` | Heat in air (moving with it, mixing each second) and in each tile's solid part, which soaks it up from the air, passes it along the deck and loses it to deep space once a minute (D96); added by machines; conservation is tested |
 | `body.rs`, `suit.rs`, `world/sleep.rs`, `world/status.rs` | Breath, warmth, sealed suits, sleep and slowdown (D80), body heat (D83), `BodyStatus`, unease from dark tiles (D88, counted in `sight.rs`) |
 | `power.rs` | Cells (joules), tools and lamps (watts), chargers |
 | `wiring.rs`, `world/grid.rs`, `world/wear.rs` | Cable networks by flood fill; per-second budget: supply vs draw, batteries, brown-outs by priority, waste heat, scrubbing (D76–D79). Worked out, never saved; only battery charge (on each `Piece`) is state. Running things wear (D89): conditions live on `Map` and each `Piece` |
@@ -116,7 +116,7 @@ millilitres): no floats, so every machine plays the same game.
 A night's sleep is 28,800 seconds, so per-second work is trimmed without
 changing the game:
 
-- **Layout** (spaces, air links, hull damage, hull-facing tiles) is kept in
+- **Layout** (spaces, air links, hull damage) is kept in
   `map/layout.rs`. `Map::place` and loading discard it; `World::refresh_kept`
   rebuilds it after each command and on make/load.
 - **Wiring** (networks, working machines) is kept as `Wiring`;
@@ -124,7 +124,8 @@ changing the game:
   `Map::set_cable`, loading and `Map::set_condition` (a break or mend) discard it.
 - **Still air and heat are skipped.** `spread_air` and `spread_heat` skip a
   space that hasn't changed; `Map::set_air`, `convert_air`, `add_heat`,
-  `set_temperature` mark it touched (the fields are private).
+  `set_temperature` and the minute's `conduct_heat` (D96) mark it touched
+  (the fields are private). `conduct_heat` itself skips nothing.
 
 None is saved (`#[serde(skip)]`; `map/kept.rs`). The doc comment on `Map`
 ("What a map keeps") has the full table and the rule for new code in the map

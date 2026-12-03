@@ -4,14 +4,20 @@
 //!
 //! It works the whole ship's layout out again every second, as the game
 //! once did: which tiles connect (`connected_spaces`), the links air and
-//! heat move along (`air_links`), the hull damage round each space and
-//! the hull faces of each tile. The fast code keeps those instead, and
-//! skips what has nothing to do. The equivalence tests below step a map
-//! both ways, changing it as a game would, and compare every bit of it
-//! every second: any difference fails them.
+//! heat move along (`air_links`) and the hull damage round each space.
+//! The fast code keeps those instead, and skips what has nothing to do.
+//! The equivalence tests below step a map both ways, changing it as a
+//! game would, and compare every bit of it every second: any difference
+//! fails them.
+//!
+//! Heat in the solid parts (D96, `map/solid.rs`) moves by the same code
+//! both ways, `Map::conduct_heat`: it skips nothing, so has no faster
+//! version. The tests run it both ways every few seconds, so they check
+//! that the fast code notices the air it warms and cools.
 //!
 //! Don't change this file to make a test pass. If the rules change on
-//! purpose (that would move the golden hash too), change both.
+//! purpose (that would move the golden hash too), change both. D96 did:
+//! the air no longer loses heat through the hull each second.
 
 use crate::air::{Mix, vent_ppm, vented_amount};
 use crate::heat;
@@ -38,12 +44,6 @@ impl Map {
         let pressure: Vec<u64> = self.air.iter().map(|mix| mix.total()).collect();
         let links = self.reference_links();
         reference_exchange(&mut self.heat, &pressure, &links);
-        for (i, &pa) in pressure.iter().enumerate() {
-            let faces = self.reference_hull_faces(i);
-            let lost = heat::hull_loss(self.heat[i], pa, faces);
-            self.heat[i] -= lost;
-            self.heat_lost += lost;
-        }
     }
 
     /// [`Map::survey`], worked out from scratch.
@@ -63,15 +63,6 @@ impl Map {
             });
         }
         Survey::new((self.width, self.height, self.depth), space_of, spaces)
-    }
-
-    fn reference_hull_faces(&self, i: usize) -> u64 {
-        if !self.tiles[i].holds_air() {
-            return 0;
-        }
-        let p = self.pos_of(i);
-        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
-        sides.into_iter().filter(|&q| self.is_outer_hull(q)).count() as u64
     }
 
     fn reference_hole_area(&self, space: &[usize]) -> u64 {
@@ -301,9 +292,23 @@ mod tests {
         ],
     ];
 
+    /// Solid heat capacities for the test ships: material 0 is steel,
+    /// material 1 aluminium.
+    fn capacities() -> Vec<u64> {
+        vec![
+            heat::solid_capacity(7850, 490),
+            heat::solid_capacity(2700, 896),
+        ]
+    }
+
+    /// How often the tests move heat through the solid parts: more often
+    /// than a game does, so a few hundred seconds see plenty of it.
+    const CONDUCTION_EVERY: u64 = 7;
+
     /// The test ship, full of air, with a hot and a cold spot.
     fn ship() -> Map {
         let mut map = Map::filled(16, 8, 2, Tile::WALL);
+        map.set_solid_capacities(capacities());
         let glyphs = DECKS.iter().enumerate().flat_map(|(z, rows)| {
             rows.iter().enumerate().flat_map(move |(y, row)| {
                 row.chars()
@@ -360,6 +365,16 @@ mod tests {
         map.add_heat(Pos::new(5, 5, 0), 300);
         if t == 100 {
             map.set_air(Pos::new(3, 3, 1), Mix::VACUUM);
+            // An aluminium wall holds less heat than a steel one.
+            map.set_material(Pos::new(7, 1, 0), 1);
+        }
+    }
+
+    /// Moves heat through the solid parts of both maps, every
+    /// [`CONDUCTION_EVERY`] seconds.
+    fn conduct(t: u64, maps: [&mut Map; 2]) {
+        if t % CONDUCTION_EVERY == CONDUCTION_EVERY - 1 {
+            maps.into_iter().for_each(Map::conduct_heat);
         }
     }
 
@@ -385,6 +400,7 @@ mod tests {
             assert_eq!(vented, reference.reference_spread_air(), "second {t}");
             fast.spread_heat();
             reference.reference_spread_heat();
+            conduct(t, [&mut fast, &mut reference]);
             assert!(fast == reference, "the maps differ after second {t}");
         }
         assert!(settled > 0 && still > 0, "skipped {settled} and {still}");
@@ -406,11 +422,15 @@ mod tests {
             change(&mut map, t);
             vented_any |= !map.reference_spread_air().is_empty();
             map.reference_spread_heat();
+            if t.is_multiple_of(CONDUCTION_EVERY) {
+                map.conduct_heat();
+            }
         }
         assert!(vented_any);
         assert!(map.vented().iter().sum::<u64>() > 0);
         assert!(map.heat_lost() > 0);
         assert_ne!(map.air, start.air);
+        assert_ne!(map.solid, start.solid, "heat moved in the walls");
     }
 
     // --- Random ships ------------------------------------------------------
@@ -446,6 +466,7 @@ mod tests {
     fn random_ship(rng: &mut Rng) -> Map {
         let (w, h, d) = (rng.between(4, 13), rng.between(3, 9), rng.between(1, 4));
         let mut map = Map::filled(w, h, d, Tile::WALL);
+        map.set_solid_capacities(capacities());
         let inside: Vec<Pos> = map
             .positions()
             .filter(|p| (1..w - 1).contains(&p.x) && (1..h - 1).contains(&p.y))
@@ -529,6 +550,7 @@ mod tests {
             );
             fast.spread_heat();
             reference.reference_spread_heat();
+            conduct(t, [&mut fast, &mut reference]);
             assert!(
                 fast == reference,
                 "ship {seed}: the maps differ after second {t}"

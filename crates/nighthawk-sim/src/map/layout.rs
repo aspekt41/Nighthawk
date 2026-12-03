@@ -2,8 +2,8 @@
 //!
 //! Air and heat move every second, but along paths that depend only on
 //! what each tile *is*: which tiles hold air and join up into spaces, the
-//! links between neighbouring tiles of air, the hull damage round each
-//! space, and which tiles face the outer hull. Those change only when a
+//! links between neighbouring tiles of air, and the hull damage round each
+//! space. Those change only when a
 //! tile does (a door opens, a wall goes up, a breach is patched), which
 //! is rare, so [`Map`] keeps them in a [`Layout`] instead of working them
 //! out again every second.
@@ -39,18 +39,13 @@ pub(crate) struct Layout {
     /// in map order within each. Where each space's links start.
     pub(super) links: Vec<(usize, usize)>,
     link_starts: Vec<usize>,
-    /// Every tile of air beside the outer hull, with how many of its four
-    /// sides face it, grouped by space the same way, and where each
-    /// space's start.
-    pub(super) hull: Vec<(usize, u64)>,
-    hull_starts: Vec<usize>,
     /// For each space, whether its air is settled: even, with no hull
     /// damage, and untouched since. Settling it again would give exactly
     /// the same air (see [`Map::spread_air`]), so it's skipped.
     pub(super) settled: Vec<bool>,
-    /// For each space, whether its heat is still: no heat moved in it
-    /// last second (between its tiles, or out through the hull), and
-    /// nothing has touched its air or heat since. Its heat would stay
+    /// For each space, whether its heat is still: no heat moved between
+    /// its tiles last second, and nothing has touched its air or heat
+    /// since. Its heat would stay
     /// exactly as it is again (see [`Map::spread_heat`]), so it's skipped.
     pub(super) still: Vec<bool>,
     /// Room to work in: each tile's pressure and temperature this second,
@@ -66,23 +61,17 @@ pub(super) struct Scratch {
     pub(super) temperatures: Vec<Option<u64>>,
 }
 
-/// What moving the heat in one space needs: its tiles, its links, its
-/// tiles beside the hull, and room to work in.
-pub(super) type HeatParts<'a> = (
-    &'a [usize],
-    &'a [(usize, usize)],
-    &'a [(usize, u64)],
-    &'a mut Scratch,
-);
+/// What moving the heat in one space needs: its tiles, its links, and
+/// room to work in.
+pub(super) type HeatParts<'a> = (&'a [usize], &'a [(usize, usize)], &'a mut Scratch);
 
 impl Layout {
-    /// Whether `other` lays the tiles out the same way: the same spaces,
-    /// links and hull, whatever the flags and the room to work in say.
+    /// Whether `other` lays the tiles out the same way: the same spaces
+    /// and links, whatever the flags and the room to work in say.
     fn same_shape(&self, other: &Layout) -> bool {
         (&self.space_tiles, &self.spaces, &self.space_of)
             == (&other.space_tiles, &other.spaces, &other.space_of)
             && (&self.links, &self.link_starts) == (&other.links, &other.link_starts)
-            && (&self.hull, &self.hull_starts) == (&other.hull, &other.hull_starts)
     }
 
     /// How many spaces there are.
@@ -109,20 +98,17 @@ impl Layout {
             spaces,
             links,
             link_starts,
-            hull,
-            hull_starts,
             scratch,
             ..
         } = self;
         let links = &links[link_starts[n]..link_starts[n + 1]];
-        let hull = &hull[hull_starts[n]..hull_starts[n + 1]];
         // `self.space(n)` can't be called now (its fields are lent out),
         // so its tiles are found here the same way.
         let (start, _) = spaces[n];
         let end = spaces
             .get(n + 1)
             .map_or(space_tiles.len(), |&(next, _)| next);
-        (&space_tiles[start..end], links, hull, scratch)
+        (&space_tiles[start..end], links, scratch)
     }
 
     /// Every space, as its tiles and its hole area (cm²).
@@ -289,10 +275,6 @@ impl Map {
         let links = self.air_links();
         let mut layout = Layout {
             space_of: vec![None; self.tiles.len()],
-            hull: (0..self.tiles.len())
-                .map(|i| (i, self.hull_faces(i)))
-                .filter(|&(_, faces)| faces > 0)
-                .collect(),
             ..Layout::default()
         };
         for (number, tiles) in self.connected_spaces(&links).into_iter().enumerate() {
@@ -307,8 +289,6 @@ impl Map {
         let count = layout.spaces.len();
         let space_of = |i: usize| layout.space_of[i].expect("a tile of air is in a space");
         (layout.links, layout.link_starts) = by_space(links, count, |&(a, _)| space_of(a));
-        let hull = std::mem::take(&mut layout.hull);
-        (layout.hull, layout.hull_starts) = by_space(hull, count, |&(i, _)| space_of(i));
         layout.settled = vec![false; count];
         layout.still = vec![false; count];
         layout.scratch = Scratch {
@@ -316,18 +296,6 @@ impl Map {
             temperatures: vec![None; self.tiles.len()],
         };
         layout
-    }
-
-    /// How many of tile `i`'s four sides face the outer hull: the solid
-    /// tiles around the map's border, which have deep space behind them.
-    /// Only tiles with air lose heat, so other tiles count none.
-    pub(super) fn hull_faces(&self, i: usize) -> u64 {
-        if !self.tiles[i].holds_air() {
-            return 0;
-        }
-        let p = self.pos_of(i);
-        let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| p.step(d));
-        sides.into_iter().filter(|&q| self.is_outer_hull(q)).count() as u64
     }
 
     /// The total hole area (cm²) of the hull damage touching `space`: every
@@ -425,16 +393,12 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_lists_each_space_its_holes_links_and_hull_faces() {
+    fn the_layout_lists_each_space_its_holes_and_links() {
         let map = two_rooms();
         let layout = map.work_out_layout();
         let spaces: Vec<(&[usize], u64)> = layout.spaces().collect();
         assert_eq!(spaces, [(&[7, 8][..], 4), (&[10][..], 0)]);
         assert_eq!(layout.links, [(7, 8)]);
-        // Every tile of air here touches the hull (the border) on its
-        // north and south sides, and the end ones on the west or east;
-        // the crack is part of the hull too.
-        assert_eq!(layout.hull, [(7, 3), (8, 2), (10, 3)]);
         assert_eq!(map.survey(), layout.survey(&map));
     }
 
@@ -443,7 +407,7 @@ mod tests {
         let map = Map::filled(3, 3, 1, Tile::WALL);
         let layout = map.work_out_layout();
         assert_eq!(layout.spaces().count(), 0);
-        assert!(layout.links.is_empty() && layout.hull.is_empty());
+        assert!(layout.links.is_empty());
     }
 
     #[test]
@@ -462,8 +426,8 @@ mod tests {
         assert_eq!(map.survey().at(Pos::new(4, 1, 0)).map(|s| s.tiles), Some(4));
         map.spread_air();
         assert!(map.has_layout());
-        // The same spaces, links and hull (the flags are history, so a
-        // fresh layout's differ).
+        // The same spaces and links (the flags are history, so a fresh
+        // layout's differ).
         assert!(map.take_layout().same_shape(&map.work_out_layout()));
     }
 
@@ -512,7 +476,7 @@ mod tests {
 
     #[test]
     fn heat_that_has_stopped_moving_is_skipped_until_it_is_touched() {
-        // A room away from the hull, all at one temperature: nothing moves.
+        // A room all at one temperature: nothing moves.
         let mut map = Map::filled(7, 5, 1, Tile::WALL);
         for x in 2..5 {
             map.place(Pos::new(x, 2, 0), 0, Tile::FLOOR);
@@ -541,10 +505,6 @@ mod tests {
         map.set_temperature(Pos::new(4, 2, 0), 300_000);
         map.convert_air(Pos::new(3, 2, 0), 1, false);
         assert_eq!(still(&mut map), [false]);
-        // A room against the hull loses heat every second: never still.
-        let mut hulled = two_rooms();
-        hulled.spread_heat();
-        assert_eq!(still(&mut hulled), [false, false]);
     }
 
     #[test]

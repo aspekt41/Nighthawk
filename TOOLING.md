@@ -141,6 +141,18 @@ callgrind_annotate --inclusive=yes /tmp/callgrind.out | head -40
 `--inclusive=yes` counts each function with what it calls. For a refactor or
 speed-up, also run `agent-tools/compare.py` (below).
 
+### Heat over days (D96)
+
+Heat soaks into walls over hours and leaves the ship over weeks, too slowly
+for a test. To see how warm the Nighthawk's stasis bay stays (sealed, lit,
+with a scrubber, as the new players' guide leaves it) when tuning the
+constants in `crates/nighthawk-sim/src/heat.rs`:
+
+```sh
+cargo run --release -p nighthawk-sim --example heat_soak             # 3 days, every 6 hours
+cargo run --release -p nighthawk-sim --example heat_soak -- 14 24     # 2 weeks, daily
+```
+
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and

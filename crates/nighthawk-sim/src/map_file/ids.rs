@@ -230,6 +230,7 @@ fn build(
     let mut map = lay_tiles(file, &grids, origins, content).map_err(MapError::Ids)?;
     lay_cable(file, origins, &mut map, content).map_err(MapError::Ids)?;
     map.check_stairs().map_err(MapError::Stairs)?;
+    map.set_solid_capacities(content.solid_capacities());
     let deck_air = all_air(file, &mut map)?;
     Ok((map, deck_air))
 }

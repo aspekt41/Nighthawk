@@ -55,9 +55,9 @@ pub struct Structure {
     pub see_through: bool,
     /// Deep space around the ship, not part of it: what a map draws
     /// outside its hull, so a ship can be any shape and its decks any
-    /// size. A solid tile beside it is outer hull, which loses heat to
-    /// space, as one on the map's edge does. Only for solid structures.
-    /// Optional: part of the ship.
+    /// size. It holds no heat, and a tile beside it loses heat to space
+    /// through that side, as one on the map's edge does (D96). Only for
+    /// solid structures. Optional: part of the ship.
     #[serde(default)]
     pub outside: bool,
     /// How many tiles its light reaches, if it's a light (like an

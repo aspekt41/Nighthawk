@@ -10,8 +10,8 @@ Written at the end of M2 (D73) for a fresh agent starting M3. Source of truth is
 4. The plan is D74; M3.1 (D75), M3.2 (D77), M3.3 (D78), M3.4 (D79) were done at time of writing; continue from the roadmap.
 
 **Facts you'll need** (checked against the repo):
-- **Next decision number: D96.** Add rows at the end of the `docs/scoping/03-decisions.md` table (four columns: id, decision, why, areas).
-- **Save version: 39** (reads only 39; `SAVE_VERSION` in `crates/nighthawk-sim/src/save.rs`). If saved layout changes (new field on a content type or `World`): bump it, update the two version tests in `save.rs` ("version N" asserts and old-save message), then `agent-tools/bless.py -p nighthawk-sim the_save_format_is_stable crates/nighthawk-sim/src/save.rs EXPECTED_SAVE`.
+- **Next decision number: D97.** Add rows at the end of the `docs/scoping/03-decisions.md` table (four columns: id, decision, why, areas).
+- **Save version: 40** (reads only 40; `SAVE_VERSION` in `crates/nighthawk-sim/src/save.rs`). If saved layout changes (new field on a content type or `World`): bump it, update the two version tests in `save.rs` ("version N" asserts and old-save message), then `agent-tools/bless.py -p nighthawk-sim the_save_format_is_stable crates/nighthawk-sim/src/save.rs EXPECTED_SAVE`.
 - **Golden hash:** content is in the state hash, so content changes move `EXPECTED_STATE_HASH` (`crates/nighthawk-sim/tests/determinism.rs`). If the failure still says 1866 s and 74 ambient sounds, the game played the same: take the new hash and say why in the commit. If those numbers change, find out why first.
 - **M2 exit test** `crates/nighthawk-sim/tests/reachable.rs` proves every craft is makeable from a fresh start; extend it so everything buildable is proved reachable.
 
@@ -27,7 +27,7 @@ One map, `data/maps/aft_ring.json`, two decks: stasis bay (wake) and crew quarte
 | Circuits | Only a name; a structure may `supply` one or be on one (`circuit`); fed while any supplier stands anywhere on the ship: no watts, no wires (D66). `Event::Powered` | `world.rs` (`fed_circuits`, `newly_fed`) |
 | Power cells | Item-level energy: cells hold joules, tools/lamps draw watts × seconds, chargers fill cells (D59) | `power.rs`, `world.rs` (`draw_power`, `run_power`) |
 | Air | O₂, N₂, CO₂ per tile; each connected open space evens out each second; hull damage vents; pressure doors with breach interlock; airlocks cycle (D30, D33, D65, D69); `Survey` | `air.rs`, `space.rs`, `airlock.rs` |
-| Heat | Per tile, moves with air and between neighbours, lost through outer hull; nothing produced yet; totals conserved and tested (D34) | `heat.rs` |
+| Heat | Per tile, moves with air and between neighbours (D34); since D96 also held in each tile's walls and floor, which trade it with the air, pass it along the deck and lose it to space; totals conserved and tested | `heat.rs`, `map/solid.rs` |
 | Body | Breath and warmth meters; blacking out wakes you beside your stasis chamber, which also keeps you breathing and warm (D33, D34, D63). No hunger/thirst/fatigue yet | `body.rs` |
 | Crafting | 25 crafts, known once every kind of ingredient carried (since D82: any one); tools and ingredients from pockets and furniture in reach; workbench in reach halves times (D56, D57, D70–D73) | `craft.rs`, `data/crafts/` |
 | TUI | Map with air/heat overlays (`a`, `t`), sidebar, log; screens: inventory `i`, crafting `C`, wear `W`, help `?`; look `V`, interact `e`. Keys are tables in `keys.rs` with descriptions; help's Keys tab is built from them, so add new keys there (D72) | `crates/nighthawk-tui/src/` |

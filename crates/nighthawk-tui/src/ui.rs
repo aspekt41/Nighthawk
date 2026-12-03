@@ -506,10 +506,30 @@ fn visible_glyph(world: &World, pos: Pos, tile: Tile, shading: &Shading) -> (Str
             let mix = map.air(pos).unwrap_or(Mix::VACUUM);
             air_glyph(mix, survey.is_venting(pos))
         }
-        Some(Overlay::Heat) if open_space => heat_glyph(map.temperature(pos)),
+        Some(Overlay::Heat) => return heat_shaded(world, tiles, pos, (tile, open_space)),
         _ => return standing_glyph(world, tiles, pos, tile),
     };
     (shaded.0.to_string(), shaded.1)
+}
+
+/// How a tile looks on the heat overlay: an open space shaded by how warm
+/// its air is, and a wall as itself, coloured by how warm it is (D96), so
+/// you can see the cold soak in from the hull.
+fn heat_shaded(
+    world: &World,
+    tiles: &TileSet,
+    pos: Pos,
+    (tile, open_space): (Tile, bool),
+) -> (String, Style) {
+    if open_space {
+        let (glyph, style) = heat_glyph(world.map().temperature(pos));
+        return (glyph.to_string(), style);
+    }
+    let (glyph, style) = standing_glyph(world, tiles, pos, tile);
+    match tile.walkable {
+        true => (glyph, style),
+        false => (glyph, heat_glyph(world.map().solid_temperature(pos)).1),
+    }
 }
 
 /// How what stands on a tile looks: furniture if there is any, else the
@@ -1016,7 +1036,9 @@ fn air_here(world: &World, at: Pos, tile: Tile) -> Vec<Line<'static>> {
         return gauge_lines(world, at);
     }
     if !tile.holds_air() {
-        return vec![Line::raw("Solid: no air")];
+        // A wall has no air, but it has a temperature (D96).
+        let wall = world.map().solid_temperature(at);
+        return vec![Line::raw("Solid: no air"), temperature_line(wall)];
     }
     let [pressure, ..] = air_lines_at(world, at);
     vec![pressure, temperature_line(world.map().temperature(at))]
@@ -2810,6 +2832,20 @@ mod tests {
         });
         assert!(bay.contains("[heat overlay]"));
         assert!(bay.contains("░░░"), "the stasis bay is comfortable, just");
+        // Walls keep their own look, coloured by their own temperature.
+        let wall = Pos::new(10, 0, 0);
+        let skin = Skin::shipped();
+        let shading = Shading {
+            overlay: Some(Overlay::Heat),
+            survey: &world.map().survey(),
+            tiles: &skin.tiles,
+            grid: None,
+        };
+        let tile = world.map().get(wall).unwrap();
+        let (glyph, style) = visible_glyph(&world, wall, tile, &shading);
+        assert_eq!(glyph, standing_glyph(&world, &skin.tiles, wall, tile).0);
+        let warmth = heat_glyph(world.map().solid_temperature(wall)).1;
+        assert_eq!(style, warmth);
 
         use nighthawk_sim::Command::{Climb, Move};
         let route = std::iter::repeat_n(Move(Dir::North), 5)
@@ -3035,6 +3071,9 @@ mod tests {
         assert_eq!(lines[3], "Nanocarbon Alloy");
         assert!(lines.contains(&"Cut by   LASER 5".to_string()));
         assert!(lines.contains(&"Solid: no air".to_string()));
+        // No air, but the hull itself has a temperature (D96): the ship's.
+        let temp = lines.iter().find(|l| l.starts_with("Temp")).unwrap();
+        assert!(temp.ends_with(" °C"), "{temp}");
     }
 
     #[test]

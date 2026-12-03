@@ -366,6 +366,13 @@ impl Content {
         self.materials.index_of(id)
     }
 
+    /// How much heat a tile's solid part made of each material holds per
+    /// millikelvin (D96), in the order tiles refer to materials.
+    pub(crate) fn solid_capacities(&self) -> Vec<u64> {
+        let capacity = |m: &Material| crate::heat::solid_capacity(m.density, m.specific_heat);
+        self.materials().iter().map(capacity).collect()
+    }
+
     /// The number of the structure with this id, if there is one.
     pub fn structure_index(&self, id: &str) -> Option<u16> {
         self.structures.index_of(id)

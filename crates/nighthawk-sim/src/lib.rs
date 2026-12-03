@@ -67,8 +67,10 @@ pub use furniture::{
     FurnitureError, FurnitureType, MAX_CRAFTING_SPEED_PERCENT, MAX_FURNITURE_SIDE, Piece,
 };
 pub use heat::{
-    HULL_LOSS_PER_BILLION, MAX_CELSIUS, MIN_CELSIUS, MIXING_PER_MILLE, ROOM_TEMPERATURE_MK,
-    SPACE_TEMPERATURE_MK, ZERO_CELSIUS_MK, celsius_to_mk, mk_to_tenths_celsius,
+    AIR_TO_SOLID_PER_MILLE, CONDUCTION_SECONDS, HEAT_PER_JOULE, MAX_CELSIUS, MIN_CELSIUS,
+    MIXING_PER_MILLE, ROOM_TEMPERATURE_MK, SOLID_PER_MILLE, SOLID_TO_SOLID_PER_MILLE,
+    SPACE_LOSS_PER_BILLION, SPACE_TEMPERATURE_MK, ZERO_CELSIUS_MK, celsius_to_mk,
+    mk_to_tenths_celsius, solid_capacity,
 };
 pub use interact::{ActionOption, Blocked, blocked, options_at};
 pub use item::{

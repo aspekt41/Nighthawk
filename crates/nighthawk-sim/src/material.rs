@@ -168,6 +168,13 @@ pub enum MaterialError {
         action: String,
         error: LevelError,
     },
+    /// Its density or specific heat is more than any real material's.
+    Unphysical {
+        material: String,
+        property: &'static str,
+        value: u32,
+        most: u32,
+    },
 }
 
 impl fmt::Display for MaterialError {
@@ -193,6 +200,16 @@ impl fmt::Display for MaterialError {
                 action,
                 error,
             } => write!(f, "material {material:?}'s worked_by {action:?}: {error}"),
+            MaterialError::Unphysical {
+                material,
+                property,
+                value,
+                most,
+            } => write!(
+                f,
+                "material {material:?}'s {property} {value} is more than any real material's \
+                 (at most {most})"
+            ),
         }
     }
 }
@@ -236,7 +253,34 @@ fn check_list(list: &[Material]) -> Result<(), MaterialError> {
     if let Some(id) = first_duplicate(list.iter().map(|m| m.id.as_str())) {
         return Err(MaterialError::DuplicateId { id: id.into() });
     }
-    Ok(())
+    list.iter().try_for_each(check_physics)
+}
+
+/// The densest a material may be, in kg/m³: a little more than osmium,
+/// the densest element.
+pub const MAX_DENSITY: u32 = 30_000;
+
+/// The highest specific heat a material may have, in J/(kg·K): a little
+/// more than hydrogen gas, the highest there is.
+pub const MAX_SPECIFIC_HEAT: u32 = 15_000;
+
+/// Checks a material's density and specific heat are no more than any
+/// real material's: beyond that, the heat its tiles hold (D96) could
+/// overflow the numbers it's kept in.
+fn check_physics(material: &Material) -> Result<(), MaterialError> {
+    let checks = [
+        ("density", material.density, MAX_DENSITY),
+        ("specific_heat", material.specific_heat, MAX_SPECIFIC_HEAT),
+    ];
+    match checks.into_iter().find(|&(_, value, most)| value > most) {
+        Some((property, value, most)) => Err(MaterialError::Unphysical {
+            material: material.id.clone(),
+            property,
+            value,
+            most,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Checks one material's `worked_by`: real actions, real qualities, and
@@ -419,6 +463,41 @@ pub(crate) mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn density_and_specific_heat_must_be_no_more_than_real_materials() {
+        let heavy = format!(r#"{{ "materials": [ {} ] }}"#, material("lead", "{}"));
+        assert!(parse_one(&heavy).is_ok());
+        let cases = [
+            (
+                r#""density": 1000"#,
+                r#""density": 30001"#,
+                "density 30001",
+                30_000,
+            ),
+            (
+                r#""specific_heat": 500"#,
+                r#""specific_heat": 15001"#,
+                "specific_heat 15001",
+                15_000,
+            ),
+        ];
+        for (from, to, what, most) in cases {
+            assert_eq!(
+                error_of(&heavy.replace(from, to)),
+                format!(
+                    r#"material "lead"'s {what} is more than any real material's (at most {most})"#
+                )
+            );
+        }
+        let at_most = heavy
+            .replace(r#""density": 1000"#, r#""density": 30000"#)
+            .replace(r#""specific_heat": 500"#, r#""specific_heat": 15000"#);
+        assert!(
+            parse_one(&at_most).is_ok(),
+            "the limits themselves are fine"
+        );
     }
 
     #[test]

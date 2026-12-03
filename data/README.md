@@ -74,9 +74,9 @@ Real physical properties, whole numbers.
 | Field | Meaning |
 |---|---|
 | `id`, `name`, `description` | `name` and `description` shown in look mode (`V`). |
-| `density` | kg/m³. |
+| `density` | kg/m³, at most 30,000. With `specific_heat`, sets how much heat a tile of it holds (D96). |
 | `melting_point` | °C. Optional: omit for things that don't melt. |
-| `specific_heat` | J/(kg·K). |
+| `specific_heat` | J/(kg·K), at most 15,000. |
 | `thermal_conductivity` | **mW**/(m·K) (thousandths of W/(m·K)); steel is 45000, cotton 40. |
 | `hardness` | Vickers (HV); 0 for soft things. |
 | `worked_by` | Optional. Per action with `tool_from_material`: the qualities that can do it and the level each needs (1 to 10); any one suffices. `{ "cut": { "LASER": 1, "SAW": 2 } }`. An action left out can't be done to this material. Actions and qualities must exist. |
@@ -102,7 +102,7 @@ What each tile is. A shut door and an open one are two structures, joined by rec
 | `leak_cm2` | Optional, solid only. A hole to space of this many cm² (crack 4, breach 400); the space beside it leaks faster the bigger it is. |
 | `climb` | Optional, walkable only. `"up"` or `"down"`: a ladder (see [Stairs](#stairs)). |
 | `see_through` | Optional, solid only. Visible through, like a window. Default: solid blocks sight (walkable never does). |
-| `outside` | Optional, solid only. Deep space around the ship (`space`), what a map's `outside` fills; solid tiles beside it are outer hull losing heat. |
+| `outside` | Optional, solid only. Deep space around the ship (`space`), what a map's `outside` fills; it holds no heat, and tiles beside it lose heat to space through that side (D96). |
 | `light` | Optional. Light radius 1 to 20 tiles, walls casting shadows; set in a wall it shines out every side. Without light you see only adjacent tiles. |
 | `interlock_tiles` | Optional, solid only. Breach interlock of a pressure door: it won't open while the space on one side vents to space and another side holds more than this many tiles of air. An airlock also cycles: opening it first shuts another open interlocked door in the spaces either side (by that door's closing recipe). Look mode shows its gauges. Airlock doors use 4. |
 | `supplies_w` | Optional. Watts put into the network of the cable through its tile while standing (a power source). |
