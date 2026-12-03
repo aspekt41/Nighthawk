@@ -53,6 +53,9 @@ cargo run -p nighthawk-tui -- --edit aft_ring    # the level editor
 cargo run -p nighthawk-tui -- --help             # every option
 ```
 
+New to the game? [New players](docs/new-players.md) walks you from waking up
+to a sealed, lit, powered room with air that lasts.
+
 - **Ships** are in `data/maps/`: `nighthawk` (the default, five decks of
   64 x 32), `aft_ring` (a small two-deck ring) and `shuttle` (a small, oddly
   shaped test ship).
@@ -78,6 +81,7 @@ and `scripts/bench.sh` measures how fast the sim is.
 
 ## Documents
 
+- [New players](docs/new-players.md): a first-game walkthrough, from waking up to a stable room
 - [CONTRIBUTING.md](CONTRIBUTING.md): rules, workflow and definition of done
 - [TOOLING.md](TOOLING.md): installing and using the tools
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the code fits together and where new things go
