@@ -33,7 +33,7 @@ pub const SAVE_FORMAT: &str = "nighthawk-save";
 
 /// The save layout this build reads and writes. Bump it when `World` (or
 /// anything inside it) changes shape, and update the save-format test.
-pub const SAVE_VERSION: u32 = 37;
+pub const SAVE_VERSION: u32 = 40;
 
 /// Everything that can be wrong with a save file.
 #[derive(Debug)]
@@ -126,8 +126,11 @@ fn check_header(text: &str) -> Result<(), SaveError> {
         return Err(SaveError::NotASave);
     }
     match header.version {
-        // Version 37 (D89) adds each thing's condition, as 36 (D88) added
-        // unease, so older saves no longer fit.
+        // Version 40 added the heat in each tile's solid part (D96), which
+        // older saves don't have. Version 39 took how things look (glyphs
+        // and colours) and the actions' keys out of the content a save
+        // carries: they belong to the front-end now. Saves aren't migrated
+        // before 1.0.
         Some(SAVE_VERSION) => Ok(()),
         Some(found) => Err(SaveError::UnsupportedVersion { found }),
         None => Err(SaveError::NotASave),
@@ -191,13 +194,13 @@ mod tests {
     fn save_text_is_tagged_and_versioned() {
         let text = save_to_string(&small_world());
         assert!(text.contains(r#""format": "nighthawk-save""#));
-        assert!(text.contains(r#""version": 37"#));
+        assert!(text.contains(r#""version": 40"#));
     }
 
     /// The exact text of the tiny save in `the_save_format_is_stable`.
     const EXPECTED_SAVE: &str = r#"{
   "format": "nighthawk-save",
-  "version": 37,
+  "version": 40,
   "world": {
     "deck_names": [
       "Deck 0"
@@ -226,6 +229,10 @@ mod tests {
       "heat": [
         29703423750,
         29703423750
+      ],
+      "solid": [
+        264255377100,
+        264255377100
       ],
       "heat_lost": 0,
       "heat_added": 0,
@@ -281,7 +288,6 @@ mod tests {
         {
           "id": "cut",
           "name": "Cut",
-          "key": "x",
           "reach": 2,
           "clear_line": false,
           "on_own_tile": false,
@@ -299,7 +305,6 @@ mod tests {
           "id": "steel",
           "name": "Steel",
           "description": "Steel.",
-          "colour": "grey",
           "density": 7850,
           "melting_point": 1450,
           "specific_heat": 490,
@@ -318,13 +323,12 @@ mod tests {
           "id": "deck_plating",
           "name": "deck plating",
           "description": "Plating.",
-          "glyph": ".",
           "material": "steel",
-          "colour": null,
           "walkable": true,
           "leak_cm2": 0,
           "climb": null,
           "see_through": false,
+          "outside": false,
           "light": 0,
           "interlock_tiles": null,
           "supplies_w": 0,
@@ -340,7 +344,6 @@ mod tests {
           "id": "smock",
           "name": "smock",
           "description": "A smock.",
-          "glyph": "[",
           "material": "steel",
           "volume_ml": 1,
           "solid_percent": 1,
@@ -411,23 +414,23 @@ mod tests {
                          "description": "Cuts with light." } ] }"#
                 }
                 "actions" => {
-                    r#"{ "actions": [ { "id": "cut", "name": "Cut", "key": "x", "reach": 2,
+                    r#"{ "actions": [ { "id": "cut", "name": "Cut", "reach": 2,
                          "tool_from_material": true, "done": "You cut the {was}." } ] }"#
                 }
                 "materials" => {
                     r#"{ "materials": [ { "id": "steel", "name": "Steel", "description": "Steel.",
-                         "colour": "grey", "density": 7850, "melting_point": 1450,
+                         "density": 7850, "melting_point": 1450,
                          "specific_heat": 490, "thermal_conductivity": 45000, "hardness": 150,
                          "worked_by": { "cut": { "LASER": 2 } } } ] }"#
                 }
                 "structures" => {
                     r#"{ "structures": [ { "id": "deck_plating", "name": "deck plating",
-                         "description": "Plating.", "glyph": ".", "walkable": true,
+                         "description": "Plating.", "walkable": true,
                          "material": "steel" } ] }"#
                 }
                 "items" => {
                     r#"{ "items": [ { "id": "smock", "name": "smock", "description": "A smock.",
-                         "glyph": "[", "material": "steel", "volume_ml": 1, "solid_percent": 1,
+                         "material": "steel", "volume_ml": 1, "solid_percent": 1,
                          "wear": { "slot": "body", "pockets": [] } } ] }"#
                 }
                 _ => return Vec::new(),
@@ -475,7 +478,7 @@ mod tests {
 
     #[test]
     fn a_save_without_a_version_is_not_a_save() {
-        let text = save_with("\"version\": 37,", "");
+        let text = save_with("\"version\": 40,", "");
         assert!(matches!(load_from_str(&text), Err(SaveError::NotASave)));
     }
 
@@ -483,13 +486,25 @@ mod tests {
     fn saves_from_other_versions_are_rejected_clearly() {
         // A save from before sleep: exactly what an old save
         // file on disk looks like after this build is installed.
-        let text = save_with(r#""version": 37"#, r#""version": 36"#);
+        let text = save_with(r#""version": 40"#, r#""version": 36"#);
         let err = load_from_str(&text).unwrap_err();
         assert!(matches!(err, SaveError::UnsupportedVersion { found: 36 }));
         assert_eq!(
             err.to_string(),
-            "save file is version 36, but this build reads only version 37"
+            "save file is version 36, but this build reads only version 40"
         );
+    }
+
+    #[test]
+    fn saves_from_before_the_tile_set_or_solid_heat_are_rejected_clearly() {
+        // Versions 37 and 38 kept glyphs, colours and action keys in their
+        // content, and 39 had no solid heat. Without the version check
+        // they'd fail as damaged JSON.
+        for old in [37, 38, 39] {
+            let text = save_with(r#""version": 40"#, &format!(r#""version": {old}"#));
+            let err = load_from_str(&text).unwrap_err();
+            assert!(matches!(err, SaveError::UnsupportedVersion { found } if found == old));
+        }
     }
 
     #[test]

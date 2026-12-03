@@ -24,6 +24,7 @@ use crate::content::Content;
 use crate::craft::{Craft, CraftMaterial};
 use crate::furniture::{Furnishings, FurnitureType, Piece};
 use crate::hash::Fnv64;
+use crate::heat;
 use crate::ingredients::{self, Stock};
 use crate::interact::{self, Blocked};
 use crate::item::{self, FloorItem, Item, ItemContext, ItemPath, ItemRef, ItemType};
@@ -2173,6 +2174,11 @@ impl World {
             self.seconds += 1;
             let venting = self.map.spread_air();
             self.map.spread_heat();
+            // Heat soaks through walls and floors, and out into space,
+            // once a game minute (D96).
+            if self.seconds.is_multiple_of(heat::CONDUCTION_SECONDS) {
+                self.map.conduct_heat();
+            }
             if !heard_escaping
                 && self
                     .map
@@ -2413,6 +2419,8 @@ impl World {
         let structures = self.content.structures();
         self.map
             .rebuild_tiles(|i| structures.get(usize::from(i)).map(Structure::tile))?;
+        self.map
+            .set_solid_capacities(self.content.solid_capacities());
         self.furniture.rebuild(&self.map, self.content.furniture());
         self.check_consistent()?;
         let counts = [
@@ -3308,14 +3316,14 @@ mod tests {
 
     // --- Warmth --------------------------------------------------------------
 
-    /// The test room with all its air at `celsius`.
+    /// The test room with all its air, walls and floor at `celsius`.
     fn world_at(celsius: i32) -> World {
         let mut world = test_world();
         let all: Vec<Pos> = world.map.positions().collect();
+        let mk = crate::heat::celsius_to_mk(celsius);
         for p in all {
-            world
-                .map
-                .set_temperature(p, crate::heat::celsius_to_mk(celsius));
+            world.map.set_temperature(p, mk);
+            world.map.set_solid_temperature(p, mk);
         }
         world
     }
@@ -4309,7 +4317,7 @@ mod tests {
         assert_eq!(world.structure_at(Pos::new(0, 0, 0)).unwrap().id, "wall");
         assert_eq!(world.structure_at(Pos::new(1, 1, 0)).unwrap().id, "floor");
         assert_eq!(world.structure_at(Pos::new(-1, 0, 0)), None);
-        assert_eq!(world.structures().len(), 15);
+        assert_eq!(world.structures().len(), 16);
     }
 
     #[test]
@@ -5142,7 +5150,7 @@ mod tests {
         let scrap = Item::new(2, 0, carrying.item_types());
         carrying.worn[0].pockets[0].push(scrap);
         let mut retyped = world_with_items();
-        retyped.content.item_types.list_mut()[2].glyph = '%';
+        retyped.content.item_types.list_mut()[2].name.push('!');
         for other in [moved, carrying, retyped] {
             assert_ne!(base, other.state_hash());
         }

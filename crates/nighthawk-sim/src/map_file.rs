@@ -40,9 +40,19 @@ use crate::map::{Map, StairsError, Tile};
 use crate::pos::Pos;
 use crate::power::CellType;
 
+mod edit;
+mod ids;
+mod layers;
+mod shape;
 mod wiring;
+mod write;
 
+pub use edit::EditError;
+pub use ids::IdsError;
+pub(crate) use ids::IdsMapFile;
+pub use layers::LayerError;
 pub use wiring::WiringError;
+pub use write::{WriteError, write_map};
 
 /// The glyph that marks the player's starting position.
 const PLAYER_START: char = '@';
@@ -67,6 +77,18 @@ pub struct LoadedMap {
     pub intro: Vec<String>,
     /// Every piece of furniture, in reading order of their top-left tiles.
     pub furniture: Vec<Piece>,
+    /// The air each deck started with, as the file gave it (one per deck,
+    /// bottom to top), so the map can be written out again
+    /// ([`write_map`]).
+    pub deck_air: Vec<DeckAir>,
+}
+
+/// A deck's starting air: normal ship air at `pressure_percent` of normal
+/// pressure, at `celsius`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeckAir {
+    pub pressure_percent: u32,
+    pub celsius: i32,
 }
 
 /// A mistake in a list of items in a map (on the floor, or worn).
@@ -212,6 +234,14 @@ pub enum MapError {
     Wearing(ItemSpecError),
     /// A mistake in the ship's wiring (D76).
     Wiring(WiringError),
+    /// A mistake in a furniture layer, or in a deck's `stock` or `items`.
+    Layer(LayerError),
+    /// A mistake in a map written in ids.
+    Ids(IdsError),
+    /// A deck with an `origin` in a map with no `outside` to fill around it.
+    NeedsOutside {
+        deck: usize,
+    },
     NoDecks,
     EmptyDeck {
         deck: usize,
@@ -273,6 +303,9 @@ impl fmt::Display for MapError {
             // their own function, so this `match` stays under the
             // complexity limit.
             MapError::Wiring(_)
+            | MapError::Layer(_)
+            | MapError::Ids(_)
+            | MapError::NeedsOutside { .. }
             | MapError::DeckLegend { .. }
             | MapError::NoDecks
             | MapError::EmptyDeck { .. }
@@ -321,6 +354,14 @@ impl MapError {
     fn fmt_layout(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             MapError::Wiring(e) => write!(f, "{e}"),
+            MapError::Layer(e) => write!(f, "{e}"),
+            MapError::Ids(e) => write!(f, "{e}"),
+            MapError::NeedsOutside { deck } => {
+                write!(
+                    f,
+                    "deck {deck} has an origin, so the map needs an outside to fill around it"
+                )
+            }
             MapError::DeckLegend { deck, error } => write!(f, "deck {deck}'s legend: {error}"),
             MapError::EmptyDeck { deck } => write!(f, "deck {deck} has no rows"),
             MapError::RaggedRow {
@@ -370,6 +411,17 @@ pub(crate) struct MapFile {
     /// rows is, like `{ "=": "cable" }` (D76). A space is always no cable.
     #[serde(default)]
     wiring_legend: HashMap<String, String>,
+    /// Optional: which furniture each character in the decks' `furniture`
+    /// rows stands, like `{ "K": "locker" }` or, turned a quarter,
+    /// `{ "c": { "furniture": "bunk", "turned": true } }`. A space is
+    /// always no furniture.
+    #[serde(default)]
+    furniture_legend: HashMap<String, layers::FurnitureEntry>,
+    /// Optional: the structure everywhere the decks don't draw, like
+    /// `"space"`. With it, decks can be different sizes, rows different
+    /// lengths, and each deck can sit at an `origin` (see `shape`).
+    #[serde(default)]
+    outside: Option<String>,
 }
 
 /// Some items, in a map: a type, optionally a material other than its own,
@@ -463,6 +515,23 @@ struct DeckFile {
     /// row or after the last row, is no cable.
     #[serde(default)]
     wiring: Vec<String>,
+    /// Optional: furniture drawn over `rows` with the characters of the
+    /// map's `furniture_legend`, every tile of each piece, as in `rows`. A
+    /// space is no furniture. Then `rows` only need say what each tile is.
+    #[serde(default)]
+    furniture: Vec<String>,
+    /// Optional: what's inside pieces of furniture, each by where its
+    /// top-left tile is: `{ "at": [column, row], "contents": [...] }`.
+    #[serde(default)]
+    stock: Vec<layers::Stock>,
+    /// Optional: items lying on the floor, by where:
+    /// `{ "at": [column, row], "items": [...] }`.
+    #[serde(default)]
+    items: Vec<layers::Lying>,
+    /// Optional, with the map's `outside`: where the deck's top-left
+    /// corner sits, as `[column, row]` (`[0, 0]` if left out).
+    #[serde(default)]
+    origin: Option<[usize; 2]>,
 }
 
 /// The highest starting pressure a deck may ask for, in percent.
@@ -471,20 +540,29 @@ const MAX_PRESSURE_PERCENT: u32 = 200;
 /// Parses and validates a map file's text. Its legend names structures from
 /// `content`, made of its materials, with its items lying about.
 pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
-    let file: MapFile = serde_json::from_str(json).map_err(MapError::Json)?;
+    match ids::is_ids(json) {
+        true => ids::parse(json, content),
+        false => parse_drawn(json, content),
+    }
+}
+
+/// Parses a map drawn as rows of characters with a legend.
+fn parse_drawn(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
+    let file = read_file(json)?;
     let legend = glyph_legend(&file.legend, content).map_err(MapError::Legend)?;
     let legends = deck_legends(&file.decks, &legend, content)?;
     let (width, height) = dimensions(&file.decks)?;
 
+    let mut built = build(&file.decks, &legends, (width, height))?;
+    let furniture = all_furniture(&file, &mut built, content)?;
     let Built {
         mut map,
         starts,
         floor_items,
-        furnished,
-    } = build(&file.decks, &legends, (width, height))?;
-    let furniture = cut_into_pieces(&furnished, content)?;
+        ..
+    } = built;
 
-    finish(&mut map, &file, content)?;
+    let deck_air = finish(&mut map, &file, content)?;
     let deck_names = deck_names(&file.decks);
     let worn = worn_items(&file.player_wears, content)?;
 
@@ -500,6 +578,7 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
             worn,
             intro: file.intro,
             furniture,
+            deck_air,
         }),
         _ => Err(MapError::PlayerStartCount {
             found: starts.len(),
@@ -507,11 +586,34 @@ pub fn parse_map(json: &str, content: &Content) -> Result<LoadedMap, MapError> {
     }
 }
 
+/// The file's JSON, with its decks padded to one box if it has an
+/// `outside` (see `shape`).
+fn read_file(json: &str) -> Result<MapFile, MapError> {
+    let mut file: MapFile = serde_json::from_str(json).map_err(MapError::Json)?;
+    shape::pad(&mut file)?;
+    Ok(file)
+}
+
+/// The furniture `rows` drew and the furniture layer drew, in reading
+/// order, with their stock; and the layers' items added to `built`.
+fn all_furniture(
+    file: &MapFile,
+    built: &mut Built,
+    content: &Content,
+) -> Result<Vec<Piece>, MapError> {
+    let mut pieces = cut_into_pieces(&built.furnished, content)?;
+    layers::lay(file, built, content, &mut pieces)?;
+    Ok(pieces)
+}
+
 /// Checks the drawn map's stairs, then gives it its air and wiring.
-fn finish(map: &mut Map, file: &MapFile, content: &Content) -> Result<(), MapError> {
+/// Returns each deck's starting air.
+fn finish(map: &mut Map, file: &MapFile, content: &Content) -> Result<Vec<DeckAir>, MapError> {
     map.check_stairs().map_err(MapError::Stairs)?;
-    fill_air(map, &file.decks)?;
-    lay_wiring(map, file, content).map_err(MapError::Wiring)
+    map.set_solid_capacities(content.solid_capacities());
+    let air = fill_air(map, &file.decks)?;
+    lay_wiring(map, file, content).map_err(MapError::Wiring)?;
+    Ok(air)
 }
 
 /// Lays every deck's cable, as its `wiring` rows draw it (D76).
@@ -647,20 +749,35 @@ fn cells(decks: &[DeckFile]) -> impl Iterator<Item = (usize, usize, usize, char)
 /// Gives every deck its starting air: normal ship air scaled to the
 /// deck's `pressure` (100% unless the file says otherwise), at the deck's
 /// `temperature` (20 °C unless it says otherwise).
-fn fill_air(map: &mut Map, decks: &[DeckFile]) -> Result<(), MapError> {
-    for (z, deck) in decks.iter().enumerate() {
-        let percent = deck.pressure.unwrap_or(100);
-        if percent > MAX_PRESSURE_PERCENT {
-            return Err(MapError::BadPressure { deck: z, percent });
-        }
-        let celsius = deck.temperature.unwrap_or(DEFAULT_CELSIUS);
-        if !(MIN_CELSIUS..=MAX_CELSIUS).contains(&celsius) {
-            return Err(MapError::BadTemperature { deck: z, celsius });
-        }
-        map.fill_deck_air(to_i32(z), Mix::STANDARD.scaled(percent));
-        map.set_deck_temperature(to_i32(z), celsius_to_mk(celsius));
+fn fill_air(map: &mut Map, decks: &[DeckFile]) -> Result<Vec<DeckAir>, MapError> {
+    let decks = decks.iter().enumerate();
+    decks
+        .map(|(z, deck)| deck_air(map, z, deck.pressure, deck.temperature))
+        .collect()
+}
+
+/// Gives deck `z` its starting air: normal ship air at `pressure` percent
+/// (100 if not given), at `temperature` °C (20 if not given).
+fn deck_air(
+    map: &mut Map,
+    z: usize,
+    pressure: Option<u32>,
+    temperature: Option<i32>,
+) -> Result<DeckAir, MapError> {
+    let percent = pressure.unwrap_or(100);
+    if percent > MAX_PRESSURE_PERCENT {
+        return Err(MapError::BadPressure { deck: z, percent });
     }
-    Ok(())
+    let celsius = temperature.unwrap_or(DEFAULT_CELSIUS);
+    if !(MIN_CELSIUS..=MAX_CELSIUS).contains(&celsius) {
+        return Err(MapError::BadTemperature { deck: z, celsius });
+    }
+    map.fill_deck_air(to_i32(z), Mix::STANDARD.scaled(percent));
+    map.set_deck_temperature(to_i32(z), celsius_to_mk(celsius));
+    Ok(DeckAir {
+        pressure_percent: percent,
+        celsius,
+    })
 }
 
 /// The temperature a deck starts at if its map doesn't say: 20 °C.
@@ -1402,10 +1519,18 @@ mod temperature_tests {
     }
 
     #[test]
-    fn a_vacuum_deck_has_no_temperature() {
+    fn a_vacuum_deck_has_no_air_temperature_but_its_walls_do() {
         let map = map_with(r#""pressure": 0, "temperature": 5,"#).unwrap().map;
-        assert_eq!(map.temperature(Pos::new(1, 0, 0)), None);
-        assert_eq!(map.total_heat(), 0);
+        let floor = Pos::new(1, 0, 0);
+        assert_eq!(map.temperature(floor), None);
+        assert_eq!(map.solid_temperature(floor), Some(celsius_to_mk(5)));
+        // All the heat there is is in the solid parts.
+        let tiles = u64::try_from(map.tile_count()).unwrap();
+        let steel = crate::heat::solid_capacity(1000, 500);
+        assert_eq!(
+            map.total_heat(),
+            tiles * steel * u64::from(celsius_to_mk(5))
+        );
     }
 
     #[test]
@@ -1457,7 +1582,7 @@ mod material_tests {
             2,
             "the whole list comes along"
         );
-        assert_eq!(loaded.content.structures().len(), 15);
+        assert_eq!(loaded.content.structures().len(), 16);
     }
 
     #[test]

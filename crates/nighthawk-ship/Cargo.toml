@@ -1,0 +1,17 @@
+[package]
+name = "nighthawk-ship"
+version = "0.1.0"
+edition = "2024"
+description = "The ship database: Nighthawk maps and saves as SQLite tables to query and edit"
+
+[dependencies]
+nighthawk-sim = { version = "0.1.0", path = "../nighthawk-sim" }
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "fallible_uint"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

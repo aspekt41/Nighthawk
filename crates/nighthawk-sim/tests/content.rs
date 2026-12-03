@@ -78,7 +78,18 @@ fn no_shipped_map_has_a_way_off_its_edges() {
         let map = &loaded.map;
         let on_edge =
             |p: &Pos| p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
-        for p in map.positions().filter(on_edge) {
+        // Space drawn around a ship that isn't a box is an edge too.
+        let outside = |q: Pos| map.get(q).is_some_and(|t| t.outside);
+        let beside_space = |p: &Pos| {
+            [Dir::North, Dir::East, Dir::South, Dir::West]
+                .into_iter()
+                .any(|d| outside(p.step(d)))
+        };
+        for p in map
+            .positions()
+            .filter(|p| on_edge(p) || beside_space(p))
+            .filter(|&p| !outside(p))
+        {
             let structure = map.structure_index(p).unwrap();
             let name = &loaded.content.structures()[usize::from(structure)].name;
             assert!(
@@ -226,15 +237,20 @@ fn every_ship_has_a_hull_of_nanocarbon_hull_structures_and_the_inside_is_neither
 }
 
 fn check_hull(world: &World) {
-    // Every tile on the map's border is a hull structure (plating, a crack
-    // or a breach), made of Nanocarbon Alloy. Inside the ship, hull only
-    // thickens the border where it touches it (as at the generator
-    // passage's breach, which sits one tile in, D64); everything else
-    // inside is neither.
+    // Every tile on the ship's edge (the map's border, or beside the space
+    // drawn around a ship that isn't a box) is a hull structure (plating,
+    // a crack or a breach), made of Nanocarbon Alloy. Inside the ship,
+    // hull only thickens the edge where it touches it (as at the
+    // generator passage's breach, which sits one tile in, D64);
+    // everything else inside is neither. Space itself isn't the ship.
     let map = world.map();
-    let on_edge =
-        |p: Pos| p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
-    for p in map.positions() {
+    let outside = |p: Pos| map.get(p).is_some_and(|t| t.outside);
+    let on_edge = |p: Pos| {
+        let border = p.x == 0 || p.y == 0 || p.x == map.width() - 1 || p.y == map.height() - 1;
+        let sides = [Dir::North, Dir::East, Dir::South, Dir::West];
+        !outside(p) && (border || sides.iter().any(|&d| outside(p.step(d))))
+    };
+    for p in map.positions().filter(|&p| !outside(p)) {
         let structure = world.structure_at(p).unwrap().id.as_str();
         let material = world.material_at(p).unwrap().id.as_str();
         let hull = structure.starts_with("hull_");

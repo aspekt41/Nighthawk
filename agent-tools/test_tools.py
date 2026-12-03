@@ -416,6 +416,11 @@ class PlayOutputTests(unittest.TestCase):
         self.assertNotIn("--ship", command)
         big = play.game_command(Path("/repo"), self.args("--ship", "nighthawk"), "/s")
         self.assertIn("--seed 42 --ship 'nighthawk';", big)
+        self.assertNotIn("--edit", command)
+
+    def test_the_editor_opens_the_map_file_given(self):
+        edit = play.game_command(Path("/repo"), self.args("--edit", "/tmp/a b.json"), "/s")
+        self.assertIn("--seed 42 --edit '/tmp/a b.json';", edit)
 
     def test_quoting_survives_single_quotes(self):
         self.assertEqual(play.sh_quote("it's"), "'it'\\''s'")
@@ -517,7 +522,8 @@ class PlayInTmuxTests(unittest.TestCase):
     def test_a_real_game_shows_its_screen_and_leaves_no_session_behind(self):
         # play.py builds the game first (quick when nothing changed), so
         # this never runs a stale binary that can't read today's data.
-        status, out, _ = run(play, ["lll", "--grep", "Pos"])
+        # The small ring is the fixture: the default ship may change.
+        status, out, _ = run(play, ["--ship", "aft_ring", "lll", "--grep", "Pos"])
         self.assertEqual(status, 0, out)
         self.assertIn("Pos 13, 7", out)
         sessions = subprocess.run(
@@ -553,6 +559,14 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(compare.first_difference("a\nb\nc", "a\nx\nc"), (2, "b", "x"))
         self.assertEqual(compare.first_difference("a\nb", "a"), (2, "b", None))
         self.assertEqual(compare.first_difference("", "a"), (1, None, "a"))
+
+    def test_events_only_drops_each_commands_hash_and_save(self):
+        old = "0 Wait t=5 ev=63f5 hash=5efe save=de2d [Waited]\n"
+        new = "0 Wait t=5 ev=63f5 hash=1944 save=e4a5 [Waited]\n"
+        self.assertEqual(compare.events_only(old), "0 Wait t=5 ev=63f5 [Waited]\n")
+        game = ("today", 1, [])
+        self.assertFalse(compare.judge(game, (0, old, ""), (0, new, ""))[0])
+        self.assertTrue(compare.judge(game, (0, old, ""), (0, new, ""), events=True)[0])
 
     def test_notable_events_are_counted_and_the_rest_left_out(self):
         out = "1 Wait [BrokeDown {..}]\n2 reloaded\n3 [Powered { lights: 1 }, BrokeDown]"

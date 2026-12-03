@@ -5,9 +5,7 @@
       "id": "grow_tray",
       "name": "grow tray",
       "description": "A hydroponic tray of grey clay pellets under a hood of grow lamps, the plants in it black and collapsed. Its lamps and pump draw 60 W when it has power.",
-      "glyph": "▦",
       "material": "aluminium_alloy",
-      "colour": "green",
       "size": [2, 1],
       "draws_w": 60,
       "priority": 3
@@ -16,9 +14,7 @@
       "id": "water_tank",
       "name": "water tank",
       "description": "A squat steel tank of recycled water, frozen solid behind its sight glass. It's taller than you and blocks the view.",
-      "glyph": "◙",
       "material": "steel",
-      "colour": "blue",
       "size": [2, 2],
       "blocks_sight": true
     },
@@ -26,9 +22,7 @@
       "id": "lab_bench",
       "name": "lab bench",
       "description": "A laboratory bench with a fume hood, a stereo microscope and racks of sample tubes. Good light and a steady surface make anything you craft within reach of it half again as fast.",
-      "glyph": "╤",
       "material": "steel",
-      "colour": "cyan",
       "size": [2, 1],
       "crafting_speed_percent": 150
     }

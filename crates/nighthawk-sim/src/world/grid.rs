@@ -332,11 +332,14 @@ impl World {
             }
         };
         // A machine set into a wall warms the air beside it instead: the
-        // first side, north, east, south then west, that has air.
+        // first side, north, east, south then west, that has air. With no
+        // air anywhere near (a room in vacuum), its own tile's solid part
+        // takes the heat.
         let sides = [Dir::North, Dir::East, Dir::South, Dir::West].map(|d| at.step(d));
-        let into = std::iter::once(at).chain(sides);
-        let joules = u64::from(watts);
-        into.into_iter().any(|p| self.map.add_heat(p, joules));
+        let mut into = std::iter::once(at).chain(sides);
+        let has_air = |p: &Pos| self.map.air(*p).is_some_and(|a| a.total() > 0);
+        let warmed = into.find(has_air).unwrap_or(at);
+        self.map.add_heat(warmed, u64::from(watts));
         if scrubs > 0 {
             self.map.convert_air(at, scrubs, true);
         }

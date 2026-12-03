@@ -408,9 +408,10 @@ pub fn pocket_name(world: &World, worn: usize, pocket: usize) -> String {
 }
 
 /// `name` after "a", or "an" if it starts with a vowel: "a shiv (Bone)",
-/// "an item".
-fn a_or_an(name: &str) -> String {
-    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
+/// "an item", "an oxygen scrubber". Shared by every screen that names one
+/// thing.
+pub(crate) fn a_or_an(name: &str) -> String {
+    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']);
     format!("{} {name}", if vowel { "an" } else { "a" })
 }
 
@@ -756,6 +757,15 @@ pub fn sound_text(sound: Sound) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::a_or_an;
+
+    #[test]
+    fn a_name_starting_with_a_vowel_takes_an() {
+        assert_eq!(a_or_an("oxygen scrubber"), "an oxygen scrubber");
+        assert_eq!(a_or_an("Airlock door"), "an Airlock door");
+        assert_eq!(a_or_an("locker"), "a locker");
+    }
+
     use super::*;
     use nighthawk_sim::{Pos, Tile};
 
@@ -902,7 +912,7 @@ mod tests {
 
     /// A new game on the real starting map, with the shipped content.
     fn real_world() -> World {
-        World::new(crate::content::load_start_map(None).unwrap(), 1)
+        World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1)
     }
 
     /// The number of the shipped action with this id.
@@ -1120,7 +1130,8 @@ mod tests {
 
     #[test]
     fn a_bump_names_the_structure_you_walked_into() {
-        let world = nighthawk_sim::World::new(crate::content::load_start_map(None).unwrap(), 1);
+        let world =
+            nighthawk_sim::World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1);
         let bump = Event::Bumped {
             at: Pos::new(0, 7, 0),
             tile: Tile::default(),
@@ -1147,7 +1158,8 @@ mod tests {
 
     #[test]
     fn item_events_name_the_item_and_its_material() {
-        let world = nighthawk_sim::World::new(crate::content::load_start_map(None).unwrap(), 1);
+        let world =
+            nighthawk_sim::World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1);
         // The cutter, first in the gear locker.
         let locker = world.furniture_at(Pos::new(7, 4, 0)).unwrap();
         let laser = locker.contents[0].id();
@@ -1485,7 +1497,8 @@ mod tests {
 
     #[test]
     fn unknown_items_still_get_a_name() {
-        let world = nighthawk_sim::World::new(crate::content::load_start_map(None).unwrap(), 1);
+        let world =
+            nighthawk_sim::World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1);
         let odd = ItemRef {
             kind: 0,
             material: 99,
@@ -1532,7 +1545,8 @@ mod tests {
 
     #[test]
     fn missing_items_are_named_when_the_world_is_to_hand() {
-        let world = nighthawk_sim::World::new(crate::content::load_start_map(None).unwrap(), 1);
+        let world =
+            nighthawk_sim::World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1);
         let scrap = world.item_type_index("scrap").unwrap();
         let missing = Blocked::Missing {
             item: scrap,
@@ -1590,7 +1604,8 @@ mod tests {
 
     #[test]
     fn long_item_names_are_cut_to_fit_the_panel() {
-        let world = nighthawk_sim::World::new(crate::content::load_start_map(None).unwrap(), 1);
+        let world =
+            nighthawk_sim::World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1);
         let laser = world.item_type_index("basic_laser_cutter").unwrap();
         let short = blocked_short(
             Blocked::Missing {

@@ -14,10 +14,10 @@
 //! ```
 
 use nighthawk_sim::{
-    ActionOption, BREATH_FULL, Builds, CableState, CableType, Colour, CraftMaterial, Dir, Dress,
-    HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, Levels, MOST_UNEASE, Material, Mix, Piece,
-    PocketType, Pos, PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World, celsius_to_mk,
-    cycles_first, mk_to_tenths_celsius, options_at,
+    ActionOption, BREATH_FULL, Builds, CableState, CableType, CraftMaterial, Dir, Dress,
+    FurnitureType, HOUR_AWAKE, Item, ItemAt, ItemPath, ItemRef, ItemType, Levels, MOST_UNEASE,
+    Material, Mix, Piece, PocketType, Pos, PowerGrid, Survey, Tile, Use, WARMTH_FULL, Wear, World,
+    celsius_to_mk, cycles_first, mk_to_tenths_celsius, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -30,7 +30,8 @@ use crate::app::{App, Screen};
 use crate::choose::Choosing;
 use crate::haul::{self, HaulView};
 use crate::help::{self, HelpView};
-use crate::text;
+use crate::skin::{Colour, Skin, TileSet};
+use crate::text::{self, a_or_an};
 use crate::title::{MenuItem, TitleMenu};
 
 const SIDEBAR_WIDTH: u16 = 24;
@@ -128,7 +129,8 @@ pub fn render(app: &App, frame: &mut Frame) {
     };
     match &app.screen {
         Screen::Title(menu) => render_title(menu, frame),
-        Screen::Playing(world) => render_game(world, &app.log, view, frame),
+        Screen::Playing(world) => render_game(world, &app.skin, &app.log, view, frame),
+        Screen::Editing(editor) => crate::editor::render(editor, &app.skin, app.help, frame),
     }
 }
 
@@ -147,7 +149,7 @@ fn render_title(menu: &TitleMenu, frame: &mut Frame) {
     lines.extend(MenuItem::ALL.into_iter().map(|item| menu_line(menu, item)));
     lines.push(Line::raw(""));
     lines.push(Line::styled(
-        "j/k or arrows: move   Enter: choose   n/c/q: pick",
+        "j/k or arrows: move   Enter: choose   n/c/e/q: pick",
         dim,
     ));
     if menu.can_continue() && menu.selected() == MenuItem::NewGame {
@@ -207,8 +209,9 @@ fn centred(area: Rect, width: u16, height: u16) -> Rect {
 /// With the cursor up, the map centres on it and the side panel is about
 /// the tile under it: a description in look mode (with the material's
 /// description in place of the log), or what you can do in the interact
-/// menu (keeping the log, which says why an action can't be done).
-fn render_game(world: &World, log_lines: &[String], view: View, frame: &mut Frame) {
+/// menu (keeping the log, which says why an action can't be done). The
+/// `skin` says how things look and which keys do the actions.
+fn render_game(world: &World, skin: &Skin, log_lines: &[String], view: View, frame: &mut Frame) {
     let [top, log_area] =
         Layout::vertical([Constraint::Min(5), Constraint::Length(LOG_HEIGHT)]).areas(frame.area());
     let [map_area, side_area] =
@@ -226,10 +229,11 @@ fn render_game(world: &World, log_lines: &[String], view: View, frame: &mut Fram
     frame.render_widget(map_block, map_area);
     let map_view = MapView {
         world,
+        tiles: &skin.tiles,
         overlay: view.overlay,
         cursor: view.cursor.map(|c| c.at),
     };
-    if !screen_over_map(world, view, map_area, frame) {
+    if !screen_over_map(world, skin, view, map_area, frame) {
         frame.render_widget(map_view, map_inner);
     }
 
@@ -239,18 +243,18 @@ fn render_game(world: &World, log_lines: &[String], view: View, frame: &mut Fram
             at,
             mode: CursorMode::Look,
         }) => {
-            frame.render_widget(look_panel(world, at), side_area);
+            frame.render_widget(look_panel(world, &skin.tiles, at), side_area);
             frame.render_widget(description(world, at), log_area);
         }
         Some(Cursor {
             at,
             mode: CursorMode::Interact,
         }) => {
-            frame.render_widget(interact_panel(world, at), side_area);
+            frame.render_widget(interact_panel(world, skin, at), side_area);
             frame.render_widget(log(log_lines, log_lines_shown), log_area);
         }
         None => {
-            frame.render_widget(sidebar(world), side_area);
+            frame.render_widget(sidebar(world, skin), side_area);
             frame.render_widget(log(log_lines, log_lines_shown), log_area);
         }
     }
@@ -334,6 +338,8 @@ fn blackout_box(world: &World, selected: usize) -> Paragraph<'static> {
 /// will always be drawn this way, because it's a grid, not text.
 pub struct MapView<'a> {
     pub world: &'a World,
+    /// How each thing is drawn.
+    pub tiles: &'a TileSet,
     /// Shade floor tiles by air pressure or temperature instead of drawing
     /// them as `.`.
     pub overlay: Option<Overlay>,
@@ -351,6 +357,7 @@ impl Widget for MapView<'_> {
         let survey = self.world.map().survey();
         let grid = (self.overlay == Some(Overlay::Power)).then(|| self.world.power_grid());
         let shading = Shading {
+            tiles: self.tiles,
             overlay: self.overlay,
             survey: &survey,
             grid: grid.as_ref(),
@@ -389,11 +396,12 @@ impl MapView<'_> {
 
 /// The character and colour for one map cell. The player is drawn on top of
 /// whatever tile they stand on. Tiles out of sight are drawn as
-/// remembered; off-map cells are blank.
+/// remembered; off-map cells are blank. Drawn with the shipped tile set.
 #[cfg(test)]
 fn glyph_at(world: &World, pos: Pos, overlay: Option<Overlay>) -> (String, Style) {
     let grid = world.power_grid();
     let shading = Shading {
+        tiles: &Skin::shipped().tiles,
         overlay,
         survey: &world.map().survey(),
         grid: Some(&grid),
@@ -401,11 +409,12 @@ fn glyph_at(world: &World, pos: Pos, overlay: Option<Overlay>) -> (String, Style
     glyph_with(world, pos, &shading)
 }
 
-/// What the map's overlay needs, worked out once for the whole view: which
-/// overlay is on, the map's spaces surveyed, so the air overlay can draw
-/// venting spaces in red (decision D65), and for the power overlay, the
-/// power grid (D76).
+/// What drawing the map needs, worked out once for the whole view: the
+/// tile set, which overlay is on, the map's spaces surveyed, so the air
+/// overlay can draw venting spaces in red (decision D65), and for the
+/// power overlay, the power grid (D76).
 struct Shading<'a> {
+    tiles: &'a TileSet,
     overlay: Option<Overlay>,
     survey: &'a Survey,
     grid: Option<&'a PowerGrid>,
@@ -421,21 +430,26 @@ fn glyph_with(world: &World, pos: Pos, shading: &Shading) -> (String, Style) {
     if shading.overlay == Some(Overlay::Power)
         && let Some(grid) = shading.grid
         && world.remembered(pos).is_some()
-        && let Some(drawn) = power_glyph(world, grid, pos)
+        && let Some(drawn) = power_glyph(world, shading.tiles, grid, pos)
     {
         return drawn;
     }
     // Off the map is never in sight, so it goes the way of the unseen.
     match world.map().get(pos).filter(|_| world.is_visible(pos)) {
-        Some(tile) => visible_glyph(world, pos, tile, (shading.overlay, shading.survey)),
-        None => remembered_glyph(world, pos),
+        Some(tile) => visible_glyph(world, pos, tile, shading),
+        None => remembered_glyph(world, shading.tiles, pos),
     }
 }
 
 /// How the power overlay draws the tile at `pos`, if it has cable: a
 /// machine on it (a generator, a lamp) keeps its own glyph, anything else
 /// shows the cable's; either way coloured by what the cable is doing.
-fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Style)> {
+fn power_glyph(
+    world: &World,
+    tiles: &TileSet,
+    grid: &PowerGrid,
+    pos: Pos,
+) -> Option<(String, Style)> {
     let state = world.cable_state(grid, pos)?;
     let colour = match state {
         CableState::Live => Color::LightGreen,
@@ -443,7 +457,7 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
         CableState::Dead => Color::Red,
         CableState::Broken => Color::Magenta,
     };
-    let machine = machine_glyph(world, pos);
+    let machine = machine_glyph(world, tiles, pos);
     // A machine browned out on a network that has power is drawn red.
     let browned_out = world.furniture_powered(grid, pos) == Some(false);
     let colour = match world.is_unpowered_in(grid, pos) || browned_out {
@@ -451,7 +465,7 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
         false => colour,
     };
     let kind = world.map().cable_at(pos)?;
-    let cable = world.content().cables().get(usize::from(kind))?.glyph;
+    let cable = tiles.cable(&world.content().cables().get(usize::from(kind))?.id);
     let glyph = machine.unwrap_or(cable).to_string();
     Some((glyph, Style::new().fg(colour).add_modifier(Modifier::BOLD)))
 }
@@ -459,33 +473,29 @@ fn power_glyph(world: &World, grid: &PowerGrid, pos: Pos) -> Option<(String, Sty
 /// The glyph of a power machine at `pos`, if there's one: furniture that
 /// draws, stores or supplies power (a heater, a battery bank, a crank), or
 /// else a structure that supplies or draws it (a generator, a lamp).
-fn machine_glyph(world: &World, pos: Pos) -> Option<char> {
+fn machine_glyph(world: &World, tiles: &TileSet, pos: Pos) -> Option<char> {
     let kind_here = world.furniture_kind_at(pos);
     let furniture = kind_here
         .filter(|k| k.draws_w > 0 || k.stores_kj > 0 || k.crank_w > 0)
-        .map(|k| k.glyph);
+        .map(|k| tiles.furniture(&k.id).glyph);
     let structure = || {
         let here = world.structure_at(pos);
         let machine = here.filter(|s| s.supplies_w > 0 || s.draws_w > 0);
-        machine.map(|s| s.glyph)
+        machine.map(|s| tiles.structure(&s.id).glyph)
     };
     furniture.or_else(structure)
 }
 
 /// How a tile in sight looks: the top item lying on it, an overlay's
 /// shading, or what stands there.
-fn visible_glyph(
-    world: &World,
-    pos: Pos,
-    tile: Tile,
-    (overlay, survey): (Option<Overlay>, &Survey),
-) -> (String, Style) {
+fn visible_glyph(world: &World, pos: Pos, tile: Tile, shading: &Shading) -> (String, Style) {
+    let (overlay, survey, tiles) = (shading.overlay, shading.survey, shading.tiles);
     let map = world.map();
     // Items lying on the floor show on top, unless an overlay is shading it.
     if overlay.is_none()
         && let Some(item) = world.items_at(pos).next()
     {
-        return item_glyph(world, item);
+        return item_glyph(world, tiles, item);
     }
     // Overlays shade the open spaces: walkable tiles with nothing in the
     // way, except ladders, which stay visible so you can find your way.
@@ -496,50 +506,81 @@ fn visible_glyph(
             let mix = map.air(pos).unwrap_or(Mix::VACUUM);
             air_glyph(mix, survey.is_venting(pos))
         }
-        Some(Overlay::Heat) if open_space => heat_glyph(map.temperature(pos)),
-        _ => return standing_glyph(world, pos, tile),
+        Some(Overlay::Heat) => return heat_shaded(world, tiles, pos, (tile, open_space)),
+        _ => return standing_glyph(world, tiles, pos, tile),
     };
     (shaded.0.to_string(), shaded.1)
 }
 
+/// How a tile looks on the heat overlay: an open space shaded by how warm
+/// its air is, and a wall as itself, coloured by how warm it is (D96), so
+/// you can see the cold soak in from the hull.
+fn heat_shaded(
+    world: &World,
+    tiles: &TileSet,
+    pos: Pos,
+    (tile, open_space): (Tile, bool),
+) -> (String, Style) {
+    if open_space {
+        let (glyph, style) = heat_glyph(world.map().temperature(pos));
+        return (glyph.to_string(), style);
+    }
+    let (glyph, style) = standing_glyph(world, tiles, pos, tile);
+    match tile.walkable {
+        true => (glyph, style),
+        false => (glyph, heat_glyph(world.map().solid_temperature(pos)).1),
+    }
+}
+
 /// How what stands on a tile looks: furniture if there is any, else the
 /// structure.
-fn standing_glyph(world: &World, pos: Pos, tile: Tile) -> (String, Style) {
+fn standing_glyph(world: &World, tiles: &TileSet, pos: Pos, tile: Tile) -> (String, Style) {
     match world.furniture_at(pos) {
-        Some(piece) => furniture_glyph(world, piece),
-        None => structure_glyph(world, pos, tile),
+        Some(piece) => furniture_glyph(world, tiles, piece),
+        None => structure_glyph(world, tiles, pos, tile),
     }
 }
 
 /// How a piece of furniture looks: its kind's glyph on every tile it
 /// covers, in its kind's own colour if it has one, else its material's.
-fn furniture_glyph(world: &World, piece: &Piece) -> (String, Style) {
+fn furniture_glyph(world: &World, tiles: &TileSet, piece: &Piece) -> (String, Style) {
     let kind = world.content().furniture().get(usize::from(piece.kind));
     let made_of = world.materials().get(usize::from(piece.material));
-    let shade = kind.and_then(|k| k.colour).or(made_of.map(|m| m.colour));
-    let style = shade.map_or(Style::new(), |c| Style::new().fg(colour(c)));
-    (kind.map_or('?', |k| k.glyph).to_string(), style)
+    furniture_look(tiles, kind, made_of)
+}
+
+/// How furniture of `kind`, made of `made_of`, looks in `tiles`: shared
+/// with the level editor, which draws a map rather than a world.
+pub(crate) fn furniture_look(
+    tiles: &TileSet,
+    kind: Option<&FurnitureType>,
+    made_of: Option<&Material>,
+) -> (String, Style) {
+    let look = kind.map_or(crate::skin::Tile::UNKNOWN, |k| tiles.furniture(&k.id));
+    let shade = look.colour.or(made_of.and_then(|m| tiles.material(&m.id)));
+    let style = shade.map_or(Style::new(), |c| Style::new().fg(c.color()));
+    (look.glyph.to_string(), style)
 }
 
 /// How a tile out of sight looks: what was last seen there (the top item
 /// if there was one, else the furniture, else the structure), all in one
 /// dim colour so it's clearly memory, not sight. Never seen: blank.
-fn remembered_glyph(world: &World, pos: Pos) -> (String, Style) {
+fn remembered_glyph(world: &World, tiles: &TileSet, pos: Pos) -> (String, Style) {
     let Some(seen) = world.remembered(pos) else {
         return (" ".into(), Style::new());
     };
     let item = seen
         .item
         .and_then(|kind| world.item_types().get(usize::from(kind)))
-        .map(|t| t.glyph);
+        .map(|t| tiles.item(&t.id));
     let furniture = seen
         .furniture
         .and_then(|kind| world.content().furniture().get(usize::from(kind)))
-        .map(|f| f.glyph);
+        .map(|f| tiles.furniture(&f.id).glyph);
     let structure = world.structures().get(usize::from(seen.structure));
     let glyph = item
         .or(furniture)
-        .or(structure.map(|s| s.glyph))
+        .or(structure.map(|s| tiles.structure(&s.id).glyph))
         .unwrap_or('?');
     (glyph.to_string(), REMEMBERED)
 }
@@ -550,15 +591,24 @@ const REMEMBERED: Style = Style::new().fg(Color::DarkGray).add_modifier(Modifier
 
 /// How an item lying on the floor looks: its type's glyph, in its
 /// material's colour, bold so it stands out from the floor.
-fn item_glyph(world: &World, item: &Item) -> (String, Style) {
-    let glyph = world
-        .item_types()
-        .get(usize::from(item.kind))
-        .map_or('?', |t| t.glyph);
-    let colour = world
-        .materials()
+fn item_glyph(world: &World, tiles: &TileSet, item: &Item) -> (String, Style) {
+    item_look(tiles, world.item_types(), world.materials(), item)
+}
+
+/// How `item` looks lying on the floor in `tiles`, given the content's
+/// item types and materials: shared with the level editor.
+pub(crate) fn item_look(
+    tiles: &TileSet,
+    types: &[ItemType],
+    materials: &[Material],
+    item: &Item,
+) -> (String, Style) {
+    let kind = types.get(usize::from(item.kind));
+    let glyph = kind.map_or('?', |t| tiles.item(&t.id));
+    let colour = materials
         .get(usize::from(item.material))
-        .map_or(Color::White, |m| colour(m.colour));
+        .and_then(|m| tiles.material(&m.id))
+        .map_or(Color::White, Colour::color);
     let style = Style::new().fg(colour).add_modifier(Modifier::BOLD);
     (glyph.to_string(), style)
 }
@@ -567,35 +617,37 @@ fn item_glyph(world: &World, item: &Item) -> (String, Style) {
 /// it has one (doors are light red), else the colour for its properties.
 /// Plain solid tiles take their material's colour, so the hull stands out
 /// from the bulkheads inside.
-fn structure_glyph(world: &World, pos: Pos, tile: Tile) -> (String, Style) {
-    let glyph = world.structure_at(pos).map_or('?', |s| s.glyph);
-    let own = world.structure_at(pos).and_then(|s| s.colour);
-    let plain_solid = !tile.walkable && tile.leak_cm2 == 0;
+fn structure_glyph(world: &World, tiles: &TileSet, pos: Pos, tile: Tile) -> (String, Style) {
+    let look = world
+        .structure_at(pos)
+        .map_or(crate::skin::Tile::UNKNOWN, |s| tiles.structure(&s.id));
+    let glyph = look.glyph.to_string();
     // A lamp on a dead circuit is dark grey (D66).
-    let dark_lamp = tile.light > 0 && world.is_unpowered(pos);
-    let style = match (own, world.material_at(pos)) {
-        _ if dark_lamp => Style::new().fg(Color::DarkGray),
-        (Some(c), _) => tile_style(tile).fg(colour(c)),
-        (None, Some(material)) if plain_solid => Style::new().fg(colour(material.colour)),
-        _ => tile_style(tile),
-    };
-    (glyph.to_string(), style)
+    if tile.light > 0 && world.is_unpowered(pos) {
+        return (glyph, Style::new().fg(Color::DarkGray));
+    }
+    let material = world.material_at(pos).and_then(|m| tiles.material(&m.id));
+    (glyph, structure_style(tile, look.colour, material))
 }
 
-/// The terminal colour for a material's colour.
-fn colour(c: Colour) -> Color {
-    match c {
-        Colour::White => Color::White,
-        Colour::Grey => Color::Gray,
-        Colour::DarkGrey => Color::DarkGray,
-        Colour::Red => Color::Red,
-        Colour::Yellow => Color::Yellow,
-        Colour::Green => Color::Green,
-        Colour::Cyan => Color::Cyan,
-        Colour::Blue => Color::Blue,
-        Colour::Magenta => Color::Magenta,
-        Colour::LightRed => Color::LightRed,
+/// The colour of a structure that's `tile`, with its `own` colour if it
+/// has one, made of a material of colour `material`: shared with the
+/// level editor.
+pub(crate) fn structure_style(tile: Tile, own: Option<Colour>, material: Option<Colour>) -> Style {
+    let plain_solid = !tile.walkable && tile.leak_cm2 == 0;
+    match (own, material) {
+        (Some(c), _) => tile_style(tile).fg(c.color()),
+        (None, Some(c)) if plain_solid => Style::new().fg(c.color()),
+        _ => tile_style(tile),
     }
+}
+
+/// A material's name's style: in its colour, if the tile set gives it
+/// one.
+fn material_style(tiles: &TileSet, m: &Material) -> Style {
+    tiles
+        .material(&m.id)
+        .map_or(Style::new(), |c| Style::new().fg(c.color()))
 }
 
 /// How warm a floor tile looks on the heat overlay. The further from
@@ -670,13 +722,13 @@ fn tile_style(tile: Tile) -> Style {
 }
 
 /// The status panel.
-fn sidebar(world: &World) -> Paragraph<'static> {
-    Paragraph::new(sidebar_lines(world)).block(Block::bordered().title(" Status "))
+fn sidebar(world: &World, skin: &Skin) -> Paragraph<'static> {
+    Paragraph::new(sidebar_lines(world, skin)).block(Block::bordered().title(" Status "))
 }
 
 /// The status panel's lines. They must fit in 16, the space a minimum
 /// 80×24 terminal leaves the panel.
-fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
+fn sidebar_lines(world: &World, skin: &Skin) -> Vec<Line<'static>> {
     let p = world.player();
     let dim = Style::new().fg(Color::DarkGray);
     let mut lines = vec![
@@ -704,7 +756,7 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
     // the sidebar still fits 80×24.
     lines.extend([
         Line::styled("move hjkl yubn  wait .", dim),
-        Line::styled(format!("climb < >{}", shortcut_hints(world)), dim),
+        Line::styled(format!("climb < >{}", shortcut_hints(world, skin)), dim),
         // Full: each line is as wide as the sidebar allows. The help (`?`)
         // lists every key, `q` for the menu among them.
         Line::styled("look V  use e  craft C", dim),
@@ -714,15 +766,15 @@ fn sidebar_lines(world: &World) -> Vec<Line<'static>> {
     lines
 }
 
-/// The shortcut actions' keys (from `data/actions/`), for the key hints:
-/// "  close c".
-fn shortcut_hints(world: &World) -> String {
+/// The shortcut actions' keys (from `data/tui/keys.json`), for the key
+/// hints: "  close c".
+fn shortcut_hints(world: &World, skin: &Skin) -> String {
     world
         .content()
         .actions()
         .iter()
         .filter(|a| a.shortcut)
-        .map(|a| format!("  {} {}", a.name.to_lowercase(), a.key))
+        .map(|a| format!("  {} {}", a.name.to_lowercase(), skin.keys.shown(a)))
         .collect()
 }
 
@@ -842,11 +894,11 @@ fn percent(per_mille: u32) -> String {
 
 /// The look panel: what's at `at`, what it's made of, and the air there.
 /// Like the status panel, it must fit in 16 lines.
-fn look_panel(world: &World, at: Pos) -> Paragraph<'static> {
-    Paragraph::new(look_lines(world, at)).block(Block::bordered().title(" Look "))
+fn look_panel(world: &World, tiles: &TileSet, at: Pos) -> Paragraph<'static> {
+    Paragraph::new(look_lines(world, tiles, at)).block(Block::bordered().title(" Look "))
 }
 
-fn look_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
+fn look_lines(world: &World, tiles: &TileSet, at: Pos) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::DarkGray);
     let here = if at == world.player() {
         Line::styled("You are here.", Style::new().fg(Color::Yellow))
@@ -858,7 +910,7 @@ fn look_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
         here,
     ];
     if world.is_visible(at) {
-        lines.extend(seen_lines(world, at));
+        lines.extend(seen_lines(world, tiles, at));
     } else {
         lines.extend(memory_lines(world, at));
     }
@@ -872,11 +924,11 @@ fn look_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
 
 /// What the look panel says about a tile in sight: its name, its
 /// material, and the air there.
-fn seen_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
+fn seen_lines(world: &World, tiles: &TileSet, at: Pos) -> Vec<Line<'static>> {
     let tile = world.map().get(at).unwrap_or_default();
     let mut lines = vec![Line::raw(tile_name(world, at, tile))];
     if let Some(material) = material_here(world, at) {
-        lines.extend(material_lines(world, material));
+        lines.extend(material_lines(world, tiles, material));
     }
     lines.push(Line::raw(""));
     lines.extend(air_here(world, at, tile));
@@ -923,9 +975,9 @@ fn memory_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
 /// A material's name, in its colour, and its properties, then for each
 /// action that needs a tool at the material's level, what does it ("Cut
 /// by   LASER 2").
-fn material_lines(world: &World, m: &Material) -> Vec<Line<'static>> {
+fn material_lines(world: &World, tiles: &TileSet, m: &Material) -> Vec<Line<'static>> {
     let mut lines = vec![
-        Line::styled(m.name.clone(), Style::new().fg(colour(m.colour))),
+        Line::styled(m.name.clone(), material_style(tiles, m)),
         Line::raw(format!("Density  {} kg/m³", m.density)),
         Line::raw(format!("Melts    {}", melts(m.melting_point))),
         Line::raw(format!("Hardness {} HV", m.hardness)),
@@ -984,7 +1036,9 @@ fn air_here(world: &World, at: Pos, tile: Tile) -> Vec<Line<'static>> {
         return gauge_lines(world, at);
     }
     if !tile.holds_air() {
-        return vec![Line::raw("Solid: no air")];
+        // A wall has no air, but it has a temperature (D96).
+        let wall = world.map().solid_temperature(at);
+        return vec![Line::raw("Solid: no air"), temperature_line(wall)];
     }
     let [pressure, ..] = air_lines_at(world, at);
     vec![pressure, temperature_line(world.map().temperature(at))]
@@ -1071,18 +1125,18 @@ pub(crate) fn capitalised(text: &str) -> String {
 
 /// The interact menu's panel: the tile, then each action with its key,
 /// greyed with a short reason when it can't be done.
-fn interact_panel(world: &World, at: Pos) -> Paragraph<'static> {
-    Paragraph::new(interact_lines(world, at)).block(Block::bordered().title(" Interact "))
+fn interact_panel(world: &World, skin: &Skin, at: Pos) -> Paragraph<'static> {
+    Paragraph::new(interact_lines(world, skin, at)).block(Block::bordered().title(" Interact "))
 }
 
-fn interact_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
+fn interact_lines(world: &World, skin: &Skin, at: Pos) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::DarkGray);
     let mut lines = vec![Line::raw(format!(
         "At    {}, {}  deck {}",
         at.x, at.y, at.z
     ))];
     if world.is_visible(at) {
-        lines.extend(option_list(world, at));
+        lines.extend(option_list(world, skin, at));
     } else {
         lines.push(Line::styled("You can't see there.", dim));
     }
@@ -1097,14 +1151,12 @@ fn interact_lines(world: &World, at: Pos) -> Vec<Line<'static>> {
 
 /// The interact panel for a tile in sight: what it is, then what can be
 /// done to it.
-fn option_list(world: &World, at: Pos) -> Vec<Line<'static>> {
+fn option_list(world: &World, skin: &Skin, at: Pos) -> Vec<Line<'static>> {
     let tile = world.map().get(at).unwrap_or_default();
     let mut lines = vec![Line::raw(tile_name(world, at, tile))];
     if let Some(material) = material_here(world, at) {
-        lines.push(Line::styled(
-            material.name.clone(),
-            Style::new().fg(colour(material.colour)),
-        ));
+        let style = material_style(&skin.tiles, material);
+        lines.push(Line::styled(material.name.clone(), style));
     }
     lines.push(Line::raw(""));
     let options = options_at(world, at);
@@ -1113,7 +1165,7 @@ fn option_list(world: &World, at: Pos) -> Vec<Line<'static>> {
         lines.push(Line::styled("Nothing to do here.", dim));
     }
     for option in options {
-        lines.extend(option_lines(world, at, option));
+        lines.extend(option_lines(world, skin, at, option));
     }
     lines
 }
@@ -1122,15 +1174,16 @@ fn option_list(world: &World, at: Pos) -> Vec<Line<'static>> {
 /// ("r  Repair: 2 scrap"); for a recipe, how long it takes on the next
 /// line ("   takes 40 s"); and if it can't be done, greyed, with the
 /// reason on the line after that.
-fn option_lines(world: &World, at: Pos, option: ActionOption) -> Vec<Line<'static>> {
+fn option_lines(world: &World, skin: &Skin, at: Pos, option: ActionOption) -> Vec<Line<'static>> {
     let action = &world.content().actions()[usize::from(option.action)];
+    let key = skin.keys.shown(action);
     let uses = uses(world, at, &action.id);
-    let label = format!("{}  {}{uses}", action.key, action.name);
+    let label = format!("{key}  {}{uses}", action.name);
     // Too wide for the panel ("r  Repair: 1 hull patch kit"): what it
     // uses goes on a line of its own.
     let (label, uses_line) = match uses.strip_prefix(": ") {
         Some(items) if label.chars().count() > usize::from(SIDEBAR_WIDTH - 2) => (
-            format!("{}  {}:", action.key, action.name),
+            format!("{key}  {}:", action.name),
             Some(format!("   {items}")),
         ),
         _ => (label, None),
@@ -1184,6 +1237,17 @@ pub fn wear_entries(world: &World) -> Vec<Dress> {
     let wearables = world.wearables_at_hand().into_iter();
     off.chain(wearables.map(|(at, _)| Dress::PutOn(at)))
         .collect()
+}
+
+/// Where the wear screen's highlight starts: on the first thing you could
+/// put on, if there's anything (what you most likely opened it for), else
+/// on the first thing you wear. Starting on what you wear made Enter take
+/// your jumpsuit off when you meant to put a suit on.
+pub fn first_wear_entry(world: &World) -> usize {
+    match world.wearables_at_hand().is_empty() {
+        true => 0,
+        false => world.worn().len(),
+    }
 }
 
 /// The wear screen (`W`), in the map's place (decision D61).
@@ -1253,9 +1317,9 @@ fn slot_of(world: &World, item: &Item) -> String {
 /// Draws the help, inventory, crafting, build or wear screen in the map's
 /// place, if one is open (the help over the others), and says whether one
 /// was.
-fn screen_over_map(world: &World, view: View, area: Rect, frame: &mut Frame) -> bool {
+fn screen_over_map(world: &World, skin: &Skin, view: View, area: Rect, frame: &mut Frame) -> bool {
     if let Some(help) = view.help {
-        help::render_help(world, help, area, frame);
+        help::render_help(Some(world), &skin.keys, help, area, frame);
         return true;
     }
     if let Some(hauling) = view.hauling {
@@ -1382,7 +1446,7 @@ fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
         _ => "Goes on",
     };
     let mut lines = vec![
-        Line::raw(format!("Builds a {name}{of}.")),
+        Line::raw(format!("Builds {}{of}.", a_or_an(&name))),
         Line::raw(format!("{goes} {}, beside you.", on.join(" or "))),
     ];
     if !construction.needs.is_empty() {
@@ -2028,12 +2092,6 @@ fn refill_fact(world: &World, loose: bool) -> Option<String> {
     })
 }
 
-/// "a stasis chamber", "an oxygen station": the article for a name.
-fn a_or_an(name: &str) -> String {
-    let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u']);
-    format!("{} {name}", if vowel { "an" } else { "a" })
-}
-
 /// What a sealed suit breathes from (D67): "Sealed, it breathes 36 ml of
 /// oxygen a second from its canister: 6.2 of 8.0 L, 2:52 left." `None`
 /// for anything else.
@@ -2241,6 +2299,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         MapView {
             world,
+            tiles: &Skin::shipped().tiles,
             overlay: None,
             cursor: None,
         }
@@ -2279,7 +2338,7 @@ mod tests {
 
     fn game_screen(world: &World, log: &[String]) -> String {
         draw_screen(80, 24, |frame| {
-            render_game(world, log, View::default(), frame)
+            render_game(world, Skin::shipped(), log, View::default(), frame)
         })
     }
 
@@ -2373,10 +2432,10 @@ mod tests {
 
     #[test]
     fn render_draws_whichever_screen_the_app_is_on() {
-        let map = crate::content::load_start_map(None).unwrap();
-        let on_title = crate::app::App::new(map.clone(), None, None, || 1);
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
+        let on_title = crate::app::App::new(map.clone(), Skin::shipped().clone(), None, None, || 1);
         assert!(draw_screen(80, 24, |f| render(&on_title, f)).contains("N I G H T H A W K"));
-        let playing = crate::app::App::new(map, None, Some(5), || 1);
+        let playing = crate::app::App::new(map, Skin::shipped().clone(), None, Some(5), || 1);
         assert!(draw_screen(80, 24, |f| render(&playing, f)).contains("Seed  5"));
     }
 
@@ -2388,7 +2447,7 @@ mod tests {
         let glyph = |x, y, z| {
             let pos = Pos::new(x, y, z);
             match world.map().get(pos) {
-                Some(tile) => structure_glyph(&world, pos, tile).0,
+                Some(tile) => structure_glyph(&world, &Skin::shipped().tiles, pos, tile).0,
                 None => glyph_at(&world, pos, None).0,
             }
         };
@@ -2553,7 +2612,9 @@ mod tests {
         let world = upstairs_world();
         let scraps = Pos::new(9, 9, 0);
         let kind = world.items_at(scraps).next().unwrap().kind;
-        let glyph = world.item_types()[usize::from(kind)].glyph;
+        let glyph = Skin::shipped()
+            .tiles
+            .item(&world.item_types()[usize::from(kind)].id);
         assert_eq!(glyph_at(&world, scraps, None), (glyph.into(), REMEMBERED));
         let lines = look_texts(&world, scraps);
         let name = &world.item_types()[usize::from(kind)].name;
@@ -2633,7 +2694,7 @@ mod tests {
 
     #[test]
     fn the_real_map_shows_its_ladder_and_deck_name() {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         let mut world = World::new(map, 1);
         // Walk to the ladder at (27, 2) and look at the screen there.
         for _ in 0..5 {
@@ -2756,7 +2817,7 @@ mod tests {
 
     #[test]
     fn the_heat_overlay_shows_the_cold_crew_deck_and_is_labelled() {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         let mut world = World::new(map, 1);
         let heat = View {
             overlay: Some(Overlay::Heat),
@@ -2771,9 +2832,25 @@ mod tests {
             blackout: 0,
             help: None,
         };
-        let bay = draw_screen(80, 24, |f| render_game(&world, &[], heat, f));
+        let bay = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], heat, f)
+        });
         assert!(bay.contains("[heat overlay]"));
         assert!(bay.contains("░░░"), "the stasis bay is comfortable, just");
+        // Walls keep their own look, coloured by their own temperature.
+        let wall = Pos::new(10, 0, 0);
+        let skin = Skin::shipped();
+        let shading = Shading {
+            overlay: Some(Overlay::Heat),
+            survey: &world.map().survey(),
+            tiles: &skin.tiles,
+            grid: None,
+        };
+        let tile = world.map().get(wall).unwrap();
+        let (glyph, style) = visible_glyph(&world, wall, tile, &shading);
+        assert_eq!(glyph, standing_glyph(&world, &skin.tiles, wall, tile).0);
+        let warmth = heat_glyph(world.map().solid_temperature(wall)).1;
+        assert_eq!(style, warmth);
 
         use nighthawk_sim::Command::{Climb, Move};
         let route = std::iter::repeat_n(Move(Dir::North), 5)
@@ -2782,7 +2859,9 @@ mod tests {
         for command in route {
             world.apply(command);
         }
-        let upstairs = draw_screen(80, 24, |f| render_game(&world, &[], heat, f));
+        let upstairs = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], heat, f)
+        });
         assert!(
             upstairs.contains("▓▓▓"),
             "the corridor is cold:\n{upstairs}"
@@ -2796,7 +2875,7 @@ mod tests {
     #[test]
     fn the_sidebar_fits_a_minimum_terminal() {
         // 80×24 leaves 24 - 6 (log) - 2 (borders) = 16 lines.
-        let lines = sidebar_lines(&test_world());
+        let lines = sidebar_lines(&test_world(), Skin::shipped());
         assert!(lines.len() <= 16, "{} lines", lines.len());
         for line in &lines {
             assert!(
@@ -2869,7 +2948,7 @@ mod tests {
         let mut world = airlock_world();
         let outer = Pos::new(5, 1, 0);
         let texts = |world: &World| -> Vec<String> {
-            look_lines(world, outer)
+            look_lines(world, &Skin::shipped().tiles, outer)
                 .iter()
                 .map(ToString::to_string)
                 .collect()
@@ -2882,7 +2961,7 @@ mod tests {
         );
         world.apply(Command::Wait);
         assert!(texts(&world).contains(&"E   0.0 kPa venting".to_string()));
-        let passage = look_lines(&world, Pos::new(6, 1, 0));
+        let passage = look_lines(&world, &Skin::shipped().tiles, Pos::new(6, 1, 0));
         let said: Vec<String> = passage.iter().map(ToString::to_string).collect();
         assert!(said.contains(&"Venting 0.0 kPa".to_string()), "{said:?}");
         look_panel_fits(&world);
@@ -2911,7 +2990,9 @@ mod tests {
     #[test]
     fn the_air_overlay_shows_thin_air_upstairs_and_is_labelled() {
         let mut world = with_the_gear();
-        let full = draw_screen(80, 24, |f| render_game(&world, &[], air(), f));
+        let full = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], air(), f)
+        });
         assert!(full.contains("[air overlay, red: venting]"));
         assert!(full.contains("███"), "the stasis bay is at full pressure");
 
@@ -2928,9 +3009,13 @@ mod tests {
         for command in route {
             world.apply(command);
         }
-        let upstairs = draw_screen(80, 24, |f| render_game(&world, &[], air(), f));
+        let upstairs = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], air(), f)
+        });
         assert!(upstairs.contains("▒▒▒"), "thin air upstairs:\n{upstairs}");
-        let plain = draw_screen(80, 24, |f| render_game(&world, &[], View::default(), f));
+        let plain = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], View::default(), f)
+        });
         assert!(!plain.contains("▒") && !plain.contains("[air overlay]"));
     }
 
@@ -2948,7 +3033,7 @@ mod tests {
     // --- Look mode and materials -----------------------------------------------
 
     fn real_world() -> World {
-        World::new(crate::content::load_start_map(None).unwrap(), 1)
+        World::new(crate::content::load_start_map(Some("aft_ring")).unwrap(), 1)
     }
 
     /// The real world, after taking the gear (the cutter and the lamp)
@@ -2976,7 +3061,7 @@ mod tests {
     }
 
     fn look_texts(world: &World, at: Pos) -> Vec<String> {
-        look_lines(world, at)
+        look_lines(world, &Skin::shipped().tiles, at)
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -2991,6 +3076,9 @@ mod tests {
         assert_eq!(lines[3], "Nanocarbon Alloy");
         assert!(lines.contains(&"Cut by   LASER 5".to_string()));
         assert!(lines.contains(&"Solid: no air".to_string()));
+        // No air, but the hull itself has a temperature (D96): the ship's.
+        let temp = lines.iter().find(|l| l.starts_with("Temp")).unwrap();
+        assert!(temp.ends_with(" °C"), "{temp}");
     }
 
     #[test]
@@ -3015,7 +3103,7 @@ mod tests {
 
     fn look_panel_fits(world: &World) {
         for at in world.map().positions() {
-            let lines = look_lines(world, at);
+            let lines = look_lines(world, &Skin::shipped().tiles, at);
             assert!(lines.len() <= 16, "{at:?}: {} lines", lines.len());
             for line in &lines {
                 assert!(line.width() <= usize::from(SIDEBAR_WIDTH - 2), "{line}");
@@ -3037,7 +3125,7 @@ mod tests {
         );
         material.worked_by.clear();
         assert_eq!(worked_by(&material, "cut"), "nothing");
-        let texts: Vec<String> = material_lines(&world, &material)
+        let texts: Vec<String> = material_lines(&world, &Skin::shipped().tiles, &material)
             .iter()
             .map(ToString::to_string)
             .collect();
@@ -3068,7 +3156,9 @@ mod tests {
             blackout: 0,
             help: None,
         };
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view, f)
+        });
         assert!(screen.contains("[looking]"));
         assert!(screen.contains(" About "));
         assert!(screen.contains("The outer hull."), "the structure");
@@ -3087,6 +3177,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let view = MapView {
             world: &world,
+            tiles: &Skin::shipped().tiles,
             overlay: None,
             cursor: Some(at),
         };
@@ -3102,7 +3193,12 @@ mod tests {
         let world = real_world();
         let lamp = Pos::new(33, 10, 0);
         assert!(world.is_unpowered(lamp));
-        let (glyph, style) = structure_glyph(&world, lamp, world.map().get(lamp).unwrap());
+        let (glyph, style) = structure_glyph(
+            &world,
+            &Skin::shipped().tiles,
+            lamp,
+            world.map().get(lamp).unwrap(),
+        );
         assert_eq!((glyph.as_str(), style.fg), ("¤", Some(Color::DarkGray)));
         let readout = seen_description(&world, Pos::new(15, 5, 0));
         assert!(readout.contains("MAIN FUSE BLOWN"), "{readout}");
@@ -3137,17 +3233,20 @@ mod tests {
     #[test]
     fn the_sidebar_counts_down_the_suit_air_and_says_when_there_is_no_canister() {
         let mut world = suited();
-        let suit_line = |world: &World| sidebar_lines(world)[2].to_string();
+        let suit_line = |world: &World| sidebar_lines(world, Skin::shipped())[2].to_string();
         assert_eq!(suit_line(&world), "Suit   3:42 █████", "8 L at 36 ml/s");
         world.apply(Command::Wait);
         assert_eq!(suit_line(&world), "Suit   3:37 █████");
-        assert!(sidebar_lines(&world).len() <= 16, "still fits 80×24");
+        assert!(
+            sidebar_lines(&world, Skin::shipped()).len() <= 16,
+            "still fits 80×24"
+        );
         world.apply(Command::Power {
             item: Gear::Worn(1),
             act: nighthawk_sim::PowerAct::Unload,
         });
         assert_eq!(suit_line(&world), "Suit   no canister");
-        let unsuited = sidebar_lines(&real_world());
+        let unsuited = sidebar_lines(&real_world(), Skin::shipped());
         assert_eq!(unsuited[2].to_string(), "Seed  1", "no suit on");
         assert_eq!(unsuited[3].to_string(), "Energy 100% █████", "rested");
     }
@@ -3219,25 +3318,6 @@ mod tests {
     }
 
     #[test]
-    fn every_material_colour_has_a_terminal_colour() {
-        let all = [
-            Colour::White,
-            Colour::Grey,
-            Colour::DarkGrey,
-            Colour::Red,
-            Colour::Yellow,
-            Colour::Green,
-            Colour::Cyan,
-            Colour::Blue,
-            Colour::Magenta,
-        ];
-        let colours: Vec<Color> = all.iter().map(|&c| colour(c)).collect();
-        for (i, c) in colours.iter().enumerate() {
-            assert!(!colours[i + 1..].contains(c), "{c:?} used twice");
-        }
-    }
-
-    #[test]
     fn names_are_capitalised_for_the_panel() {
         assert_eq!(capitalised("ladder up"), "Ladder up");
         assert_eq!(capitalised(""), "");
@@ -3246,7 +3326,7 @@ mod tests {
     // --- Interact menu -----------------------------------------------------------
 
     fn interact_texts(world: &World, at: Pos) -> Vec<String> {
-        interact_lines(world, at)
+        interact_lines(world, Skin::shipped(), at)
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -3323,6 +3403,7 @@ mod tests {
         let world = real_world();
         let open = option_lines(
             &world,
+            Skin::shipped(),
             world.player(),
             ActionOption {
                 action: number(&world, "open"),
@@ -3338,7 +3419,7 @@ mod tests {
     fn the_interact_panel_fits_a_minimum_terminal_wherever_it_points() {
         let world = real_world();
         for at in world.map().positions() {
-            let lines = interact_lines(&world, at);
+            let lines = interact_lines(&world, Skin::shipped(), at);
             assert!(lines.len() <= 16, "{at:?}: {} lines", lines.len());
             for line in &lines {
                 assert!(line.width() <= usize::from(SIDEBAR_WIDTH - 2), "{line}");
@@ -3366,7 +3447,9 @@ mod tests {
             help: None,
         };
         let log = ["You need a tool with LASER 1 for that.".to_string()];
-        let screen = draw_screen(80, 24, |f| render_game(&world, &log, view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &log, view, f)
+        });
         assert!(screen.contains("[interact]"));
         assert!(screen.contains(" Interact "));
         assert!(screen.contains("LASER 1 for that"), "the log stays visible");
@@ -3606,7 +3689,8 @@ mod tests {
     fn the_app_draws_its_inventory_in_whichever_face_it_is_in() {
         use crate::keys::GameAction;
         let mut app = crate::app::App::new(
-            crate::content::load_start_map(None).unwrap(),
+            crate::content::load_start_map(Some("aft_ring")).unwrap(),
+            Skin::shipped().clone(),
             None,
             Some(7),
             || 7,
@@ -3635,21 +3719,40 @@ mod tests {
         };
         // Only 12 rows: the shoes, last of 4 lines, sit 14 lines down.
         let shoes = draw_screen(80, 18, |f| {
-            render_game(&world, &[], view(4, InventoryMode::List), f)
+            render_game(
+                &world,
+                Skin::shipped(),
+                &[],
+                view(4, InventoryMode::List),
+                f,
+            )
         });
         assert!(shoes.contains("Wearing deck shoes"), "{shoes}");
         let top = draw_screen(80, 18, |f| {
-            render_game(&world, &[], view(0, InventoryMode::List), f)
+            render_game(
+                &world,
+                Skin::shipped(),
+                &[],
+                view(0, InventoryMode::List),
+                f,
+            )
         });
         assert!(top.contains("Wearing jumpsuit"));
         let examining = draw_screen(80, 24, |f| {
-            render_game(&world, &[], view(1, InventoryMode::Examine), f)
+            render_game(
+                &world,
+                Skin::shipped(),
+                &[],
+                view(1, InventoryMode::Examine),
+                f,
+            )
         });
         assert!(examining.contains("It runs on a power cell"), "{examining}");
         let item = world.carried()[0].0; // the cutter
         let moving = draw_screen(80, 24, |f| {
             render_game(
                 &world,
+                Skin::shipped(),
                 &[],
                 view(1, InventoryMode::Moving { item, chosen: 0 }),
                 f,
@@ -3752,6 +3855,22 @@ mod tests {
     }
 
     #[test]
+    fn the_build_screen_says_an_before_a_vowel() {
+        // "Builds a oxygen scrubber" was wrong; the article follows the
+        // name. Every construction the workshop knows is checked.
+        let world = workshop(true);
+        let known = world.known_constructions();
+        let scrubber = known
+            .iter()
+            .position(|&n| world.content().constructions()[usize::from(n)].id == "oxygen_scrubber");
+        let texts = building_texts(&world, scrubber.expect("the workshop knows the scrubber"));
+        assert!(
+            texts.iter().any(|t| t == "Builds an oxygen scrubber."),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
     fn the_build_screen_lists_what_you_know_and_what_the_chosen_one_builds() {
         assert_eq!(
             building_texts(&real_world(), 0)[0],
@@ -3843,7 +3962,7 @@ mod tests {
                 overlay: Some(Overlay::Power),
                 ..View::default()
             };
-            render_game(&world, &[], view, f)
+            render_game(&world, Skin::shipped(), &[], view, f)
         });
         assert!(screen.contains("[power: green on, yellow battery, red off]"));
         assert_eq!(cable_here(&world, Pos::new(2, 1, 0)), None);
@@ -3981,7 +4100,9 @@ mod tests {
             building: Some(0),
             ..View::default()
         };
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view, f)
+        });
         assert!(screen.contains(" Build ") && screen.contains("partition wall"));
     }
 
@@ -4060,7 +4181,9 @@ mod tests {
             blackout: 0,
             help: None,
         };
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view, f)
+        });
         assert!(screen.contains(" Crafting at the workbench "));
         // Away from it, the usual times and title.
         let away = with_scrap();
@@ -4148,14 +4271,18 @@ mod tests {
             blackout_options(&world),
             [BlackoutOption::WakeUp, BlackoutOption::Quit]
         );
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view(0), f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view(0), f)
+        });
         assert!(screen.contains(" You blacked out "), "{screen}");
         assert!(screen.contains("You blacked out from lack of air at"));
         assert!(screen.contains("> Wake up beside the stasis chamber <"));
         assert!(screen.contains("Quit to the title menu (saves the game)"));
         let nothing = blacked_out(false);
         assert_eq!(blackout_options(&nothing), [BlackoutOption::Quit]);
-        let screen = draw_screen(80, 24, |f| render_game(&nothing, &[], view(0), f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&nothing, Skin::shipped(), &[], view(0), f)
+        });
         assert!(screen.contains("> Quit to the title menu (saves the game) <"));
         assert!(screen.contains("Nothing is left that could pull you back."));
     }
@@ -4176,7 +4303,9 @@ mod tests {
             blackout: 0,
             help: None,
         };
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view, f)
+        });
         assert!(screen.contains(" Wear ") && screen.contains("Enter put on or take off"));
         assert!(!screen.contains(" Stasis bay "), "no map while it's open");
     }
@@ -4218,7 +4347,9 @@ mod tests {
             blackout: 0,
             help: None,
         };
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view, f)
+        });
         assert!(screen.contains(" Crafting ") && screen.contains("Enter make"));
         assert!(!screen.contains(" Stasis bay "), "no map while it's open");
     }
@@ -4249,7 +4380,9 @@ mod tests {
             blackout: 0,
             help: None,
         };
-        let screen = draw_screen(80, 24, |f| render_game(&world, &[], view, f));
+        let screen = draw_screen(80, 24, |f| {
+            render_game(&world, Skin::shipped(), &[], view, f)
+        });
         assert!(screen.contains(" Inventory "));
         assert!(screen.contains("Right leg pocket"));
         assert!(!screen.contains(" Stasis bay "), "no map while it's open");

@@ -5,14 +5,12 @@
       "id": "cable",
       "name": "power cable",
       "description": "Insulated copper cable run behind the panels, the way the yard laid it.",
-      "glyph": "=",
       "material": "copper"
     },
     {
       "id": "burnt_cable",
       "name": "burnt-out cable",
       "description": "A run of cable with its insulation charred black and the copper fused where something shorted. It carries nothing. Splice in new insulated cable with a soldering iron to mend it.",
-      "glyph": "%",
       "material": "copper",
       "conducts": false
     },
@@ -20,14 +18,12 @@
       "id": "switch_on",
       "name": "power switch (on)",
       "description": "A heavy isolator switch, thrown on: power passes through it. Flip it to cut everything beyond it off.",
-      "glyph": "/",
       "material": "steel"
     },
     {
       "id": "switch_off",
       "name": "power switch (off)",
       "description": "A heavy isolator switch, thrown off: nothing passes it. Flip it to let power through.",
-      "glyph": "|",
       "material": "steel",
       "conducts": false
     }

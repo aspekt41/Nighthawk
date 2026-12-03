@@ -22,7 +22,7 @@ const SEED: u64 = 0x4e49_4748_5448_4157; // "NIGHTHAW" in ASCII
 const TURNS: usize = 500;
 
 /// The stored fingerprints. See "If this test fails" above.
-const EXPECTED_STATE_HASH: u64 = 0x04b4_c110_a601_9fce;
+const EXPECTED_STATE_HASH: u64 = 0xb9c0_186e_a2ed_e159;
 const EXPECTED_AMBIENT_COUNT: usize = 74;
 
 fn start_world() -> World {
@@ -230,10 +230,11 @@ fn air_is_never_created_or_destroyed() {
 
 #[test]
 fn heat_is_never_created_or_destroyed() {
-    // Heat moves with the air, mixes between neighbours, leaks out through
-    // the hull and leaves with vented air. The heat on board plus the heat
-    // lost must always equal what the ship started with, plus what
-    // machines added, to the last unit.
+    // Heat moves with the air, mixes between neighbours, soaks into walls
+    // and floors and out through the hull to space (D96), and leaves with
+    // vented air. The heat on board, in air and walls, plus the heat lost
+    // must always equal what the ship started with, plus what machines
+    // added, to the last unit.
     let start = start_world().map().total_heat();
     let mut world = start_world();
     for step in script() {

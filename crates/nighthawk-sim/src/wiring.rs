@@ -34,8 +34,6 @@ pub struct CableType {
     pub name: String,
     /// A sentence or two for look mode.
     pub description: String,
-    /// The character the power overlay draws it with.
-    pub glyph: char,
     /// The id of the material it's made of.
     pub material: String,
     /// Power passes along it. Optional: `true`. A burnt-out cable, or a
@@ -54,7 +52,6 @@ impl CableType {
         h.str(&self.id)
             .str(&self.name)
             .str(&self.description)
-            .u64(u64::from(self.glyph))
             .str(&self.material)
             .u8(u8::from(self.conducts));
     }
@@ -236,19 +233,19 @@ pub(crate) mod tests {
     use crate::map::Tile;
     use crate::material::tests::test_materials;
 
-    /// Test cables, all steel: a `"cable"` (glyph `=`) and a `"burnt"`
-    /// one (`%`) that conducts nothing; a switch on (`"switch_on"`, `/`)
-    /// and off (`"switch_off"`, `|`).
+    /// Test cables, all steel: a `"cable"` and a `"burnt"` one that
+    /// conducts nothing; a switch on (`"switch_on"`) and off
+    /// (`"switch_off"`).
     pub(crate) fn test_cables_json() -> String {
         r#"{ "cables": [
-            { "id": "cable", "name": "cable", "description": "A cable.", "glyph": "=",
+            { "id": "cable", "name": "cable", "description": "A cable.",
               "material": "steel" },
-            { "id": "burnt", "name": "burnt cable", "description": "Burnt.", "glyph": "%",
+            { "id": "burnt", "name": "burnt cable", "description": "Burnt.",
               "material": "steel", "conducts": false },
-            { "id": "switch_on", "name": "switch (on)", "description": "On.", "glyph": "/",
+            { "id": "switch_on", "name": "switch (on)", "description": "On.",
               "material": "steel" },
             { "id": "switch_off", "name": "switch (off)", "description": "Off.",
-              "glyph": "|", "material": "steel", "conducts": false }
+              "material": "steel", "conducts": false }
         ] }"#
             .into()
     }
@@ -278,7 +275,7 @@ pub(crate) mod tests {
     #[test]
     fn mistakes_are_errors_naming_the_file_or_the_cable() {
         let json = test_cables_json();
-        let mangled = json.replacen("\"glyph\": \"=\"", "\"glif\": \"=\"", 1);
+        let mangled = json.replacen("\"material\"", "\"materal\"", 1);
         assert!(error_of(&mangled).starts_with("invalid cables file wire.json"));
         let twice = json.replacen("\"burnt\"", "\"cable\"", 1);
         assert_eq!(error_of(&twice), "cable \"cable\" is defined twice");
@@ -297,11 +294,10 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_cables();
-        let changes: [fn(&mut CableType); 6] = [
+        let changes: [fn(&mut CableType); 5] = [
             |c| c.id.push('!'),
             |c| c.name.push('!'),
             |c| c.description.push('!'),
-            |c| c.glyph = '#',
             |c| c.material.push('!'),
             |c| c.conducts = false,
         ];

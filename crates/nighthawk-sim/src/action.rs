@@ -64,10 +64,9 @@ impl Effect {
 pub struct Action {
     /// How recipes and materials refer to it, like `"cut"`.
     pub id: String,
-    /// How the menu shows it, like "Cut".
+    /// How the menu shows it, like "Cut". Which key does it is up to the
+    /// front-end (the terminal game's is in `data/tui/keys.json`).
     pub name: String,
-    /// The key that does it in the interact menu.
-    pub key: char,
     /// How far away it works, in steps (diagonals count as one), at least 1.
     pub reach: u32,
     /// A solid tile on the straight line to the target blocks it.
@@ -100,8 +99,9 @@ pub struct Action {
     /// (walking into a shut door opens it).
     #[serde(default)]
     pub on_bump: bool,
-    /// Its key also works while playing, followed by a direction, to do it
-    /// to the tile that way (`c` then a direction closes a door).
+    /// It can be done straight from playing, followed by a direction, to
+    /// do it to the tile that way (in the terminal game, `c` then a
+    /// direction closes a door).
     #[serde(default)]
     pub shortcut: bool,
 }
@@ -119,8 +119,7 @@ impl Action {
 
     fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.name);
-        h.u64(u64::from(self.key))
-            .u64(u64::from(self.reach))
+        h.u64(u64::from(self.reach))
             .u8(u8::from(self.clear_line))
             .u8(u8::from(self.on_own_tile))
             .u8(u8::from(self.clear_of_items))
@@ -177,12 +176,6 @@ pub enum ActionError {
     DuplicateId {
         id: String,
     },
-    /// Two actions with the same key.
-    SameKey {
-        key: char,
-        first: String,
-        second: String,
-    },
     /// A reach of 0.
     NoReach {
         action: String,
@@ -207,10 +200,6 @@ impl fmt::Display for ActionError {
                 write!(f, "{count} actions is too many; the most is {}", u16::MAX)
             }
             ActionError::DuplicateId { id } => write!(f, "action {id:?} is defined twice"),
-            ActionError::SameKey { key, first, second } => write!(
-                f,
-                "actions {first:?} and {second:?} both use the key {key:?}"
-            ),
             ActionError::NoReach { action } => {
                 write!(f, "action {action:?} needs a reach of at least 1")
             }
@@ -249,23 +238,8 @@ pub(crate) fn parse_actions(files: &[ContentFile]) -> Result<Actions, ActionErro
     if let Some(id) = first_duplicate(list.iter().map(|a| a.id.as_str())) {
         return Err(ActionError::DuplicateId { id: id.into() });
     }
-    check_keys(&list)?;
     list.iter().try_for_each(check_one)?;
     Ok(Actions { list })
-}
-
-/// No two actions share a key.
-fn check_keys(list: &[Action]) -> Result<(), ActionError> {
-    for (i, action) in list.iter().enumerate() {
-        if let Some(first) = list[..i].iter().find(|a| a.key == action.key) {
-            return Err(ActionError::SameKey {
-                key: action.key,
-                first: first.id.clone(),
-                second: action.id.clone(),
-            });
-        }
-    }
-    Ok(())
 }
 
 /// One action's own rules: a reach, and `seconds` and `done` exactly where
@@ -298,27 +272,27 @@ pub(crate) mod tests {
     /// take out (from furniture, 2 s per item), smash, dismantle, and
     /// crank (a hand crank, 60 s).
     pub(crate) const TEST_ACTIONS: &str = r#"{ "actions": [
-        { "id": "open", "name": "Open", "key": "o", "reach": 1, "on_bump": true,
+        { "id": "open", "name": "Open", "reach": 1, "on_bump": true,
           "done": "You open the {was}." },
-        { "id": "close", "name": "Close", "key": "c", "reach": 1, "shortcut": true,
+        { "id": "close", "name": "Close", "reach": 1, "shortcut": true,
           "done": "You close the {now}." },
-        { "id": "cut", "name": "Cut", "key": "x", "reach": 2, "clear_line": true,
+        { "id": "cut", "name": "Cut", "reach": 2, "clear_line": true,
           "tool_from_material": true, "done": "You cut through the {was}." },
-        { "id": "repair", "name": "Repair", "key": "r", "reach": 1, "clear_of_items": true,
+        { "id": "repair", "name": "Repair", "reach": 1, "clear_of_items": true,
           "done": "You repair the {was}." },
-        { "id": "pick_up", "name": "Pick up", "key": "g", "reach": 1, "on_own_tile": true,
+        { "id": "pick_up", "name": "Pick up", "reach": 1, "on_own_tile": true,
           "effect": "pick_up", "seconds": 2 },
-        { "id": "weld", "name": "Weld", "key": "w", "reach": 1,
+        { "id": "weld", "name": "Weld", "reach": 1,
           "done": "You weld the {was} into {now}." },
-        { "id": "take_out", "name": "Take out", "key": "t", "reach": 1,
+        { "id": "take_out", "name": "Take out", "reach": 1,
           "effect": "take_out", "seconds": 2 },
-        { "id": "smash", "name": "Smash", "key": "s", "reach": 1,
+        { "id": "smash", "name": "Smash", "reach": 1,
           "done": "You smash the {was}." },
-        { "id": "dismantle", "name": "Dismantle", "key": "d", "reach": 1,
+        { "id": "dismantle", "name": "Dismantle", "reach": 1,
           "done": "You take the {was} apart." },
-        { "id": "crank", "name": "Crank", "key": "m", "reach": 1, "effect": "crank",
+        { "id": "crank", "name": "Crank", "reach": 1, "effect": "crank",
           "seconds": 60 },
-        { "id": "maintain", "name": "Maintain", "key": "M", "reach": 1, "on_own_tile": true,
+        { "id": "maintain", "name": "Maintain", "reach": 1, "on_own_tile": true,
           "effect": "maintain" }
     ] }"#;
 
@@ -386,7 +360,7 @@ pub(crate) mod tests {
         assert_eq!(actions.index_of("cut"), Some(2));
         assert_eq!(actions.index_of("dance"), None);
         let cut = actions.get("cut").unwrap();
-        assert_eq!((cut.key, cut.reach), ('x', 2));
+        assert_eq!(cut.reach, 2);
         assert!(cut.clear_line && cut.tool_from_material && !cut.on_own_tile);
         assert_eq!(cut.effect, Effect::Recipe, "the default effect");
         assert!(actions.get("open").unwrap().on_bump);
@@ -415,28 +389,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ids_and_keys_must_be_unique() {
+    fn ids_must_be_unique() {
         let twice = TEST_ACTIONS.replace(r#""id": "weld""#, r#""id": "cut""#);
         assert_eq!(error_of(&twice), r#"action "cut" is defined twice"#);
-        let same_key = TEST_ACTIONS.replace(r#""key": "w""#, r#""key": "x""#);
-        assert_eq!(
-            error_of(&same_key),
-            r#"actions "cut" and "weld" both use the key 'x'"#
-        );
+    }
+
+    #[test]
+    fn keys_belong_to_the_front_end_not_the_content() {
+        let keyed = TEST_ACTIONS.replace(r#""name": "Weld","#, r#""name": "Weld", "key": "w","#);
+        assert!(error_of(&keyed).contains("unknown field `key`"));
     }
 
     #[test]
     fn each_action_needs_a_reach_and_its_time_and_text_in_the_right_place() {
-        let no_reach =
-            TEST_ACTIONS.replace(r#""key": "w", "reach": 1"#, r#""key": "w", "reach": 0"#);
+        const WELD: &str = r#""name": "Weld", "reach": 1"#;
+        let no_reach = TEST_ACTIONS.replace(WELD, r#""name": "Weld", "reach": 0"#);
         assert_eq!(
             error_of(&no_reach),
             r#"action "weld" needs a reach of at least 1"#
         );
-        let timed_recipe = TEST_ACTIONS.replace(
-            r#""key": "w", "reach": 1,"#,
-            r#""key": "w", "reach": 1, "seconds": 5,"#,
-        );
+        let timed_recipe = TEST_ACTIONS.replace(WELD, &format!("{WELD}, \"seconds\": 5"));
         assert!(
             error_of(&timed_recipe).starts_with(r#"action "weld": a recipe action takes its time"#)
         );
@@ -475,7 +447,7 @@ pub(crate) mod tests {
     fn too_many_actions_is_an_error() {
         // More than a command's u16 action number can tell apart (the
         // count is checked before anything else, so copies are fine).
-        let one = r#"{ "id": "a", "name": "A", "key": "a", "reach": 1, "done": "D." }"#;
+        let one = r#"{ "id": "a", "name": "A", "reach": 1, "done": "D." }"#;
         let many = vec![one; usize::from(u16::MAX) + 1].join(",");
         let json = format!(r#"{{ "actions": [{many}] }}"#);
         assert_eq!(
@@ -492,10 +464,9 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_actions().list().to_vec();
-        let changes: [fn(&mut Action); 8] = [
+        let changes: [fn(&mut Action); 7] = [
             |a| a.reach += 1,
             |a| a.clear_line = !a.clear_line,
-            |a| a.key = 'z',
             |a| a.effect = Effect::PickUp,
             |a| a.done = None,
             |a| a.on_bump = !a.on_bump,

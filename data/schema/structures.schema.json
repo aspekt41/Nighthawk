@@ -24,30 +24,6 @@
     "structures"
   ],
   "$defs": {
-    "Colour": {
-      "description": "The colours a material can be drawn in. A short fixed list rather than\nany colour at all, so every terminal can show them (decision D16).",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "white",
-            "grey",
-            "dark_grey",
-            "red",
-            "yellow",
-            "green",
-            "cyan",
-            "blue",
-            "magenta"
-          ]
-        },
-        {
-          "description": "Doors, so they stand out from the walls around them.",
-          "type": "string",
-          "const": "light_red"
-        }
-      ]
-    },
     "Structure": {
       "description": "One kind of structure.",
       "type": "object",
@@ -57,18 +33,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Vertical"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "colour": {
-          "description": "Optional: the colour to draw it in, instead of the usual colour for\nwhat it is (a damaged door is red, though you walk through it).",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Colour"
             },
             {
               "type": "null"
@@ -86,12 +50,6 @@
           "format": "uint32",
           "default": 0,
           "minimum": 0
-        },
-        "glyph": {
-          "description": "The character the map draws it with.",
-          "type": "string",
-          "maxLength": 1,
-          "minLength": 1
         },
         "id": {
           "description": "How maps refer to it, like `\"bulkhead\"`.",
@@ -129,6 +87,11 @@
         "name": {
           "description": "How it's shown to the player, like \"bulkhead\".",
           "type": "string"
+        },
+        "outside": {
+          "description": "Deep space around the ship, not part of it: what a map draws\noutside its hull, so a ship can be any shape and its decks any\nsize. It holds no heat, and a tile beside it loses heat to space\nthrough that side, as one on the map's edge does (D96). Only for\nsolid structures. Optional: part of the ship.",
+          "type": "boolean",
+          "default": false
         },
         "priority": {
           "description": "How much it matters, for a machine that draws power: when its\nnetwork can't power everything, machines with the lowest priority\nswitch off first (a brown-out, D78). Optional: 5.",
@@ -169,7 +132,6 @@
         "id",
         "name",
         "description",
-        "glyph",
         "material"
       ]
     },

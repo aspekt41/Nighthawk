@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "MapFile",
-  "description": "The JSON shape, exactly as written in the file. `deny_unknown_fields`\nmakes a misspelled field (`\"legnd\"`) an error instead of silently ignored.",
+  "title": "IdsMapFile",
+  "description": "A map file in ids, exactly as written.",
   "type": "object",
   "properties": {
     "$schema": {
-      "description": "Optional: the JSON Schema this file follows, so editors can check\nit as you type (`\"$schema\": \"../schema/map.schema.json\"`).",
+      "description": "Optional: the JSON Schema this file follows.",
       "type": [
         "string",
         "null"
@@ -13,30 +13,33 @@
       "default": null
     },
     "decks": {
+      "description": "Bottom to top: the first deck is deck 0.",
       "type": "array",
       "items": {
-        "$ref": "#/$defs/DeckFile"
+        "$ref": "#/$defs/IdsDeck"
       }
     },
     "id": {
       "type": "string"
     },
     "intro": {
-      "description": "Optional: the lines the log opens with when a new game starts on\nthis map, like \"Emergency power offline.\" (D66).",
+      "description": "The lines the log opens with on a new game on this map.",
       "type": "array",
       "default": [],
       "items": {
         "type": "string"
       }
     },
-    "legend": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/LegendEntry"
-      }
-    },
     "name": {
       "type": "string"
+    },
+    "outside": {
+      "description": "Optional: the structure everywhere the decks don't reach, like\n`\"space\"`. With it, decks can be different sizes, rows different\nlengths, and each deck can sit at an `origin`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     },
     "player_wears": {
       "description": "What the player starts out wearing.",
@@ -45,43 +48,97 @@
         "$ref": "#/$defs/ItemSpec"
       }
     },
-    "wiring_legend": {
-      "description": "Optional: which kind of cable each character in the decks' `wiring`\nrows is, like `{ \"=\": \"cable\" }` (D76). A space is always no cable.",
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
+    "start": {
+      "description": "Where the player starts: `[column, row, deck]`, the column and row\ncounted from that deck's top-left corner.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
       },
-      "default": {}
+      "maxItems": 3,
+      "minItems": 3
     }
   },
   "additionalProperties": false,
   "required": [
     "id",
     "name",
-    "legend",
+    "start",
     "decks"
   ],
   "$defs": {
-    "DeckFile": {
+    "CableRun": {
+      "description": "A run of cable: `[cable, how many]`, or `[null, how many]` for none.",
+      "type": "array",
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      ]
+    },
+    "IdsDeck": {
       "type": "object",
       "properties": {
-        "legend": {
-          "description": "Optional: more legend entries for this deck only, added to the\nmap's `legend`. An entry here for a character the map's legend\nalso has wins on this deck. A big ship keeps each deck's own\nlockers and crates next to the deck that uses them.",
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/LegendEntry"
+        "cable": {
+          "description": "Each row's cable, as runs (`null` for none). Rows after the last\none listed, and tiles after a row's last run, have no cable.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CableRun"
+            }
+          }
+        },
+        "furniture": {
+          "description": "Each piece of furniture, at its top-left tile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Standing"
+          }
+        },
+        "items": {
+          "description": "Items lying on the floor, by tile.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Lying"
           }
         },
         "name": {
-          "description": "Shown as the map panel's title while you're on this deck. Optional:\nwithout it the deck is called \"Deck 0\", \"Deck 1\" and so on.",
+          "description": "Shown as the map's title on this deck (\"Deck N\" if left out).",
           "type": [
             "string",
             "null"
           ],
           "default": null
         },
+        "origin": {
+          "description": "With the map's `outside`: where the deck's top-left corner sits,\n`[column, row]`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
         "pressure": {
-          "description": "The deck's starting air pressure as a percentage of normal ship air\n(101.3 kPa), from 0 (vacuum) to 200. Optional: 100 if left out. The\nmix is always normal ship air, just thinner or denser.",
+          "description": "Starting pressure, percent of normal ship air (default 100).",
           "type": [
             "integer",
             "null"
@@ -90,14 +147,8 @@
           "default": null,
           "minimum": 0
         },
-        "rows": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "temperature": {
-          "description": "The deck's starting air temperature in whole °C, from −270 (deep\nspace) to 200. Optional: 20 °C if left out.",
+          "description": "Starting temperature in whole °C (default 20).",
           "type": [
             "integer",
             "null"
@@ -105,18 +156,20 @@
           "format": "int32",
           "default": null
         },
-        "wiring": {
-          "description": "Optional: the cable run under the floors and through the walls,\ndrawn over `rows` with the characters of the map's\n`wiring_legend` (D76). A space, or anything past the end of a short\nrow or after the last row, is no cable.",
+        "tiles": {
+          "description": "Each row's structures, as runs.",
           "type": "array",
-          "default": [],
           "items": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Run"
+            }
           }
         }
       },
       "additionalProperties": false,
       "required": [
-        "rows"
+        "tiles"
       ]
     },
     "ItemSpec": {
@@ -156,61 +209,105 @@
         "item"
       ]
     },
-    "LegendEntry": {
-      "description": "What a legend character stands for: just a structure's id\n(`\"bulkhead\"`), made of the structure's own material; or a structure\nwith a different material, or items lying on it\n(`{ \"structure\": \"door\", \"material\": \"steel\" }`). An open door is its\nown structure (`\"'\": \"open_door\"`).\n\n`untagged` means serde tries each form in turn and takes the first that\nfits, so the JSON needs no extra label saying which form it is.",
+    "Lying": {
+      "description": "Items lying on the floor at `at` (`[column, row]` on the deck).",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemSpec"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "items"
+      ]
+    },
+    "Run": {
+      "description": "A run of tiles: `[structure, how many]` or `[structure, how many,\nmaterial]`. `untagged` lets serde take whichever shape the JSON is.",
       "anyOf": [
         {
-          "type": "string"
+          "type": "array",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          ]
         },
         {
-          "$ref": "#/$defs/Placed"
+          "type": "array",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            {
+              "type": "string"
+            }
+          ]
         }
       ]
     },
-    "Placed": {
+    "Standing": {
+      "description": "A piece of furniture at its top-left tile (`[column, row]`).",
       "type": "object",
       "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
         "contents": {
-          "description": "Items inside the furniture, if it's a container like a locker:\nevery piece drawn with this character holds its own copies.\nOptional.",
+          "description": "What's inside it, if it holds things.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/ItemSpec"
           }
         },
         "furniture": {
-          "description": "Furniture standing on it, by id. Draw every tile the furniture\ncovers with this entry's character. Optional.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "items": {
-          "description": "Items lying on it.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ItemSpec"
-          }
-        },
-        "material": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "structure": {
           "type": "string"
         },
         "turned": {
-          "description": "The furniture is turned a quarter, swapping its width and height:\na bed two tiles across becomes two tiles down. Optional.",
+          "description": "Turned a quarter, swapping its width and height.",
           "type": "boolean",
           "default": false
         }
       },
       "additionalProperties": false,
       "required": [
-        "structure"
+        "at",
+        "furniture"
       ]
     }
   }

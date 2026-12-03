@@ -39,6 +39,7 @@ Only the Python standard library is used.
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -70,6 +71,13 @@ def strip_new_only(text):
     """`text` without its lines marked "[new only]", for an older base."""
     lines = text.splitlines(keepends=True)
     return "".join(line for line in lines if NEW_ONLY not in line)
+
+
+def events_only(text):
+    """`text` without each command's state hash and save fingerprint, so
+    only the events are compared: for a change to content alone, which
+    changes every hash (the content is part of the state) but no event."""
+    return re.sub(r" hash=[0-9a-f]+ save=[0-9a-f]+", "", text)
 
 
 def first_difference(old, new):
@@ -158,8 +166,9 @@ def play(binary, game, commands):
     return done.returncode, done.stdout, done.stderr[-1500:]
 
 
-def judge(game, old, new):
-    """One line (or a few) saying how a game went, and whether it passed."""
+def judge(game, old, new, events=False):
+    """One line (or a few) saying how a game went, and whether it passed.
+    With `events`, only the events are compared (see `events_only`)."""
     ship, seed, flags = game
     name = f"{ship} seed {seed} {'+'.join(flags) or 'kit'}"
     (old_status, old_out, old_err), (new_status, new_out, new_err) = old, new
@@ -168,6 +177,8 @@ def judge(game, old, new):
                    for side, s, err in [("old", old_status, old_err), ("new", new_status, new_err)]
                    if s != 0]
         return False, f"CRASH {name}\n  " + "\n  ".join(crashed)
+    if events:
+        old_out, new_out = events_only(old_out), events_only(new_out)
     difference = first_difference(old_out, new_out)
     counts = tally(new_out)
     if difference:
@@ -194,6 +205,9 @@ def parse_args(argv):
     parser.add_argument("--debug", action="store_true",
                         help="debug builds: slower, but catch overflow")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
+    parser.add_argument("--events-only", action="store_true",
+                        help="compare events, not state hashes and saves: for a "
+                        "change to content alone, which changes every hash")
     args = parser.parse_args(argv)
     ships, modes = args.ships.split(","), args.modes.split(",")
     unknown = [s for s in ships if s not in SHIPS] + [m for m in modes if m not in MODES]
@@ -218,7 +232,8 @@ def main(argv=None):
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         olds = pool.map(lambda g: play(old_bin, g, args.commands), args.games)
         news = pool.map(lambda g: play(new_bin, g, args.commands), args.games)
-        results = [judge(g, o, n) for g, o, n in zip(args.games, olds, news)]
+        results = [judge(g, o, n, args.events_only)
+                   for g, o, n in zip(args.games, olds, news)]
     for _, line in results:
         print(line)
     failed = sum(1 for ok, _ in results if not ok)

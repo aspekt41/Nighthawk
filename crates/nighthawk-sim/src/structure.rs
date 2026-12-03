@@ -21,7 +21,7 @@ use crate::content::{ContentFile, FileError, first_duplicate, read_all};
 use crate::hash::Fnv64;
 use crate::light::MAX_LIGHT;
 use crate::map::Tile;
-use crate::material::{Colour, Materials};
+use crate::material::Materials;
 use crate::pos::Vertical;
 
 /// One kind of structure.
@@ -34,14 +34,8 @@ pub struct Structure {
     pub name: String,
     /// A sentence or two for look mode.
     pub description: String,
-    /// The character the map draws it with.
-    pub glyph: char,
     /// The id of the material it's made of, unless a map says otherwise.
     pub material: String,
-    /// Optional: the colour to draw it in, instead of the usual colour for
-    /// what it is (a damaged door is red, though you walk through it).
-    #[serde(default)]
-    pub colour: Option<Colour>,
     /// You can walk on it, and air fills it. Optional: left out, it's
     /// solid and airtight, like a wall or a shut door.
     #[serde(default)]
@@ -59,6 +53,13 @@ pub struct Structure {
     /// structures block sight.
     #[serde(default)]
     pub see_through: bool,
+    /// Deep space around the ship, not part of it: what a map draws
+    /// outside its hull, so a ship can be any shape and its decks any
+    /// size. It holds no heat, and a tile beside it loses heat to space
+    /// through that side, as one on the map's edge does (D96). Only for
+    /// solid structures. Optional: part of the ship.
+    #[serde(default)]
+    pub outside: bool,
     /// How many tiles its light reaches, if it's a light (like an
     /// emergency light set into a bulkhead), from 1 to 20. Optional: it
     /// gives no light.
@@ -109,19 +110,19 @@ impl Structure {
             climb: self.climb,
             see_through: self.see_through,
             light: self.light,
+            outside: self.outside,
         }
     }
 
     /// Feeds everything about it into a state hash.
     pub(crate) fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.name).str(&self.description);
-        h.u64(u64::from(self.glyph))
-            .str(&self.material)
-            .u64(self.colour.map_or(u64::MAX, |c| u64::from(c.hash_id())))
+        h.str(&self.material)
             .u8(u8::from(self.walkable))
             .u64(u64::from(self.leak_cm2))
             .u8(self.climb.map_or(u8::MAX, Vertical::hash_id))
             .u8(u8::from(self.see_through))
+            .u8(u8::from(self.outside))
             .u8(self.light)
             .u64(self.interlock_tiles.map_or(u64::MAX, u64::from));
         // An empty string stands for "none": no real description is empty.
@@ -164,8 +165,7 @@ impl Structures {
 #[derive(Debug)]
 pub enum StructureError {
     /// A file that isn't valid JSON, or has the wrong shape: a missing or
-    /// misspelled field, a climb that isn't up or down, a glyph that isn't
-    /// one character.
+    /// misspelled field, or a climb that isn't up or down.
     File(FileError),
     NoStructures,
     TooMany {
@@ -282,6 +282,10 @@ fn check_one(structure: &Structure, materials: &Materials) -> Result<(), Structu
         ),
         (structure.light > MAX_LIGHT, TOO_BRIGHT),
         (
+            structure.walkable && structure.outside,
+            "only solid structures can be outside the ship (outside)",
+        ),
+        (
             structure.walkable && structure.interlock_tiles.is_some(),
             "only solid structures (shut doors) can have a breach interlock (interlock_tiles)",
         ),
@@ -310,10 +314,10 @@ pub(crate) mod tests {
 
     /// One structure as JSON, for tests: steel, with `properties` (JSON
     /// fields like `"walkable": true`, each starting with a comma).
-    fn structure(id: &str, glyph: char, properties: &str) -> String {
+    fn structure(id: &str, properties: &str) -> String {
         format!(
             r#"{{ "id": "{id}", "name": "{id}", "description": "A test structure.",
-                 "glyph": "{glyph}", "material": "steel" {properties} }}"#
+                 "material": "steel" {properties} }}"#
         )
     }
 
@@ -324,36 +328,38 @@ pub(crate) mod tests {
     /// Tests across the sim use these names in their map legends.
     pub(crate) fn test_structures_json() -> String {
         let all = [
-            structure("floor", '.', WALKABLE),
-            structure("wall", '#', ""),
-            structure("stairs_up", '>', r#", "walkable": true, "climb": "up""#),
-            structure("stairs_down", '<', r#", "walkable": true, "climb": "down""#),
-            structure("door", '+', ""),
-            structure("hull_crack", 'x', r#", "leak_cm2": 4"#),
-            structure("hull_breach", 'X', r#", "leak_cm2": 400"#),
+            structure("floor", WALKABLE),
+            structure("wall", ""),
+            structure("stairs_up", r#", "walkable": true, "climb": "up""#),
+            structure("stairs_down", r#", "walkable": true, "climb": "down""#),
+            structure("door", ""),
+            structure("hull_crack", r#", "leak_cm2": 4"#),
+            structure("hull_breach", r#", "leak_cm2": 400"#),
             // Walkable, and repairable into a door (see the test recipes).
-            structure("frame", '/', WALKABLE),
+            structure("frame", WALKABLE),
             // What the test recipes open a door into, and close back.
-            structure("open_door", '\'', WALKABLE),
+            structure("open_door", WALKABLE),
             // A light set into a wall, bright enough for any test room.
-            structure("lamp", '*', r#", "light": 20"#),
+            structure("lamp", r#", "light": 20"#),
             // A pressure door that may open onto a breach only from a
             // space of 2 tiles or fewer (the test recipes open it).
-            structure("airlock", '+', r#", "interlock_tiles": 2"#),
+            structure("airlock", r#", "interlock_tiles": 2"#),
             // What the test recipes open an airlock door into, and shut
             // back: the other door of an airlock it can cycle (D69).
-            structure("airlock_open", '\'', WALKABLE),
+            structure("airlock_open", WALKABLE),
             // A generator supplying 100 W to the cable under it, one
             // that's dead (a test recipe repairs it into the first), and a
             // bulb drawing 10 W, bright enough for any test room while
             // its network is live.
-            structure("generator", 'G', r#", "supplies_w": 100"#),
-            structure("dead_generator", 'g', ""),
+            structure("generator", r#", "supplies_w": 100"#),
+            structure("dead_generator", ""),
             structure(
                 "bulb",
-                'o',
                 r#", "light": 20, "draws_w": 10, "unpowered_description": "A dark bulb.""#,
             ),
+            // Deep space around a ship that isn't a box: what a map with
+            // `"outside": "space"` fills in around its decks.
+            structure("space", r#", "see_through": true, "outside": true"#),
         ];
         format!(r#"{{ "structures": [ {} ] }}"#, all.join(", "))
     }
@@ -373,7 +379,7 @@ pub(crate) mod tests {
     #[test]
     fn a_valid_file_loads() {
         let structures = test_structures();
-        assert_eq!(structures.list().len(), 15);
+        assert_eq!(structures.list().len(), 16);
         assert_eq!(structures.index_of("door"), Some(4));
         assert_eq!(structures.index_of("open_door"), Some(8));
         assert_eq!(structures.index_of("cheese"), None);
@@ -398,7 +404,7 @@ pub(crate) mod tests {
     fn properties_that_do_not_go_together_are_refused() {
         let leaky_floor = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("grate", '=', r#", "walkable": true, "leak_cm2": 10"#)
+            structure("grate", r#", "walkable": true, "leak_cm2": 10"#)
         );
         assert_eq!(
             error_of(&leaky_floor),
@@ -406,7 +412,7 @@ pub(crate) mod tests {
         );
         let solid_ladder = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("pole", '|', r#", "climb": "up""#)
+            structure("pole", r#", "climb": "up""#)
         );
         assert_eq!(
             error_of(&solid_ladder),
@@ -414,27 +420,32 @@ pub(crate) mod tests {
         );
         let sideways = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("slide", '~', r#", "walkable": true, "climb": "sideways""#)
+            structure("slide", r#", "walkable": true, "climb": "sideways""#)
         );
         assert!(error_of(&sideways).contains("sideways"));
         let clear_floor = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure(
-                "glass_floor",
-                '.',
-                r#", "walkable": true, "see_through": true"#
-            )
+            structure("glass_floor", r#", "walkable": true, "see_through": true"#)
         );
         assert!(error_of(&clear_floor).contains("see_through is only for solid ones"));
+        let floating = format!(
+            r#"{{ "structures": [ {} ] }}"#,
+            structure("void", r#", "walkable": true, "outside": true"#)
+        );
+        let error = error_of(&floating);
+        assert!(
+            error.contains("only solid structures can be outside"),
+            "{error}"
+        );
         let window = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("window", '=', r#", "see_through": true"#)
+            structure("window", r#", "see_through": true"#)
         );
         let parsed = parse_structures(&[ContentFile::new("w.json", window)], &test_materials());
         assert!(parsed.unwrap().list()[0].tile().see_through);
         let interlocked_floor = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("hatch", '.', r#", "walkable": true, "interlock_tiles": 2"#)
+            structure("hatch", r#", "walkable": true, "interlock_tiles": 2"#)
         );
         assert!(error_of(&interlocked_floor).contains("only solid structures (shut doors)"));
     }
@@ -446,12 +457,12 @@ pub(crate) mod tests {
         assert_eq!(structures.list()[usize::from(generator)].supplies_w, 100);
         let both = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("relay", 'r', r#", "supplies_w": 5, "draws_w": 5"#)
+            structure("relay", r#", "supplies_w": 5, "draws_w": 5"#)
         );
         assert!(error_of(&both).contains("not both"));
         let unpowered_alone = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("lamp", '*', r#", "unpowered_description": "Dark.""#)
+            structure("lamp", r#", "unpowered_description": "Dark.""#)
         );
         assert!(error_of(&unpowered_alone).contains("only a structure that draws power"));
     }
@@ -461,7 +472,7 @@ pub(crate) mod tests {
         let light = |reach: u8| {
             format!(
                 r#"{{ "structures": [ {} ] }}"#,
-                structure("emergency_light", '*', &format!(r#", "light": {reach}"#))
+                structure("emergency_light", &format!(r#", "light": {reach}"#))
             )
         };
         let files = [ContentFile::new("l.json", light(MAX_LIGHT))];
@@ -485,10 +496,8 @@ pub(crate) mod tests {
 
     #[test]
     fn mistakes_in_a_file_are_errors_naming_it() {
-        let typo = test_structures_json().replace("\"glyph\"", "\"glyf\"");
+        let typo = test_structures_json().replace("\"description\"", "\"descripton\"");
         assert!(error_of(&typo).starts_with("invalid structures file walls.json: "));
-        let long_glyph = test_structures_json().replace("\"#\"", "\"##\"");
-        assert!(error_of(&long_glyph).contains("walls.json"));
         let behaviour =
             test_structures_json().replace(r#""walkable": true"#, r#""behaviour": "floor""#);
         assert!(
@@ -510,8 +519,8 @@ pub(crate) mod tests {
     fn the_same_id_twice_is_an_error() {
         let json = format!(
             r#"{{ "structures": [ {}, {} ] }}"#,
-            structure("wall", '#', ""),
-            structure("wall", '#', "")
+            structure("wall", ""),
+            structure("wall", "")
         );
         assert_eq!(error_of(&json), r#"structure "wall" is defined twice"#);
     }
@@ -520,7 +529,7 @@ pub(crate) mod tests {
     fn a_structure_must_be_made_of_a_real_material() {
         let json = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("wall", '#', "").replace("\"steel\"", "\"cheese\"")
+            structure("wall", "").replace("\"steel\"", "\"cheese\"")
         );
         assert_eq!(
             error_of(&json),
@@ -530,12 +539,21 @@ pub(crate) mod tests {
 
     #[test]
     fn open_glyph_is_no_longer_a_field() {
-        // An open door is its own structure, with its own glyph (D46).
+        // An open door is its own structure (D46).
         let json = format!(
             r#"{{ "structures": [ {} ] }}"#,
-            structure("door", '+', r#", "open_glyph": "'""#)
+            structure("door", r#", "open_glyph": "'""#)
         );
         assert!(error_of(&json).contains("unknown field `open_glyph`"));
+    }
+
+    #[test]
+    fn how_a_structure_looks_is_up_to_the_front_end() {
+        // The tile set (`data/tui/tiles.json`) draws it, not the content.
+        for field in [r#", "glyph": "=""#, r#", "colour": "red""#] {
+            let json = format!(r#"{{ "structures": [ {} ] }}"#, structure("wall", field));
+            assert!(error_of(&json).contains("unknown field"), "{field}");
+        }
     }
 
     #[test]
@@ -556,7 +574,8 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_structures().list()[4].clone();
-        let changes: [fn(&mut Structure); 14] = [
+        let changes: [fn(&mut Structure); 13] = [
+            |s| s.outside = !s.outside,
             |s| s.supplies_w += 1,
             |s| s.priority += 1,
             |s| s.draws_w += 1,
@@ -564,13 +583,11 @@ pub(crate) mod tests {
             |s| s.interlock_tiles = Some(0),
             |s| s.light += 1,
             |s| s.see_through = !s.see_through,
-            |s| s.glyph = '=',
             |s| s.walkable = !s.walkable,
             |s| s.leak_cm2 += 1,
             |s| s.climb = Some(Vertical::Up),
             |s| s.material.push('!'),
             |s| s.name.push('!'),
-            |s| s.colour = Some(Colour::Red),
         ];
         for change in changes {
             let mut changed = base.clone();

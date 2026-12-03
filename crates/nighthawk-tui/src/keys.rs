@@ -8,6 +8,7 @@
 use nighthawk_sim::{Action, Command, Dir, PowerAct, Vertical};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::skin::ActionKeys;
 use crate::title::MenuItem;
 use crate::ui::Overlay;
 
@@ -267,22 +268,25 @@ pub enum CursorAction {
     DoFirst,
 }
 
-/// The number of the action in `actions` whose key is `code`, if any.
-fn action_for(code: KeyCode, actions: &[Action]) -> Option<u16> {
-    (0..)
-        .zip(actions)
-        .find(|(_, action)| code == KeyCode::Char(action.key))
-        .map(|(number, _)| number)
+/// The number of the action in `actions` whose key (in `keys`) is
+/// `code`, if any.
+fn action_for(code: KeyCode, actions: &[Action], keys: &ActionKeys) -> Option<u16> {
+    match code {
+        KeyCode::Char(c) => keys.action_for(c, actions),
+        _ => None,
+    }
 }
 
-/// Checks the actions' keys (from `data/actions/`) can't be confused with
-/// the game's own: none may be a movement key or one that puts the cursor
-/// away, and a shortcut action's key, which also works while playing, may
-/// not be one of the other keys used then. Two actions sharing a key is
-/// already a content error.
-pub fn check_action_keys(actions: &[Action]) -> Result<(), String> {
+/// Checks the actions' keys (from `data/tui/keys.json`) can't be confused
+/// with the game's own: none may be a movement key or one that puts the
+/// cursor away, and a shortcut action's key, which also works while
+/// playing, may not be one of the other keys used then. (Two actions
+/// sharing a key is checked as the keys are read.)
+pub fn check_action_keys(actions: &[Action], keys: &ActionKeys) -> Result<(), String> {
     for action in actions {
-        let key = action.key;
+        let Some(key) = keys.key(&action.id) else {
+            continue;
+        };
         let code = KeyCode::Char(key);
         let taken = if KEYMAP.iter().any(|&(bound, _)| bound == code) {
             Some("a movement key")
@@ -303,6 +307,115 @@ pub fn check_action_keys(actions: &[Action]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Something the owner wants in the level editor (`--edit`, or `e` on the
+/// title menu). Its keys are its own: it edits a map, not a game, so
+/// nothing here sends a `Command` to a world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorAction {
+    /// Move the cursor one tile, or (`Jump`) eight.
+    Move(Dir),
+    Jump(Dir),
+    /// Show the deck above or below.
+    Deck(Vertical),
+    /// Put what's picked down at the cursor.
+    Paint,
+    /// Paint every tile the cursor moves onto, or stop.
+    Pen,
+    /// Take away the top thing at the cursor: furniture, else items, else
+    /// cable.
+    Erase,
+    /// Turn the furniture under the cursor.
+    Turn,
+    /// Put the picked item in the furniture under the cursor.
+    PutIn,
+    /// Start the player at the cursor.
+    Start,
+    /// Choose what to paint.
+    Pick,
+    /// Type something to find, and jump between what matches.
+    Find,
+    NextMatch,
+    PreviousMatch,
+    /// Type the deck's starting air.
+    Air,
+    /// Show or hide the cable under everything.
+    Wiring,
+    Undo,
+    Save,
+    /// Play a new game on the map as it is now.
+    PlayTest,
+    /// Back to the title menu (only once the changes are saved).
+    Leave,
+    LeaveWithoutSaving,
+    /// Close the program (Ctrl-C), only once the changes are saved.
+    Exit,
+}
+
+/// The editor's letter keys, each with what it does for the help screen.
+/// Letters come before movement, so `u` undoes and `n` finds the next
+/// match here rather than moving diagonally.
+pub(crate) const EDITOR_KEYS: &[(char, EditorAction, &str)] = &[
+    ('p', EditorAction::Pick, "pick what to paint"),
+    (' ', EditorAction::Paint, "paint it here (or Enter)"),
+    ('d', EditorAction::Pen, "pen: paint wherever you move"),
+    ('x', EditorAction::Erase, "erase furniture, items, cable"),
+    ('t', EditorAction::Turn, "turn the furniture here"),
+    ('i', EditorAction::PutIn, "put the picked item in here"),
+    ('@', EditorAction::Start, "start the player here"),
+    ('/', EditorAction::Find, "find: type part of a name"),
+    ('n', EditorAction::NextMatch, "next match"),
+    ('N', EditorAction::PreviousMatch, "previous match"),
+    ('a', EditorAction::Air, "the deck's air"),
+    ('w', EditorAction::Wiring, "show or hide the cable"),
+    ('>', EditorAction::Deck(Vertical::Up), "the deck above"),
+    ('<', EditorAction::Deck(Vertical::Down), "the deck below"),
+    ('u', EditorAction::Undo, "undo"),
+    ('S', EditorAction::Save, "save the map file"),
+    ('T', EditorAction::PlayTest, "play-test it (q comes back)"),
+    ('q', EditorAction::Leave, "back to the menu"),
+    (
+        'Q',
+        EditorAction::LeaveWithoutSaving,
+        "back, without saving",
+    ),
+];
+
+/// The capitals that move the cursor eight tiles at a time.
+const JUMP_KEYS: [(char, Dir); 4] = [
+    ('K', Dir::North),
+    ('J', Dir::South),
+    ('H', Dir::West),
+    ('L', Dir::East),
+];
+
+/// The action for a key pressed in the editor: Ctrl-C, then Enter (which
+/// paints, like Space), the letters in [`EDITOR_KEYS`], the capitals that
+/// jump, and the movement keys.
+pub fn editor_action(key: KeyEvent) -> Option<EditorAction> {
+    if !is_press(key) {
+        return None;
+    }
+    if is_ctrl_c(key) {
+        return Some(EditorAction::Exit);
+    }
+    if key.code == KeyCode::Enter {
+        return Some(EditorAction::Paint);
+    }
+    let letter = EDITOR_KEYS
+        .iter()
+        .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
+        .map(|&(_, action, _)| action);
+    let jump = || {
+        JUMP_KEYS
+            .iter()
+            .find(|&&(c, _)| key.code == KeyCode::Char(c))
+            .map(|&(_, d)| EditorAction::Jump(d))
+    };
+    letter
+        .or_else(jump)
+        .or_else(|| direction(key).map(EditorAction::Move))
 }
 
 /// Something the player wants on the title menu.
@@ -403,9 +516,9 @@ pub(crate) const GAME_KEYS: &[(char, GameAction, &str)] = &[
 ];
 
 /// The action for a key pressed while playing, if any: the game's own
-/// keys, then a shortcut action's key (from `actions`), then moving.
-/// Ctrl-C saves and exits.
-pub fn game_action(key: KeyEvent, actions: &[Action]) -> Option<GameAction> {
+/// keys, then a shortcut action's key (one of `actions`, its key in
+/// `keys`), then moving. Ctrl-C saves and exits.
+pub fn game_action(key: KeyEvent, actions: &[Action], keys: &ActionKeys) -> Option<GameAction> {
     if !is_press(key) {
         return None;
     }
@@ -417,7 +530,7 @@ pub fn game_action(key: KeyEvent, actions: &[Action]) -> Option<GameAction> {
         .find(|&&(c, _, _)| key.code == KeyCode::Char(c))
         .map(|&(_, action, _)| action);
     let shortcut = || {
-        action_for(key.code, actions)
+        action_for(key.code, actions, keys)
             .filter(|&n| actions[usize::from(n)].shortcut)
             .map(GameAction::BeginShortcut)
     };
@@ -490,10 +603,10 @@ pub fn help_action(key: KeyEvent) -> Option<HelpAction> {
 }
 
 /// The action for a key pressed while the cursor is up: a movement key
-/// moves it; Esc, `V`, `e` or `q` put it away; an action's key (from
-/// `actions`) or Enter chooses. Other keys do nothing, so a stray key
-/// can't spend time.
-pub fn cursor_action(key: KeyEvent, actions: &[Action]) -> Option<CursorAction> {
+/// moves it; Esc, `V`, `e` or `q` put it away; an action's key (one of
+/// `actions`, its key in `keys`) or Enter chooses. Other keys do nothing,
+/// so a stray key can't spend time.
+pub fn cursor_action(key: KeyEvent, actions: &[Action], keys: &ActionKeys) -> Option<CursorAction> {
     if !is_press(key) {
         return None;
     }
@@ -501,7 +614,7 @@ pub fn cursor_action(key: KeyEvent, actions: &[Action]) -> Option<CursorAction> 
         KeyCode::Esc => Some(CursorAction::Stop),
         KeyCode::Char(c) if CURSOR_STOP_KEYS.contains(&c) => Some(CursorAction::Stop),
         KeyCode::Enter => Some(CursorAction::DoFirst),
-        code => action_for(code, actions)
+        code => action_for(code, actions, keys)
             .map(CursorAction::Do)
             .or_else(|| direction(key).map(CursorAction::Move)),
     }
@@ -549,22 +662,27 @@ mod tests {
 
     /// The shipped actions, from `data/actions/`.
     fn actions() -> Vec<Action> {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         map.content.actions().to_vec()
     }
 
     /// The number of the shipped action with this id.
     fn number(id: &str) -> u16 {
-        let map = crate::content::load_start_map(None).unwrap();
+        let map = crate::content::load_start_map(Some("aft_ring")).unwrap();
         map.content.action_index(id).unwrap()
     }
 
+    /// The shipped action keys, from `data/tui/keys.json`.
+    fn shipped_keys() -> &'static ActionKeys {
+        &crate::skin::Skin::shipped().keys
+    }
+
     fn game(key: KeyEvent) -> Option<GameAction> {
-        game_action(key, &actions())
+        game_action(key, &actions(), shipped_keys())
     }
 
     fn cursor(key: KeyEvent) -> Option<CursorAction> {
-        cursor_action(key, &actions())
+        cursor_action(key, &actions(), shipped_keys())
     }
 
     fn command_for(code: KeyCode) -> Option<Command> {
@@ -699,28 +817,30 @@ mod tests {
             Some(CursorAction::Do(number("cut")))
         );
         assert_eq!(cursor(press(KeyCode::Enter)), Some(CursorAction::DoFirst));
+        assert_eq!(cursor(press(KeyCode::F(1))), None, "not a character");
     }
 
     #[test]
     fn the_shipped_action_keys_are_the_agreed_ones_and_clash_with_nothing() {
         let actions = actions();
-        let keys: Vec<char> = actions.iter().map(|a| a.key).collect();
+        let keys: Vec<char> = actions.iter().map(|a| shipped_keys().shown(a)).collect();
         assert_eq!(
             keys,
             vec![
                 'o', 'c', 'x', 'r', 'g', 't', 's', 'd', 'p', 'w', 'f', 'm', 'M'
             ]
         );
-        assert_eq!(check_action_keys(&actions), Ok(()));
+        assert_eq!(check_action_keys(&actions, shipped_keys()), Ok(()));
     }
 
     #[test]
     fn action_keys_may_not_be_movement_cursor_or_playing_keys() {
         let with_key = |key: char, shortcut: bool| {
             let mut actions = actions();
-            actions[2].key = key;
+            let mut keys = shipped_keys().clone();
+            keys.set(&actions[2].id, key);
             actions[2].shortcut = shortcut;
-            check_action_keys(&actions)
+            check_action_keys(&actions, &keys)
         };
         assert_eq!(
             with_key('h', false),
@@ -738,6 +858,17 @@ mod tests {
                 .contains("already used while playing")
         );
         assert!(with_key('?', false).unwrap_err().contains("the help key"));
+    }
+
+    #[test]
+    fn an_action_with_no_key_is_left_out_of_the_check() {
+        // A saved game's content can have an action the keys don't know.
+        let keys = ActionKeys::default();
+        assert_eq!(check_action_keys(&actions(), &keys), Ok(()));
+        assert_eq!(
+            cursor_action(press(KeyCode::Char('x')), &actions(), &keys),
+            None
+        );
     }
 
     #[test]

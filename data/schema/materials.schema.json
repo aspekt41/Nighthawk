@@ -24,38 +24,10 @@
     "materials"
   ],
   "$defs": {
-    "Colour": {
-      "description": "The colours a material can be drawn in. A short fixed list rather than\nany colour at all, so every terminal can show them (decision D16).",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "white",
-            "grey",
-            "dark_grey",
-            "red",
-            "yellow",
-            "green",
-            "cyan",
-            "blue",
-            "magenta"
-          ]
-        },
-        {
-          "description": "Doors, so they stand out from the walls around them.",
-          "type": "string",
-          "const": "light_red"
-        }
-      ]
-    },
     "Material": {
       "description": "One material and its properties.",
       "type": "object",
       "properties": {
-        "colour": {
-          "description": "The colour walls made of it are drawn in.",
-          "$ref": "#/$defs/Colour"
-        },
         "density": {
           "description": "Density in kg/m³.",
           "type": "integer",
@@ -129,7 +101,6 @@
         "id",
         "name",
         "description",
-        "colour",
         "density",
         "specific_heat",
         "thermal_conductivity",

@@ -31,33 +31,6 @@ use crate::content::{ContentFile, FileError, first_duplicate, read_all};
 use crate::hash::Fnv64;
 use crate::quality::{LevelError, Levels, Qualities, hash_levels};
 
-/// The colours a material can be drawn in. A short fixed list rather than
-/// any colour at all, so every terminal can show them (decision D16).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Colour {
-    White,
-    Grey,
-    DarkGrey,
-    Red,
-    Yellow,
-    Green,
-    Cyan,
-    Blue,
-    Magenta,
-    /// Doors, so they stand out from the walls around them.
-    LightRed,
-}
-
-impl Colour {
-    /// A fixed number per colour, for the state hash: its place in the
-    /// list above (`as u8` gives that for an enum like this one). So never
-    /// reorder the list; add new colours at the end.
-    pub(crate) fn hash_id(self) -> u8 {
-        self as u8
-    }
-}
-
 /// One material and its properties.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -68,8 +41,6 @@ pub struct Material {
     pub name: String,
     /// A sentence or two for look mode.
     pub description: String,
-    /// The colour walls made of it are drawn in.
-    pub colour: Colour,
     /// Density in kg/m³.
     pub density: u32,
     /// Melting point in °C, or `None` for something that doesn't melt
@@ -100,8 +71,7 @@ impl Material {
     /// (decision D35): a save carries its own copy.
     pub(crate) fn hash_into(&self, h: &mut Fnv64) {
         h.str(&self.id).str(&self.name).str(&self.description);
-        h.u8(self.colour.hash_id())
-            .u64(u64::from(self.density))
+        h.u64(u64::from(self.density))
             .i32(self.melting_point.unwrap_or(i32::MIN))
             .u64(u64::from(self.specific_heat))
             .u64(u64::from(self.thermal_conductivity))
@@ -170,7 +140,7 @@ impl Materials {
 #[derive(Debug)]
 pub enum MaterialError {
     /// A file that isn't valid JSON, or has the wrong shape: a missing or
-    /// misspelled field, an unknown colour.
+    /// misspelled field.
     File(FileError),
     NoMaterials,
     /// More materials than a tile can refer to.
@@ -198,6 +168,13 @@ pub enum MaterialError {
         action: String,
         error: LevelError,
     },
+    /// Its density or specific heat is more than any real material's.
+    Unphysical {
+        material: String,
+        property: &'static str,
+        value: u32,
+        most: u32,
+    },
 }
 
 impl fmt::Display for MaterialError {
@@ -223,6 +200,16 @@ impl fmt::Display for MaterialError {
                 action,
                 error,
             } => write!(f, "material {material:?}'s worked_by {action:?}: {error}"),
+            MaterialError::Unphysical {
+                material,
+                property,
+                value,
+                most,
+            } => write!(
+                f,
+                "material {material:?}'s {property} {value} is more than any real material's \
+                 (at most {most})"
+            ),
         }
     }
 }
@@ -266,7 +253,34 @@ fn check_list(list: &[Material]) -> Result<(), MaterialError> {
     if let Some(id) = first_duplicate(list.iter().map(|m| m.id.as_str())) {
         return Err(MaterialError::DuplicateId { id: id.into() });
     }
-    Ok(())
+    list.iter().try_for_each(check_physics)
+}
+
+/// The densest a material may be, in kg/m³: a little more than osmium,
+/// the densest element.
+pub const MAX_DENSITY: u32 = 30_000;
+
+/// The highest specific heat a material may have, in J/(kg·K): a little
+/// more than hydrogen gas, the highest there is.
+pub const MAX_SPECIFIC_HEAT: u32 = 15_000;
+
+/// Checks a material's density and specific heat are no more than any
+/// real material's: beyond that, the heat its tiles hold (D96) could
+/// overflow the numbers it's kept in.
+fn check_physics(material: &Material) -> Result<(), MaterialError> {
+    let checks = [
+        ("density", material.density, MAX_DENSITY),
+        ("specific_heat", material.specific_heat, MAX_SPECIFIC_HEAT),
+    ];
+    match checks.into_iter().find(|&(_, value, most)| value > most) {
+        Some((property, value, most)) => Err(MaterialError::Unphysical {
+            material: material.id.clone(),
+            property,
+            value,
+            most,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Checks one material's `worked_by`: real actions, real qualities, and
@@ -308,7 +322,7 @@ pub(crate) mod tests {
     fn material(id: &str, worked_by: &str) -> String {
         format!(
             r#"{{ "id": "{id}", "name": "{id}", "description": "A test material.",
-                 "colour": "grey", "density": 1000, "melting_point": 1000,
+                 "density": 1000, "melting_point": 1000,
                  "specific_heat": 500, "thermal_conductivity": 10000, "hardness": 100,
                  "worked_by": {worked_by} }}"#
         )
@@ -389,11 +403,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn misspelled_fields_and_colours_are_errors_naming_the_file() {
+    fn misspelled_fields_are_errors_naming_the_file() {
         let typo = test_materials_json().replace("\"density\"", "\"densty\"");
         assert!(error_of(&typo).contains("unknown field `densty`"));
-        let colour = test_materials_json().replace("\"grey\"", "\"plaid\"");
-        assert!(error_of(&colour).contains("plaid"));
+        // How a material looks is the front-end's tile set's business.
+        let colour =
+            test_materials_json().replace("\"density\"", "\"colour\": \"grey\", \"density\"");
+        assert!(error_of(&colour).contains("unknown field `colour`"));
         assert!(error_of("[").starts_with("invalid materials file metals.json: "));
     }
 
@@ -450,6 +466,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn density_and_specific_heat_must_be_no_more_than_real_materials() {
+        let heavy = format!(r#"{{ "materials": [ {} ] }}"#, material("lead", "{}"));
+        assert!(parse_one(&heavy).is_ok());
+        let cases = [
+            (
+                r#""density": 1000"#,
+                r#""density": 30001"#,
+                "density 30001",
+                30_000,
+            ),
+            (
+                r#""specific_heat": 500"#,
+                r#""specific_heat": 15001"#,
+                "specific_heat 15001",
+                15_000,
+            ),
+        ];
+        for (from, to, what, most) in cases {
+            assert_eq!(
+                error_of(&heavy.replace(from, to)),
+                format!(
+                    r#"material "lead"'s {what} is more than any real material's (at most {most})"#
+                )
+            );
+        }
+        let at_most = heavy
+            .replace(r#""density": 1000"#, r#""density": 30000"#)
+            .replace(r#""specific_heat": 500"#, r#""specific_heat": 15000"#);
+        assert!(
+            parse_one(&at_most).is_ok(),
+            "the limits themselves are fine"
+        );
+    }
+
+    #[test]
     fn too_many_materials_is_an_error() {
         let err = check_list(&vec![test_materials().list()[0].clone(); 70_000]).unwrap_err();
         assert_eq!(
@@ -466,11 +517,10 @@ pub(crate) mod tests {
             h.finish()
         };
         let base = test_materials().list()[1].clone();
-        let changes: [fn(&mut Material); 7] = [
+        let changes: [fn(&mut Material); 6] = [
             |m| m.tags.push("glass".into()),
             |m| m.density += 1,
             |m| m.melting_point = None,
-            |m| m.colour = Colour::Red,
             |m| m.hardness += 1,
             |m| m.worked_by.clear(),
             |m| m.name.push('!'),
@@ -480,12 +530,5 @@ pub(crate) mod tests {
             change(&mut changed);
             assert_ne!(hash(&base), hash(&changed), "{changed:?}");
         }
-    }
-
-    #[test]
-    fn colours_have_their_own_hash_ids() {
-        assert_eq!(Colour::White.hash_id(), 0);
-        assert_eq!(Colour::Magenta.hash_id(), 8);
-        assert_eq!(Colour::LightRed.hash_id(), 9, "added last, so none moved");
     }
 }

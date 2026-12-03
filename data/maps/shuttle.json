@@ -1,0 +1,45 @@
+{
+  "$schema": "../schema/map.schema.json",
+  "id": "shuttle",
+  "name": "Shuttle Kestrel",
+  "start": [12, 2, 0],
+  "outside": "space",
+  "intro": [
+    "A ship that isn't a box: two decks of different sizes, space all around."
+  ],
+  "decks": [
+    {
+      "name": "Cargo deck",
+      "tiles": [
+        [["space", 4], ["hull_plating", 10]],
+        [["space", 2], ["hull_plating", 3], ["deck_plating", 4], ["emergency_light", 1], ["deck_plating", 3], ["hull_plating", 3]],
+        [["hull_plating", 3], ["deck_plating", 6], ["door", 1], ["deck_plating", 5], ["ladder_up", 1], ["hull_plating", 2]],
+        [["hull_plating", 3], ["deck_plating", 6], ["bulkhead", 1], ["deck_plating", 5], ["hull_plating", 2]],
+        [["space", 2], ["hull_plating", 3], ["deck_plating", 4], ["bulkhead", 1], ["deck_plating", 3], ["hull_plating", 3]],
+        [["space", 4], ["hull_plating", 10]]
+      ],
+      "furniture": [
+        { "at": [5, 1], "furniture": "locker", "contents": [ { "item": "scrap", "count": 2 } ] },
+        { "at": [6, 1], "furniture": "locker" },
+        { "at": [3, 3], "furniture": "bunk" },
+        { "at": [12, 4], "furniture": "chair" }
+      ],
+      "items": [
+        { "at": [11, 3], "items": [ { "item": "scrap", "material": "bone" } ] }
+      ]
+    },
+    {
+      "name": "Cockpit",
+      "origin": [11, 0],
+      "tiles": [
+        [["space", 2], ["hull_plating", 1], ["hull_viewport", 1], ["hull_plating", 2]],
+        [["space", 1], ["hull_plating", 2], ["deck_plating", 2], ["hull_plating", 1]],
+        [["hull_plating", 2], ["deck_plating", 2], ["ladder_down", 1], ["hull_plating", 1]],
+        [["space", 1], ["hull_plating", 5]]
+      ],
+      "furniture": [
+        { "at": [3, 1], "furniture": "chair" }
+      ]
+    }
+  ]
+}

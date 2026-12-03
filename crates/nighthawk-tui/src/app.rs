@@ -1,9 +1,11 @@
 //! The app's state and what each action does.
 //!
-//! The app is always on one of two screens: the title menu, or playing a
-//! game. Keys become actions (`keys.rs`), and this file decides what each
-//! action means on the current screen. There's no terminal code here, so all
-//! of it can be tested directly.
+//! The app is always on one of three screens: the title menu, playing a
+//! game, or the level editor. Keys become actions (`keys.rs`), and this
+//! file decides what each action means on the current screen. There's no
+//! terminal code here, so all of it can be tested directly.
+
+use std::path::PathBuf;
 
 use nighthawk_sim::{
     ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Picks, Place, Pos,
@@ -12,6 +14,7 @@ use nighthawk_sim::{
 use ratatui::crossterm::event::KeyEvent;
 
 use crate::choose::{self, Choosing, Making, Next};
+use crate::editor::{Editor, Outcome};
 use crate::haul::{self, HaulView, Side};
 use crate::help::{self, HelpContext, HelpView};
 use crate::keys::{
@@ -19,6 +22,7 @@ use crate::keys::{
     ListAction, TitleAction,
 };
 use crate::saves::SaveSlot;
+use crate::skin::Skin;
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
 use crate::ui::{self, BlackoutOption, Cursor, CursorMode, InvEntry, InventoryMode, Overlay};
@@ -35,6 +39,8 @@ pub enum Screen {
     /// title menu, and an enum is always as big as its biggest variant.
     /// The box keeps `Screen` itself small either way.
     Playing(Box<World>),
+    /// The level editor, boxed for the same reason: it holds a whole map.
+    Editing(Box<Editor>),
 }
 
 /// A question the game is waiting for a direction key to answer.
@@ -60,6 +66,9 @@ pub struct App {
     slot: Option<SaveSlot>,
     /// The map every new game starts on, loaded once at startup.
     start_map: LoadedMap,
+    /// How things look and which keys do the actions (`data/tui/`),
+    /// loaded with the map.
+    pub skin: Skin,
     /// Picks the seed for a new game. In the real game it reads the clock;
     /// tests pass a function that returns a fixed number.
     new_seed: fn() -> u64,
@@ -103,13 +112,24 @@ pub struct App {
     /// you opened it from. What was open underneath stays open, for when
     /// the help closes.
     pub help: Option<HelpView>,
+    /// The file the ship new games start on came from, which `e` on the
+    /// title menu opens in the editor. `None` if there isn't one.
+    pub ship_file: Option<PathBuf>,
+    /// While play-testing a map from the editor (`T`), the editor, to go
+    /// back to when the game ends. A play-test is never saved.
+    play_test: Option<Box<Editor>>,
+    /// The seed play-tests use, from `--seed`; without it, a new one
+    /// each time.
+    pub test_seed: Option<u64>,
 }
 
 impl App {
-    /// The app as it opens. With `seed` (from `--seed`), it goes straight
-    /// into a new game on that seed; otherwise it shows the title menu.
+    /// The app as it opens, drawing with `skin`. With `seed` (from
+    /// `--seed`), it goes straight into a new game on that seed; otherwise
+    /// it shows the title menu.
     pub fn new(
         start_map: LoadedMap,
+        skin: Skin,
         slot: Option<SaveSlot>,
         seed: Option<u64>,
         new_seed: fn() -> u64,
@@ -120,6 +140,7 @@ impl App {
             quit: false,
             slot,
             start_map,
+            skin,
             new_seed,
             asking_direction: None,
             overlay: None,
@@ -134,6 +155,9 @@ impl App {
             choosing: None,
             blackout: 0,
             help: None,
+            ship_file: None,
+            play_test: None,
+            test_seed: None,
         };
         match seed {
             Some(seed) => app.start_new_game(seed),
@@ -155,11 +179,58 @@ impl App {
                 }
             }
             Screen::Playing(_) => {
-                if let Some(action) = keys::game_action(key, self.actions()) {
+                if let Some(action) = keys::game_action(key, self.actions(), &self.skin.keys) {
                     self.on_game(action);
                 }
             }
+            Screen::Editing(_) => self.on_editor_key(key),
         }
+    }
+
+    /// Opens the level editor on `editor`'s map.
+    pub fn edit(&mut self, editor: Editor) {
+        self.screen = Screen::Editing(Box::new(editor));
+    }
+
+    /// Sends a key to the level editor, then leaves it, starts a
+    /// play-test or closes the program if it says so.
+    fn on_editor_key(&mut self, key: KeyEvent) {
+        let Screen::Editing(editor) = &mut self.screen else {
+            return;
+        };
+        match editor.handle_key(key) {
+            Outcome::Stay => {}
+            Outcome::Leave => self.show_title(None),
+            Outcome::PlayTest => self.play_test(),
+            Outcome::Exit => self.quit = true,
+        }
+    }
+
+    /// Opens the editor on the file new games' ship came from, or says
+    /// on the title menu why it can't.
+    fn open_editor(&mut self) {
+        let opened = match &self.ship_file {
+            Some(path) => Editor::open(path, &self.start_map.content),
+            None => Err("There's no ship file to edit.".into()),
+        };
+        match opened {
+            Ok(editor) => self.edit(editor),
+            Err(message) => self.show_title(Some(message)),
+        }
+    }
+
+    /// Starts a new game on the editor's map as it is now, keeping the
+    /// editor to come back to.
+    fn play_test(&mut self) {
+        let seed = self.test_seed.unwrap_or_else(self.new_seed);
+        let title = Screen::Title(TitleMenu::new(false));
+        let Screen::Editing(editor) = std::mem::replace(&mut self.screen, title) else {
+            return;
+        };
+        let map = editor.map.clone();
+        self.play_test = Some(editor);
+        self.begin_game(map, seed);
+        self.push_log("Play-testing: q goes back to the editor. Nothing is saved.".into());
     }
 
     /// Sends `key` to whatever is open over the game, if anything: a
@@ -187,11 +258,16 @@ impl App {
             }
             return true;
         }
-        let playing = matches!(self.screen, Screen::Playing(_));
-        if !(playing && keys::is_help(key)) {
+        let context = match &self.screen {
+            Screen::Playing(_) => self.help_context(),
+            // While typing in the editor, `?` is just a character.
+            Screen::Editing(editor) if !editor.is_typing() => HelpContext::Editing,
+            _ => return false,
+        };
+        if !keys::is_help(key) {
             return false;
         }
-        self.help = Some(HelpView::new(self.help_context()));
+        self.help = Some(HelpView::new(context));
         true
     }
 
@@ -224,10 +300,13 @@ impl App {
     /// was open before. A new tab starts at its top; scrolling stops at
     /// the tab's last line.
     fn on_help(&mut self, help: HelpView, action: HelpAction) {
-        let Screen::Playing(world) = &self.screen else {
-            return;
+        // The editor has no world, so its help has no game to describe.
+        let world = match &self.screen {
+            Screen::Playing(world) => Some(world.as_ref()),
+            Screen::Editing(_) => None,
+            Screen::Title(_) => return,
         };
-        let last = help::last_scroll(world, help);
+        let last = help::last_scroll(world, &self.skin.keys, help);
         let tab = |tab| {
             Some(HelpView {
                 tab,
@@ -355,7 +434,7 @@ impl App {
     fn seconds(&self) -> Option<u64> {
         match &self.screen {
             Screen::Playing(world) => Some(world.seconds()),
-            Screen::Title(_) => None,
+            Screen::Title(_) | Screen::Editing(_) => None,
         }
     }
 
@@ -387,7 +466,7 @@ impl App {
         if self.cursor.is_none() {
             return false;
         }
-        if let Some(action) = keys::cursor_action(key, self.actions()) {
+        if let Some(action) = keys::cursor_action(key, self.actions(), &self.skin.keys) {
             self.on_cursor(action);
         }
         true
@@ -398,7 +477,7 @@ impl App {
     fn actions(&self) -> &[nighthawk_sim::Action] {
         match &self.screen {
             Screen::Playing(world) => world.content().actions(),
-            Screen::Title(_) => &[],
+            Screen::Title(_) | Screen::Editing(_) => &[],
         }
     }
 
@@ -428,7 +507,7 @@ impl App {
             }
             GameAction::ToTitle => self.quit_to_title(),
             GameAction::ToTitleWithoutSaving => self.show_title(None),
-            GameAction::Exit => self.quit = self.save_game(),
+            GameAction::Exit => self.exit_game(),
             GameAction::ToggleOverlay(_)
             | GameAction::Look
             | GameAction::Interact
@@ -441,7 +520,7 @@ impl App {
             GameAction::BeginShortcut(action) => {
                 let name = match &self.screen {
                     Screen::Playing(world) => text::action_name(world, action).to_string(),
-                    Screen::Title(_) => return,
+                    Screen::Title(_) | Screen::Editing(_) => return,
                 };
                 self.asking_direction = Some(Asking::Action(action));
                 self.push_log(format!(
@@ -470,7 +549,15 @@ impl App {
             GameAction::Building => self.building = Some(0),
             GameAction::Haul => self.hauling = Some(HaulView::default()),
             GameAction::Character => self.character = true,
-            _ => self.wearing = Some(0),
+            _ => self.open_wear(),
+        }
+    }
+
+    /// Opens the wear screen on the first thing you could put on (see
+    /// [`ui::first_wear_entry`]).
+    fn open_wear(&mut self) {
+        if let Screen::Playing(world) = &self.screen {
+            self.wearing = Some(ui::first_wear_entry(world));
         }
     }
 
@@ -893,19 +980,33 @@ impl App {
         match item {
             MenuItem::NewGame => self.start_new_game((self.new_seed)()),
             MenuItem::Continue => self.continue_game(),
+            MenuItem::Edit => self.open_editor(),
             MenuItem::Quit => self.quit = true,
         }
     }
 
     fn start_new_game(&mut self, seed: u64) {
-        let world = World::new(self.start_map.clone(), seed);
+        self.begin_game(self.start_map.clone(), seed);
+    }
+
+    /// Starts a game on `map` with `seed`.
+    fn begin_game(&mut self, map: LoadedMap, seed: u64) {
         // The map's own opening lines (D66) follow the seed.
         let seed_line = format!("Seed {seed}. Run with --seed {seed} to replay this ship.");
         self.log = std::iter::once(seed_line)
-            .chain(self.start_map.intro.iter().cloned())
+            .chain(map.intro.iter().cloned())
             .collect();
         self.warn_if_unsaved();
-        self.screen = Screen::Playing(Box::new(world));
+        self.screen = Screen::Playing(Box::new(World::new(map, seed)));
+    }
+
+    /// Ctrl-C in a game: save and close the program, or end a play-test
+    /// and go back to the editor, so unsaved edits are never lost.
+    fn exit_game(&mut self) {
+        match self.play_test {
+            Some(_) => self.show_title(None),
+            None => self.quit = self.save_game(),
+        }
     }
 
     /// Loads the save. If that fails, stays on the title menu and says why,
@@ -937,12 +1038,18 @@ impl App {
         self.building = None;
         self.wearing = None;
         self.inventory_mode = InventoryMode::List;
+        // A play-test ends back in the editor, not on the menu.
+        if let Some(mut editor) = self.play_test.take() {
+            editor.message = "Back from the play-test.".into();
+            self.screen = Screen::Editing(editor);
+            return;
+        }
         let can_continue = self.slot.as_ref().is_some_and(SaveSlot::exists);
         self.screen = Screen::Title(TitleMenu::new(can_continue).with_message(message));
     }
 
     fn warn_if_unsaved(&mut self) {
-        if self.slot.is_none() {
+        if self.slot.is_none() && self.play_test.is_none() {
             self.push_log(
                 "No save folder found (set NIGHTHAWK_SAVE_DIR): this game won't be saved.".into(),
             );
@@ -1028,6 +1135,10 @@ impl App {
     /// save was attempted and failed; with no game or no save folder there's
     /// nothing to do, which counts as success.
     fn save_game(&mut self) -> bool {
+        if self.play_test.is_some() {
+            self.push_log("A play-test isn't saved.".into());
+            return true;
+        }
         let (Screen::Playing(world), Some(slot)) = (&self.screen, &self.slot) else {
             return true;
         };
@@ -1099,7 +1210,8 @@ mod tests {
     fn new_app(seed: Option<u64>) -> (App, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let app = App::new(
-            load_start_map(None).unwrap(),
+            load_start_map(Some("aft_ring")).unwrap(),
+            crate::skin::Skin::shipped().clone(),
             Some(SaveSlot::in_dir(dir.path())),
             seed,
             fixed_seed,
@@ -1110,7 +1222,7 @@ mod tests {
     fn menu(app: &App) -> &TitleMenu {
         match &app.screen {
             Screen::Title(menu) => menu,
-            Screen::Playing(_) => panic!("expected the title menu"),
+            _ => panic!("expected the title menu"),
         }
     }
 
@@ -1118,7 +1230,7 @@ mod tests {
     fn current_world(app: &App) -> Option<&World> {
         match &app.screen {
             Screen::Playing(world) => Some(world),
-            Screen::Title(_) => None,
+            Screen::Title(_) | Screen::Editing(_) => None,
         }
     }
 
@@ -1208,7 +1320,7 @@ mod tests {
     fn up_down_and_exit_work_on_the_menu() {
         let (mut app, _dir) = new_app(None);
         app.on_title(TitleAction::Down);
-        assert_eq!(menu(&app).selected(), MenuItem::Quit, "Continue is skipped");
+        assert_eq!(menu(&app).selected(), MenuItem::Edit, "Continue is skipped");
         app.on_title(TitleAction::Up);
         assert_eq!(menu(&app).selected(), MenuItem::NewGame);
         app.on_title(TitleAction::Exit);
@@ -1277,7 +1389,8 @@ mod tests {
         std::fs::write(&blocker, "").unwrap();
         let slot = SaveSlot::in_dir(&blocker);
         let mut app = App::new(
-            load_start_map(None).unwrap(),
+            load_start_map(Some("aft_ring")).unwrap(),
+            crate::skin::Skin::shipped().clone(),
             Some(slot),
             Some(7),
             fixed_seed,
@@ -1328,7 +1441,13 @@ mod tests {
 
     #[test]
     fn without_a_save_folder_you_can_still_play_and_leave() {
-        let mut app = App::new(load_start_map(None).unwrap(), None, None, fixed_seed);
+        let mut app = App::new(
+            load_start_map(Some("aft_ring")).unwrap(),
+            crate::skin::Skin::shipped().clone(),
+            None,
+            None,
+            fixed_seed,
+        );
         assert!(!menu(&app).can_continue());
         app.on_title(TitleAction::Choose);
         assert!(app.log.iter().any(|l| l.contains("won't be saved")));
@@ -1342,7 +1461,13 @@ mod tests {
     fn continue_without_a_save_folder_explains() {
         // Can't normally be reached (Continue is greyed out), but `choose`
         // must still handle it.
-        let mut app = App::new(load_start_map(None).unwrap(), None, None, fixed_seed);
+        let mut app = App::new(
+            load_start_map(Some("aft_ring")).unwrap(),
+            crate::skin::Skin::shipped().clone(),
+            None,
+            None,
+            fixed_seed,
+        );
         app.choose(MenuItem::Continue);
         assert_eq!(
             menu(&app).message(),
@@ -1552,7 +1677,13 @@ mod tests {
         let content = crate::content::load_content(&data).unwrap();
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            Some(SaveSlot::in_dir(dir.path())),
+            Some(1),
+            fixed_seed,
+        );
         app.crafting = Some(0);
         for _ in 0..50 {
             app.apply(Command::Wait);
@@ -1572,7 +1703,13 @@ mod tests {
         let content = crate::content::load_content(&data).unwrap();
         let map = nighthawk_sim::parse_map(json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let mut app = App::new(map, Some(SaveSlot::in_dir(dir.path())), Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            Some(SaveSlot::in_dir(dir.path())),
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "ij"); // the inventory, on the suit's line
         press_all(&mut app, "u");
         assert_eq!(
@@ -2095,7 +2232,13 @@ mod tests {
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let slot = Some(SaveSlot::in_dir(dir.path()));
-        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            slot,
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "eg"); // pick up the scraps at your feet
         assert_eq!(world(&app).carried().len(), 2);
         (app, dir)
@@ -2178,6 +2321,31 @@ mod tests {
     }
 
     #[test]
+    fn the_wear_screen_opens_on_the_first_thing_to_put_on() {
+        // A jumpsuit on, and work boots in the locker beside you: Enter
+        // puts the boots on, rather than taking the jumpsuit off.
+        let rows = ["####", "#@B#", "####"];
+        let json = format!(
+            r##"{{ "id": "t", "name": "T", "legend": {{ "#": "bulkhead", "@": "deck_plating",
+                 "B": {{ "structure": "deck_plating", "furniture": "locker", "contents": [ {{ "item": "work_boots" }} ] }} }},
+                 "player_wears": [ {{ "item": "jumpsuit" }} ], "decks": [ {{ "rows": {rows:?} }} ] }}"##
+        );
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let content = crate::content::load_content(&data).unwrap();
+        let map = nighthawk_sim::parse_map(&json, &content).unwrap();
+        let skin = crate::skin::Skin::shipped().clone();
+        let mut app = App::new(map, skin, None, Some(1), fixed_seed);
+        press_all(&mut app, "W");
+        assert_eq!(app.wearing, Some(1), "past the jumpsuit, on the boots");
+        app.handle_key(key(KeyCode::Enter));
+        assert!(
+            last_said(&app).starts_with("You put on the work boots"),
+            "{}",
+            last_said(&app)
+        );
+    }
+
+    #[test]
     fn with_nothing_on_and_nothing_to_hand_the_wear_screen_says_so() {
         let rows = ["###", "#@#", "###"];
         let json = format!(
@@ -2187,7 +2355,13 @@ mod tests {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let content = crate::content::load_content(&data).unwrap();
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
-        let mut app = App::new(map, None, Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            None,
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "W");
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(last_log(&app), "You have nothing to put on or take off.");
@@ -2233,7 +2407,13 @@ mod tests {
         let map = nighthawk_sim::parse_map(&json, &content).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let slot = Some(SaveSlot::in_dir(dir.path()));
-        let mut app = App::new(map, slot, Some(1), fixed_seed);
+        let mut app = App::new(
+            map,
+            crate::skin::Skin::shipped().clone(),
+            slot,
+            Some(1),
+            fixed_seed,
+        );
         press_all(&mut app, "eg");
         (app, dir)
     }
@@ -2387,7 +2567,7 @@ mod tests {
         app.handle_key(key(KeyCode::BackTab));
         let keys = app.help.unwrap();
         assert_eq!(keys.tab, HelpTab::Keys);
-        let last = help::last_scroll(world(&app), keys);
+        let last = help::last_scroll(Some(world(&app)), &app.skin.keys, keys);
         for _ in 0..last + 5 {
             press_all(&mut app, "j");
         }

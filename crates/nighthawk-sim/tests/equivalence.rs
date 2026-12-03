@@ -10,7 +10,10 @@
 //! cable, pick things up, and save and load partway, which must change
 //! nothing. If a speed-up makes this fail, it changed the game: find out
 //! why. Don't update the fingerprints unless the rules changed on purpose,
-//! and then the golden hash in `determinism.rs` moves too.
+//! and then the golden hash in `determinism.rs` moves too. They were last
+//! taken for D96 (heat in walls and floors), which changed every state
+//! hash but no event: the scripts' events alone fingerprint the same as
+//! before it.
 
 mod bench_ship;
 mod common;
@@ -18,9 +21,9 @@ mod common;
 use nighthawk_sim::{Command, Dir, Event, Pos, World, load_from_str, save_to_string};
 
 /// The stored fingerprints. See above before changing them.
-const EXPECTED_BENCH: u64 = 0xcd6e_7a83_12d1_da0d;
-const EXPECTED_TODAY: u64 = 0x3b22_027a_5d00_f880;
-const EXPECTED_WORN: u64 = 0x1b54_23c2_cb92_5f86;
+const EXPECTED_BENCH: u64 = 0x6132_be98_9b98_7ea7;
+const EXPECTED_TODAY: u64 = 0xfbcb_baee_79c2_c80f;
+const EXPECTED_WORN: u64 = 0x57e8_9080_7e37_9728;
 
 /// One step of a script.
 #[derive(Clone, Copy)]

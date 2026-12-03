@@ -24,30 +24,6 @@
     "furniture"
   ],
   "$defs": {
-    "Colour": {
-      "description": "The colours a material can be drawn in. A short fixed list rather than\nany colour at all, so every terminal can show them (decision D16).",
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "white",
-            "grey",
-            "dark_grey",
-            "red",
-            "yellow",
-            "green",
-            "cyan",
-            "blue",
-            "magenta"
-          ]
-        },
-        {
-          "description": "Doors, so they stand out from the walls around them.",
-          "type": "string",
-          "const": "light_red"
-        }
-      ]
-    },
     "FurnitureType": {
       "description": "One kind of furniture.",
       "type": "object",
@@ -76,18 +52,6 @@
           "default": 0,
           "minimum": 0
         },
-        "colour": {
-          "description": "Optional: the colour to draw it in, instead of its material's.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Colour"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "crafting_speed_percent": {
           "description": "If it's a workbench, how fast crafts go while it's within reach,\nas a percentage of their normal speed (decision D71): 200 makes\nthem twice as fast, so they take half the time. From 101 to 1000.\nOptional: it doesn't help.",
           "type": "integer",
@@ -112,12 +76,6 @@
           "format": "uint32",
           "default": 0,
           "minimum": 0
-        },
-        "glyph": {
-          "description": "The character the map draws on every tile it covers.",
-          "type": "string",
-          "maxLength": 1,
-          "minLength": 1
         },
         "holds_ml": {
           "description": "How much it holds, in millilitres, if it's a container like a\nlocker. Optional: it holds nothing.",
@@ -208,7 +166,6 @@
         "id",
         "name",
         "description",
-        "glyph",
         "material"
       ]
     }

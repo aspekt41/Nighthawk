@@ -5,9 +5,7 @@
       "id": "workbench",
       "name": "workbench",
       "description": "A crew workbench bolted to the deck: a vice, clamps, a magnifier lamp on an arm and a pegboard of hooks. With the work held steady and lit, anything you make within reach of it goes twice as fast.",
-      "glyph": "╤",
       "material": "steel",
-      "colour": "yellow",
       "size": [2, 1],
       "crafting_speed_percent": 200
     }
