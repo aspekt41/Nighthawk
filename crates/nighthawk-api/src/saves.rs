@@ -13,7 +13,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +23,9 @@ use nighthawk_sim::{SaveError, World, load_from_str, save_to_string};
 pub const SAVE_ENV: &str = "NIGHTHAWK_SAVE_DIR";
 
 const SAVE_FILE: &str = "save.json";
+
+/// An empty file beside the save, locked while a game uses the folder.
+const LOCK_FILE: &str = "save.lock";
 
 /// The save folder for this machine, or `None` if there's no way to tell
 /// (no home directory and no override). The game still runs then, just
@@ -54,12 +57,22 @@ pub fn save_dir_from(env: impl Fn(&str) -> Option<OsString>, macos: bool) -> Opt
     var("HOME").map(|home| home.join(".local/share/nighthawk"))
 }
 
-/// Anything that can go wrong reading or writing the save file. Both
-/// variants name the file, so the player knows exactly which one to look at.
+/// Anything that can go wrong reading or writing the save file. Every
+/// variant names the file, so the player knows exactly which one to look at.
 #[derive(Debug)]
 pub enum SaveFileError {
-    Io { path: PathBuf, source: io::Error },
-    Format { path: PathBuf, source: SaveError },
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Format {
+        path: PathBuf,
+        source: SaveError,
+    },
+    /// Another Nighthawk, terminal or server, is using this folder.
+    InUse {
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for SaveFileError {
@@ -67,6 +80,12 @@ impl fmt::Display for SaveFileError {
         match self {
             SaveFileError::Io { path, source } => write!(f, "{}: {source}", path.display()),
             SaveFileError::Format { path, source } => write!(f, "{}: {source}", path.display()),
+            SaveFileError::InUse { path } => write!(
+                f,
+                "another Nighthawk is already using the saves in {}; close it first, \
+                 or set {SAVE_ENV} to another folder",
+                path.display()
+            ),
         }
     }
 }
@@ -89,6 +108,24 @@ impl SaveSlot {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Claims the save folder for this program, so a terminal game and a
+    /// server can't save over each other. Hold on to what it returns: the
+    /// claim ends when it's dropped, or when the program stops for any
+    /// reason, since the operating system keeps it, not the file.
+    pub fn claim(&self) -> Result<File, SaveFileError> {
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(dir).map_err(|source| self.io_error(source))?;
+        let file = File::create(dir.join(LOCK_FILE)).map_err(|source| self.io_error(source))?;
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) => Err(SaveFileError::InUse {
+                path: dir.to_path_buf(),
+            }),
+            // Some network drives can't lock files. Better to play there
+            // unprotected than not at all.
+            Ok(()) | Err(TryLockError::Error(_)) => Ok(file),
+        }
     }
 
     /// Whether anything has been saved here (the title menu's "Continue").
@@ -294,5 +331,26 @@ mod tests {
         let slot = SaveSlot::in_dir(dir.path());
         fs::create_dir(slot.path()).unwrap();
         assert!(matches!(slot.load(), Err(SaveFileError::Io { .. })));
+    }
+
+    #[test]
+    fn a_save_folder_can_only_be_claimed_once_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = SaveSlot::in_dir(&dir.path().join("saves"));
+        let claim = slot.claim().unwrap();
+        let refused = slot.claim().unwrap_err();
+        assert!(matches!(refused, SaveFileError::InUse { .. }));
+        assert!(refused.to_string().contains("already using the saves"));
+        drop(claim);
+        assert!(slot.claim().is_ok());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_made_cannot_be_claimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        let refused = SaveSlot::in_dir(&file).claim().unwrap_err();
+        assert!(matches!(refused, SaveFileError::Io { .. }));
     }
 }

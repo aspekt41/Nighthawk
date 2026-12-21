@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use nighthawk_api::{describe, log};
 use nighthawk_sim::{
-    ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Picks, Place, Pos,
-    World, options_at,
+    ActionOption, Blocked, Command, Dress, Event, Gear, ItemAt, ItemPath, LoadedMap, Picks, Place,
+    Pos, World, options_at,
 };
 use ratatui::crossterm::event::KeyEvent;
 
@@ -1062,7 +1062,7 @@ impl App {
         let events = world.apply(command);
         let lines: Vec<String> = events
             .into_iter()
-            .filter_map(|event| text::describe_in(world, event))
+            .filter_map(|event| Some(text::describe_in(world, event)? + key_hint(event)))
             .collect();
         for line in lines {
             self.push_log(line);
@@ -1164,6 +1164,18 @@ impl App {
     /// scrap doesn't push everything else off the screen.
     pub fn push_log(&mut self, line: String) {
         log::push(&mut self.log, line);
+    }
+}
+
+/// What to add to the log line for `event`: the key that opens the screen
+/// it talks about. The words are shared by every front-end, but the keys
+/// are the terminal's own.
+fn key_hint(event: Event) -> &'static str {
+    match event {
+        Event::Inspired { crafts: 1, .. } => " Press C to see it.",
+        Event::Inspired { .. } => " Press C to see them.",
+        Event::InspiredToBuild { .. } => " Press B.",
+        _ => "",
     }
 }
 
@@ -2382,6 +2394,16 @@ mod tests {
         );
         press_all(&mut app, "eg");
         (app, dir)
+    }
+
+    #[test]
+    fn new_ideas_say_which_key_shows_them() {
+        let crafts = |crafts| key_hint(Event::Inspired { item: 0, crafts });
+        assert_eq!(crafts(1), " Press C to see it.");
+        assert_eq!(crafts(5), " Press C to see them.");
+        let builds = Event::InspiredToBuild { item: 0, builds: 1 };
+        assert_eq!(key_hint(builds), " Press B.");
+        assert_eq!(key_hint(Event::Waited), "");
     }
 
     #[test]

@@ -278,7 +278,7 @@ pub struct FloorItem {
 }
 
 /// An item's type and material, small enough to copy into an event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemRef {
     pub kind: u16,
     pub material: u16,
@@ -322,7 +322,7 @@ impl ItemContext<'_> {
 
 /// Where a carried item is: which worn item, which of its pockets, and
 /// which item in that pocket (counting from 0).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemPath {
     pub worn: usize,
     pub pocket: usize,

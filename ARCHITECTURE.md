@@ -20,9 +20,13 @@ into the [decision log](docs/scoping/03-decisions.md), which says *why*.
 - **`crates/nighthawk-api`**: what every front-end shares (D98): finding and
   reading `data/` (`content.rs`), save files (`saves.rs`), every word for events
   and refusals (`text.rs`) and for what things are (`describe.rs`), the message
-  log (`log.rs`). No glyphs, colours, keys or layout.
+  log (`log.rs`). Also **the API**: a `Scene` of what you can see and do
+  (`scene.rs`), and a `Session` that takes requests, refuses out-of-date ones
+  and saves (`session.rs`). No glyphs, colours, keys or layout.
 - **`crates/nighthawk-tui`**: ratatui front-end. Maps keys to commands and draws.
   It decides no rules: it asks the world.
+- **`crates/nighthawk-server`**: the browser version (D99). Holds one `Session`
+  and answers with it as JSON over HTTP; see [below](#the-browser-front-end).
 - **`crates/nighthawk-ship`**: `nighthawk-ship` command line. Loads a map, save
   or ship database into in-memory SQLite (`export.rs`, `schema.sql`, `ship.rs`,
   `files.rs`, `cli.rs`) for SQL questions. An experiment; usage is in
@@ -151,6 +155,23 @@ module. `scripts/bench.sh` times it; `tests/equivalence.rs` and
 
 A new `View` or `App` field must be added wherever one is built field by field;
 use `..View::default()` in new tests.
+
+## The browser front-end
+
+| File in `crates/nighthawk-server/` | Does |
+|---|---|
+| `src/main.rs`, `args.rs` | Load everything, claim the saves, serve, save every few seconds and on stopping; options |
+| `src/web.rs` | The addresses: `GET /api/scene`, `GET /api/look?x&y&z`, `POST /api/request`, the pages and pictures |
+| `src/guard.rs` | Turns away requests from other websites |
+| `src/pages.rs` | The pages, built in, and the guess at which one to send |
+| `src/art.rs` | Loads and checks `data/web/tiles.json` and its SVGs |
+| `page/api.js` | Fetches the scene, sends requests; never retries one by itself |
+| `page/map.js`, `panels.js` | The canvas map with mouse and touch; HTML for meters, looks, choices, log, title |
+| `page/desktop.*`, `phone.*` | Each layout: which panels go where, keys or direction pad |
+
+The pages hold no rules. Each `Choice` in the scene has its words, the reason
+if it can't be done, and the `command` to send back unread. A new action or
+kind of content shows up without changing a page.
 
 ## Tests
 

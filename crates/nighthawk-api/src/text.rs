@@ -60,8 +60,8 @@ fn build_text(world: Option<&World>, event: Event) -> Option<String> {
         Event::InspiredToBuild { item, builds } => {
             let name = item_type_name(world, item);
             Some(match builds {
-                1 => format!("The {name} gives you an idea for something to build. Press B."),
-                _ => format!("The {name} gives you ideas for {builds} things to build. Press B."),
+                1 => format!("The {name} gives you an idea for something to build."),
+                _ => format!("The {name} gives you ideas for {builds} things to build."),
             })
         }
         Event::Built { construction, .. } => Some(match world {
@@ -107,13 +107,13 @@ pub fn construction_name(world: &World, construction: u16) -> String {
     name.cloned().unwrap_or_else(|| c.id.clone())
 }
 
-/// "The scrap gives you ideas for 5 new crafts. Press C to see them.":
+/// "The scrap gives you ideas for 5 new crafts.":
 /// carrying a new kind of item taught you crafts (decision D72).
 fn inspired_text(world: Option<&World>, item: u16, crafts: usize) -> String {
     let name = item_type_name(world, item);
     match crafts {
-        1 => format!("The {name} gives you an idea for a new craft. Press C to see it."),
-        _ => format!("The {name} gives you ideas for {crafts} new crafts. Press C to see them."),
+        1 => format!("The {name} gives you an idea for a new craft."),
+        _ => format!("The {name} gives you ideas for {crafts} new crafts."),
     }
 }
 
@@ -1306,7 +1306,7 @@ mod tests {
     }
 
     #[test]
-    fn new_ideas_name_the_item_count_the_crafts_and_point_to_the_crafting_screen() {
+    fn new_ideas_name_the_item_and_count_the_crafts() {
         let world = real_world();
         let scrap = world.item_type_index("scrap").unwrap();
         let five = Event::Inspired {
@@ -1315,7 +1315,7 @@ mod tests {
         };
         assert_eq!(
             describe_in(&world, five).as_deref(),
-            Some("The scrap gives you ideas for 5 new crafts. Press C to see them.")
+            Some("The scrap gives you ideas for 5 new crafts.")
         );
         let one = Event::Inspired {
             item: scrap,
@@ -1323,7 +1323,7 @@ mod tests {
         };
         assert_eq!(
             describe(one).as_deref(),
-            Some("The item gives you an idea for a new craft. Press C to see it.")
+            Some("The item gives you an idea for a new craft.")
         );
     }
 
@@ -1337,11 +1337,11 @@ mod tests {
         };
         assert_eq!(
             describe_in(&world, ideas(2)).as_deref(),
-            Some("The metal plate gives you ideas for 2 things to build. Press B.")
+            Some("The metal plate gives you ideas for 2 things to build.")
         );
         assert_eq!(
             describe(ideas(1)).as_deref(),
-            Some("The item gives you an idea for something to build. Press B.")
+            Some("The item gives you an idea for something to build.")
         );
         let locker = world.content().constructions().iter();
         let locker = locker.zip(0..).find(|(c, _)| c.id == "locker").unwrap().1;

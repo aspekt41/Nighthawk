@@ -82,7 +82,8 @@ fn stow_all(
 }
 
 /// Something the player wants to do. Front-ends turn key presses into these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Command {
     Move(Dir),
     Wait,
@@ -160,7 +161,8 @@ pub const PICK_ROWS: usize = 4;
 pub type Picks = [Option<ItemRef>; PICK_ROWS];
 
 /// Putting on or taking off clothes (and packs): one thing per slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Dress {
     /// Put on the item at `.0`: one you carry, or one lying within reach.
     PutOn(ItemAt),
@@ -173,7 +175,8 @@ pub enum Dress {
 /// Where an item you could take or put on is: in a pocket, lying on the
 /// floor (its place in [`World::floor_items`]), or inside furniture (item
 /// number `index` in piece number `piece` of [`World::furniture`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ItemAt {
     Carried(ItemPath),
     Floor(usize),
@@ -182,14 +185,16 @@ pub enum ItemAt {
 
 /// Something on you: worn item number `.0` (its place in
 /// [`World::worn`]), or an item in a pocket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Gear {
     Worn(usize),
     Carried(ItemPath),
 }
 
 /// Where a carried item can be put.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Place {
     /// Into the furniture covering the tile at `.0`, like a locker beside
     /// you.
@@ -203,7 +208,8 @@ pub enum Place {
 
 /// What to do with something that runs on a power cell, or breathes from
 /// an O₂ canister: either goes in the same slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PowerAct {
     /// Load the fullest cell (or canister) you carry that it takes,
     /// swapping out the one in it, if any.

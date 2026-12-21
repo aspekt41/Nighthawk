@@ -110,7 +110,8 @@ impl Vertical {
 /// arrives with stairs and hatches in M0.4.
 ///
 /// Screen convention: `y` grows downwards, so North is `y - 1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Dir {
     North,
     NorthEast,

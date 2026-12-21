@@ -20,6 +20,7 @@
 //! The loop blocks waiting for the next key, so it uses no CPU while idle and
 //! the game never moves on its own (decision D7).
 
+use std::fs::File;
 use std::io;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -85,7 +86,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let slot = saves::default_save_dir().map(|dir| SaveSlot::in_dir(&dir));
+    // Held until the game closes, so a server can't use the same saves.
+    let (slot, _claim) = match claim_saves(editor.is_some()) {
+        Ok(claimed) => claimed,
+        Err(e) => {
+            eprintln!("nighthawk: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     // In the editor, `--seed` is the seed its play-tests use.
     let seed = options.seed.filter(|_| editor.is_none());
     let mut app = App::new(start_map, skin, slot, seed, seed_from_clock);
@@ -105,6 +113,23 @@ fn main() -> ExitCode {
             eprintln!("nighthawk: terminal error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The save slot, claimed for this program. If another game has it, that's
+/// an error, except in the level editor, which only edits maps: it opens
+/// without a save slot.
+fn claim_saves(editing: bool) -> Result<(Option<SaveSlot>, Option<File>), saves::SaveFileError> {
+    let Some(dir) = saves::default_save_dir() else {
+        return Ok((None, None));
+    };
+    let slot = SaveSlot::in_dir(&dir);
+    match slot.claim() {
+        Ok(claim) => Ok((Some(slot), Some(claim))),
+        // A folder that can't be made: saving will say so when it's tried.
+        Err(saves::SaveFileError::Io { .. }) => Ok((Some(slot), None)),
+        Err(_) if editing => Ok((None, None)),
+        Err(e) => Err(e),
     }
 }
 

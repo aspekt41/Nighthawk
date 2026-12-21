@@ -53,6 +53,20 @@ cargo run -p nighthawk-tui -- --edit aft_ring    # the level editor
 cargo run -p nighthawk-tui -- --help             # every option
 ```
 
+Or play in a browser, on this computer or a phone:
+
+```sh
+cargo run --release -p nighthawk-server                                    # then open http://localhost:8080
+cargo run --release -p nighthawk-server -- --listen "$(tailscale ip -4)"   # for your Tailscale devices
+```
+
+With the second, open `http://<this machine's name>:8080` on any of your
+Tailscale devices, this one included. It picks a desktop or phone page; a link
+on each switches. There's no password: whoever can reach the port can play. The
+browser and the terminal share one saved game, but not both at once. So far you
+can look around, move and act on what's beside you; the inventory, crafting and
+building come next ([plan](docs/scoping/07-web-plan.md#steps)).
+
 New to the game? [New players](docs/new-players.md) walks you from waking up
 to a sealed, lit, powered room with air that lasts.
 
@@ -102,10 +116,11 @@ and `scripts/bench.sh` measures how fast the sim is.
 
 ```text
 crates/nighthawk-sim/    the game rules: pure, deterministic, no I/O
-crates/nighthawk-api/    what front-ends share: words, saves, loading data
+crates/nighthawk-api/    what front-ends share: words, saves, loading data, the API
 crates/nighthawk-tui/    the terminal front-end and level editor
+crates/nighthawk-server/ the browser version: a small web server and its pages
 crates/nighthawk-ship/   a tool to query maps and saves with SQL
-data/                    all content as JSON (data/tui/ holds glyphs and keys)
+data/                    all content as JSON (data/tui/ holds glyphs and keys, data/web/ pictures)
 docs/                    research, scoping and the decision log
 scripts/                 check.sh (every gate) and bench.sh (sim speed)
 agent-tools/             helper scripts for AI agents

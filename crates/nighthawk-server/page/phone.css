@@ -1,0 +1,32 @@
+body { display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; position: fixed; inset: 0; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+header { padding: calc(.4rem + env(safe-area-inset-top)) .8rem .4rem; background: var(--panel); border-bottom: 1px solid var(--edge); font-size: .85rem; }
+header > div:first-child { display: flex; justify-content: space-between; gap: 1rem; }
+header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#meters { display: flex; gap: .6rem; margin-top: .3rem; }
+#meters .meter { flex: 1; min-width: 0; display: block; }
+#meters .name { font-size: .7rem; color: var(--dim); white-space: nowrap; }
+#meters .bar { display: block; height: 6px; }
+#meters .value { display: none; }
+#meters #meter-suit .name { display: none; }
+#meters #meter-suit .value { display: block; font-size: .7rem; text-align: left; }
+main { position: relative; min-height: 0; overflow: hidden; }
+#last { position: absolute; left: .5rem; right: .5rem; top: .5rem; text-align: left; background: rgba(11, 15, 21, .8); border-color: transparent; font-size: .82rem; padding: .35rem .6rem; }
+#last:empty { display: none; }
+#last p:first-child:not(:last-child) { color: var(--dim); }
+#notice { top: 45%; }
+#pad { position: absolute; right: calc(.6rem + env(safe-area-inset-right)); bottom: .6rem; display: grid; grid-template-columns: repeat(3, 3.3rem); gap: .3rem; }
+#pad button { height: 3.3rem; padding: 0; font-size: 1.3rem; background: rgba(26, 35, 48, .72); touch-action: none; }
+#pad button:active { background: var(--accent); color: #1b2430; }
+#sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; display: flex; background: var(--panel); border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .5); }
+#close { position: absolute; top: .5rem; right: .5rem; width: 2.75rem; height: 2.75rem; }
+#body { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: .9rem; display: grid; gap: .5rem; align-content: start; }
+#body > h2 { padding-right: 3rem; }
+.near { display: grid; gap: .4rem; margin-bottom: .5rem; }
+.choice { min-height: 2.75rem; padding: .55em .8em; }
+nav { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border-top: 1px solid var(--edge); padding-bottom: env(safe-area-inset-bottom); }
+nav button { background: none; border: 0; border-radius: 0; min-height: 3rem; color: var(--dim); }
+nav button.on { color: var(--accent); box-shadow: inset 0 2px var(--accent); }
+@media (orientation: landscape) {
+  #sheet { left: auto; top: 0; width: 46%; max-height: none; border-top: 0; border-left: 1px solid var(--edge); border-radius: 0; }
+  #last { right: auto; max-width: 46%; }
+}

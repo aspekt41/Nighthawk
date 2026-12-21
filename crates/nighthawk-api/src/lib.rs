@@ -12,9 +12,13 @@
 //! | `text` | The words for events, and why something can't be done |
 //! | `describe` | The words for what things are |
 //! | `log` | The message log |
+//! | `scene` | The API's answers: what you can see and do, as plain data |
+//! | `session` | The API's door: ask for the scene, send a request |
 
 pub mod content;
 pub mod describe;
 pub mod log;
 pub mod saves;
+pub mod scene;
+pub mod session;
 pub mod text;

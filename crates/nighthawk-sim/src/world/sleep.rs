@@ -41,16 +41,23 @@ impl World {
         }
     }
 
+    /// The event trying to sleep now would give instead of sleep, or
+    /// `None` if you'd fall asleep. Front-ends ask before offering it.
+    pub fn sleep_blocked(&self) -> Option<Event> {
+        if self.sleep_pressure < body::SLEEPY {
+            return Some(Event::CannotSleep);
+        }
+        let frightened = self.unease_level() >= body::Unease::Frightened;
+        frightened.then_some(Event::TooFrightenedToSleep)
+    }
+
     /// Sleeps where you are until you're rested, for at most
     /// [`body::LONGEST_SLEEP_S`], or until something wakes you: anything
     /// but the ship's noises happening in a second slept. You must be at
     /// least [`body::SLEEPY`] tired first.
     pub(super) fn sleep(&mut self) -> Vec<Event> {
-        if self.sleep_pressure < body::SLEEPY {
-            return vec![Event::CannotSleep];
-        }
-        if self.unease_level() >= body::Unease::Frightened {
-            return vec![Event::TooFrightenedToSleep];
+        if let Some(why_not) = self.sleep_blocked() {
+            return vec![why_not];
         }
         let in_bed = self.beside_furniture(|k| u32::from(k.bed)) > 0;
         let rate = if in_bed {

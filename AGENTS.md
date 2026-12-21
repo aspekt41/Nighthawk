@@ -7,8 +7,9 @@ Rules for AI agents. Condenses [CONTRIBUTING.md](CONTRIBUTING.md) and
 
 Turn-based terminal survival/base-building game in Rust: reclaim a dead
 starship one sealed room at a time. Crates: `crates/nighthawk-sim` (pure
-rules, no I/O), `crates/nighthawk-api` (words, saves and data loading every
-front-end shares), `crates/nighthawk-tui` (ratatui front-end, level editor),
+rules, no I/O), `crates/nighthawk-api` (words, saves, data loading and the API
+every front-end shares), `crates/nighthawk-server` (the browser version),
+`crates/nighthawk-tui` (ratatui front-end, level editor),
 `crates/nighthawk-ship` (ship database CLI). Content: JSON in `data/`.
 Decisions and design history: `docs/`.
 
@@ -41,6 +42,7 @@ scripts/check.sh                                  # ALL gates: fmt, clippy, test
 scripts/bench.sh                                  # how fast the sim is: 8 hours on three ships (D90)
 cargo run -p nighthawk-tui                        # run the game (needs a real terminal; see below)
 cargo run -p nighthawk-tui -- --ship aft_ring     # new games on the small test ring (default: the Nighthawk, D95)
+cargo run -p nighthawk-server -- --seed 42 --port 8123   # the browser version (set NIGHTHAWK_SAVE_DIR)
 cargo test --workspace                            # all tests (run from root, not a crate dir)
 cargo test -p nighthawk-sim <name_fragment>       # a subset of tests
 cargo fmt --all                                   # format
@@ -213,6 +215,23 @@ Linux and tests on Linux and macOS, this one also in release mode.
   `Screen::Editing`, `keys::EDITOR_KEYS`, `HelpContext::Editing` (no
   `World`, so `help::key_lines`/`render_help` take `Option<&World>`). `T`
   play-tests in `App::play_test` on a never-saved game.
+
+## The browser version (D98, D99)
+
+- **The API says what, never how it looks:** `nighthawk-api`'s `Scene` holds
+  ids, words, readings, and `Choice`s that carry their `command` or the reason
+  why not. No key names in shared words (`key_hint` in the TUI's `app.rs` adds
+  them), no rules in JavaScript, nothing your character can't see or remember.
+- **A new structure, furniture, item or material** also needs an entry in
+  `data/web/tiles.json` (an existing picture will do), or tests fail.
+- **Pages** are in `crates/nighthawk-server/page/`, embedded by `pages.rs`
+  (list a new file there): plain modules, no build step or CDN. Show text with
+  `textContent`/`append`, never `innerHTML`. Change both layouts.
+- **Look at it** after changing it: run the server with scratch saves and drive
+  it with Playwright, at desktop size and as a phone (`devices['iPhone 14']`);
+  the server is only stopped by its own process id, never by name.
+- Commands arrive from outside: `World::apply` must never panic, whatever it's
+  sent (`no_command_however_wild_can_stop_the_game` in `session.rs`).
 
 ## Running the TUI headlessly (tmux)
 

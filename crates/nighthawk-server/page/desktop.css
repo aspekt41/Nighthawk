@@ -1,0 +1,15 @@
+body { display: grid; grid-template: auto 1fr / 1fr 21rem; }
+header { grid-column: 1 / -1; display: flex; gap: 1rem; align-items: center; padding: .45rem .9rem; background: var(--panel); border-bottom: 1px solid var(--edge); font-size: .9rem; }
+.grow { flex: 1; }
+main { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 1fr 8.5rem; }
+main canvas { min-height: 0; }
+#log { overflow-y: auto; padding: .5rem .9rem; background: var(--panel); border-top: 1px solid var(--edge); color: var(--dim); font-size: .93rem; }
+#log p:nth-last-child(-n+2) { color: var(--text); }
+aside { overflow-y: auto; background: var(--panel); border-left: 1px solid var(--edge); }
+aside > section { padding: .8rem .9rem; display: grid; gap: .45rem; border-bottom: 1px solid var(--edge); align-content: start; }
+/* Tall enough that pointing at different tiles doesn't push the rest about. */
+#look { min-height: 15rem; }
+.near { display: grid; gap: .35rem; margin-bottom: .4rem; }
+.row { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .3rem; }
+.row .choice { width: auto; flex: 1; font-size: .87rem; }
+@media (max-width: 1150px) { header .grow + .dim { display: none; } }

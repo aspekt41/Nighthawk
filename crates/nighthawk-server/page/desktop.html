@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nighthawk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/page/common.css">
+<link rel="stylesheet" href="/page/desktop.css">
+<script type="module" src="/page/desktop.js"></script>
+</head>
+<body>
+<header>
+  <strong id="deck">Nighthawk</strong>
+  <span id="clock" class="dim"></span>
+  <span class="grow"></span>
+  <span class="dim">Move: arrows, numpad or hjkl yubn · Wait: . · Click a tile to act on it</span>
+  <button type="button" id="leave">Save and menu</button>
+  <a href="/phone">Phone view</a>
+</header>
+<main>
+  <canvas id="map" aria-label="Map of the deck"></canvas>
+  <div id="notice" role="status" hidden></div>
+  <section id="log" aria-live="polite" aria-label="Messages"></section>
+</main>
+<aside>
+  <section id="status" aria-label="Status"></section>
+  <section id="look" aria-label="Tile"></section>
+  <section id="reach" aria-label="Within reach"></section>
+</aside>
+<div id="curtain" hidden></div>
+</body>
+</html>

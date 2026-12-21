@@ -43,12 +43,13 @@ cargo run -p nighthawk-tui -- --seed 42                 # skip the menu (args af
 cargo run -p nighthawk-tui -- --ship aft_ring           # new games on the small ring (the Nighthawk is the default)
 cargo run -p nighthawk-tui -- --edit /tmp/copy.json     # level editor on a map file
 cargo run -p nighthawk-tui --release                    # optimised
+cargo run --release -p nighthawk-server                 # play in a browser at http://localhost:8080
 cargo build --workspace
 cargo check --workspace                                 # type-check only, fastest
 ```
 
 - `-p <name>` picks a crate: `nighthawk-sim`, `nighthawk-api`, `nighthawk-tui`,
-  `nighthawk-ship`.
+  `nighthawk-server`, `nighthawk-ship`.
 - `target/` is git-ignored; `cargo clean` deletes it.
 - Data folder: `$NIGHTHAWK_DATA`, else `./data`, else the build-time path. The
   TUI's tiles and keys are in `data/tui/` (see `data/README.md`).
@@ -191,6 +192,23 @@ tmux -L nhtest send-keys -t nh Q q          # leave without saving, then quit th
 ```
 
 Never `tmux kill-server`.
+
+## The browser version
+
+```sh
+NIGHTHAWK_SAVE_DIR=/tmp/nh-saves cargo run -p nighthawk-server -- --seed 42 --port 8123
+curl -s localhost:8123/api/scene                       # what you can see and do, as JSON
+```
+
+- `--help` lists the options. `/desktop` and `/phone` choose a page and
+  remember it; `/` guesses the first time.
+- The pages (`crates/nighthawk-server/page/`) are plain HTML, CSS and
+  JavaScript with no build step, but they're built into the program: rebuild
+  after changing one. `data/web/` is read at startup: restart after changing it.
+- "Another Nighthawk is already using the saves": a terminal game or a server
+  is running on that save folder. Close it, or set `NIGHTHAWK_SAVE_DIR`.
+- "Nighthawk only answers to this machine's own name or address": the page was opened by a name a public website
+  could have: use the machine's name, IP address or MagicDNS name.
 
 ## Asking a ship questions (`nighthawk-ship`)
 

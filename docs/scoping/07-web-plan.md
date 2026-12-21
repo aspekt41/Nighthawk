@@ -53,7 +53,7 @@ Each ends playable, passes `scripts/check.sh` and changes no rules.
 | Step | What |
 |---|---|
 | **W1: Shared crate** ✅ | Words, saves, data loading in `nighthawk-api`; every terminal screen identical (D98) |
-| **W2: API, server, pages** | Look around, move, act on tiles, saving, both pages. **Playtest here** |
+| **W2: API, server, pages** ✅ | Look around, move, act on tiles, saving, both pages (D99). **Playtest here** |
 | **W3: Your things** | Inventory, wearing, moving items, crafting, building, from the same list-of-choices shape |
 | **W4: The rest** | Air, heat and power overlays, character, help |
 | **W5: The terminal on the API** | `nighthawk-tui` stops asking the world directly (about 225 places), a panel at a time, screens identical |

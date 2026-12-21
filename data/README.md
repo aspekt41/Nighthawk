@@ -6,7 +6,7 @@ Everything here is content: strict JSON the game loads at startup (D17). Changin
 - **Load order** (each may refer to earlier ones): `qualities`, `actions`, `materials`, `structures`, `furniture`, `cables`, `items`, `recipes`, `crafts`, `constructions`, `wear`.
 - A tile is a **structure** (what it is) made of a **material**, optionally with **furniture** standing on it (may cover several tiles) and **cable** hidden in it.
 - **Everything about a thing is data, not Rust** (D43): what exists, names, durations, log text. Rust only knows what each *field* means.
-- Content says what a thing *is*, never how it looks or which key does it. Glyphs, colours and keys are the terminal game's own, in [`tui/`](#the-terminal-games-tile-set-and-keys-tui); another front-end would bring its own.
+- Content says what a thing *is*, never how it looks or which key does it. Glyphs, colours and keys are the terminal game's own, in [`tui/`](#the-terminal-games-tile-set-and-keys-tui); the browser game's pictures are its own too, in [`web/`](#the-browser-games-pictures-web).
 - Below, "Optional" fields can be left out; defaults are stated.
 
 ### Schemas: your editor can check these files
@@ -317,6 +317,21 @@ Colours: `white`, `grey`, `dark_grey`, `red`, `yellow`, `green`, `cyan`, `blue`,
 
 Each key is one character used by one action, and not one the game already uses: movement (`hjkl yubn`, arrows, numpad, `.`), `V`, `e`, `q`, `?`; a `shortcut` action's key may not be one used while playing (`a t V e i S q Q`…). The interact menu lists actions in `actions/` order with their keys.
 
+## The browser game's pictures (`web/`)
+
+`web/tiles.json` gives every structure, furniture and item a picture, and every material a colour. It's checked when the server starts, like the terminal's, and by `cargo test`.
+
+```json
+{ "structures": { "bulkhead": { "art": "wall" }, "door": { "art": "door", "colour": "#e0896b" } },
+  "furniture": { "stasis_chamber": { "art": "pod", "colour": "#6fc9dd" } },
+  "items": { "scrap": { "art": "scrap" } },
+  "materials": { "steel": "#8c98a5" } }
+```
+
+- `art` is a file in `web/art/` without its `.svg`. Several things may share one.
+- `colour` is optional; without it, a thing is the colour of what it's made of.
+- Pictures are square, with a `viewBox` of `0 0 32 32`. Whatever is drawn in `currentColor` takes the thing's colour. A structure fills its square; furniture and items are drawn over the floor, so they leave the background clear.
+
 ## Maps (`maps/*.json`)
 
 A map says what's where in ids alone (D94): each tile's structure, the cable through it, furniture and lying items. The game writes maps this way too, so the level editor's output (`--edit`) is exactly what ships; `nighthawk-ship rewrite MAP` prints any map as the game would write it.
@@ -396,14 +411,14 @@ Load errors name the exact place (`deck 0, row 1, column 2: 'x' is not in the le
 
 ## How to add things
 
-No Rust or recompiling: add JSON (a new file in the folder is fine), restart; `cargo test` checks it. Each new thing needs two entries: the content, and its look in `tui/tiles.json` (an action needs its key in `tui/keys.json`). The game won't start until both exist.
+No Rust or recompiling: add JSON (a new file in the folder is fine), restart; `cargo test` checks it. Each new thing needs three entries: the content, its look in `tui/tiles.json` (an action needs its key in `tui/keys.json`), and its picture in `web/tiles.json` (an action needs nothing there). The terminal game won't start without the second, nor the browser one without the third.
 
 ### A new kind of door
 
 A hatch: two structures and three recipes.
 
 1. `structures/hatches.json`: `hatch` (`"material": "steel"`) and `hatch_open` (same plus `"walkable": true`).
-2. `tui/tiles.json` `structures`: `"hatch": { "glyph": "=", "colour": "light_red" }`, `"hatch_open": { "glyph": "_", "colour": "light_red" }`.
+2. `tui/tiles.json` `structures`: `"hatch": { "glyph": "=", "colour": "light_red" }`, `"hatch_open": { "glyph": "_", "colour": "light_red" }`; `web/tiles.json` `structures`: `"hatch": { "art": "door" }`, `"hatch_open": { "art": "door_open" }`.
 3. `recipes/hatches.json`:
 
 ```json
@@ -419,7 +434,7 @@ Use `hatch` in a map. Bumping opens it (`open` is `on_bump`), `c` closes it, and
 What `crates/nighthawk-sim/tests/new_content.rs` proves, one entry in each of four folders plus the TUI:
 
 1. `qualities/`: `{ "id": "RIVET", "name": "riveting", "description": "Joining plates with rivets." }`
-2. `items/`: `{ "id": "rivet_gun", "name": "rivet gun", "description": "...", "material": "steel", "volume_ml": 300, "solid_percent": 50, "qualities": { "RIVET": 1 } }`; glyph in `tui/tiles.json` `items`: `"rivet_gun": "!"`.
+2. `items/`: `{ "id": "rivet_gun", "name": "rivet gun", "description": "...", "material": "steel", "volume_ml": 300, "solid_percent": 50, "qualities": { "RIVET": 1 } }`; glyph in `tui/tiles.json` `items`: `"rivet_gun": "!"`; picture in `web/tiles.json` `items`: `"rivet_gun": { "art": "tools" }`.
 3. `actions/`: `{ "id": "rivet", "name": "Rivet", "reach": 1, "clear_of_items": true, "done": "You rivet the {was} shut." }`; key in `tui/keys.json`: `"rivet": "z"`.
 4. `recipes/`: `{ "id": "rivet_hull_crack", "action": "rivet", "from": "hull_crack", "to": "hull_plating", "seconds": 90, "needs": { "RIVET": 1 }, "uses": [ { "item": "scrap", "count": 1 } ], "material": "from_used" }`
 
