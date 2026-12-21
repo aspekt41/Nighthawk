@@ -92,7 +92,8 @@ and `scripts/bench.sh` measures how fast the sim is.
   [decision log](docs/scoping/03-decisions.md),
   [M3 handoff](docs/scoping/04-m3-handoff.md),
   [M4.3 plan](docs/scoping/05-m4.3-plan.md),
-  [map storage experiment](docs/scoping/06-map-storage-experiment.md)
+  [map storage experiment](docs/scoping/06-map-storage-experiment.md),
+  [browser version, proposed](docs/scoping/07-web-plan.md)
 - Research: [genre landscape](docs/research/01-genre-landscape.md),
   [progression loop](docs/research/02-progression-loop-design.md),
   [terminal tech stack](docs/research/03-terminal-tech-stack.md)
