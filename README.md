@@ -93,7 +93,7 @@ and `scripts/bench.sh` measures how fast the sim is.
   [M3 handoff](docs/scoping/04-m3-handoff.md),
   [M4.3 plan](docs/scoping/05-m4.3-plan.md),
   [map storage experiment](docs/scoping/06-map-storage-experiment.md),
-  [browser version, proposed](docs/scoping/07-web-plan.md)
+  [browser version and API](docs/scoping/07-web-plan.md)
 - Research: [genre landscape](docs/research/01-genre-landscape.md),
   [progression loop](docs/research/02-progression-loop-design.md),
   [terminal tech stack](docs/research/03-terminal-tech-stack.md)
@@ -102,6 +102,7 @@ and `scripts/bench.sh` measures how fast the sim is.
 
 ```text
 crates/nighthawk-sim/    the game rules: pure, deterministic, no I/O
+crates/nighthawk-api/    what front-ends share: words, saves, loading data
 crates/nighthawk-tui/    the terminal front-end and level editor
 crates/nighthawk-ship/   a tool to query maps and saves with SQL
 data/                    all content as JSON (data/tui/ holds glyphs and keys)

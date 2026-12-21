@@ -29,8 +29,8 @@ pub use draw::render;
 pub use file::ship_path;
 pub use palette::Brush;
 
+use crate::describe::capitalised;
 use crate::keys::{self, EditorAction};
-use crate::ui::capitalised;
 
 /// How many changes `u` can undo. Older ones are forgotten, so a long
 /// session can't fill the memory with copies of the map.

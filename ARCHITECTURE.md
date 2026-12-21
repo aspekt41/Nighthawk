@@ -17,9 +17,12 @@ into the [decision log](docs/scoping/03-decisions.md), which says *why*.
 
 - **`crates/nighthawk-sim`**: all rules and state, no I/O (D18). Front-ends
   pass in text (content, map, save) and a seed, send `Command`s, get `Event`s.
-- **`crates/nighthawk-tui`**: ratatui front-end. Reads `data/`, maps keys to
-  commands, events to log lines, draws, reads and writes saves. It decides no
-  rules: it asks the world.
+- **`crates/nighthawk-api`**: what every front-end shares (D98): finding and
+  reading `data/` (`content.rs`), save files (`saves.rs`), every word for events
+  and refusals (`text.rs`) and for what things are (`describe.rs`), the message
+  log (`log.rs`). No glyphs, colours, keys or layout.
+- **`crates/nighthawk-tui`**: ratatui front-end. Maps keys to commands and draws.
+  It decides no rules: it asks the world.
 - **`crates/nighthawk-ship`**: `nighthawk-ship` command line. Loads a map, save
   or ship database into in-memory SQLite (`export.rs`, `schema.sql`, `ship.rs`,
   `files.rs`, `cli.rs`) for SQL questions. An experiment; usage is in
@@ -137,13 +140,12 @@ module. `scripts/bench.sh` times it; `tests/equivalence.rs` and
 | Module | Does |
 |---|---|
 | `main.rs`, `args.rs` | Load data and map, open save slot, draw-and-read-key loop; options |
-| `content.rs` | Find the data folder (`$NIGHTHAWK_DATA`, `./data`, build-time path); read content folders, then `data/tui/` |
+| `content.rs` | Load the map with `nighthawk-api`, then `data/tui/` |
 | `skin.rs`, `skin/` | TUI-only data the sim never sees: tile set (`data/tui/tiles.json`: glyph and colour per structure, furniture, item, cable, material id) and action keys (`keys.json`). Checked at startup (every id present, none unknown, one-char glyphs, unique keys that clash with no game key). `App` holds it as `skin` |
-| `saves.rs` | Save file on disk (`$NIGHTHAWK_SAVE_DIR` or the platform data folder) |
 | `keys.rs` | Lookup tables (`KEYMAP`, `GAME_KEYS`, `INVENTORY_KEYS`) that also feed help |
 | `app.rs` | `App`: open screen, highlights (`inventory`, `crafting`, `building`, `wearing`: each `Option<usize>`), log; sends `Command`s |
 | `ui.rs` | Drawing: map, sidebar, log, screens; a `View` carries what's open |
-| `text.rs`, `help.rs` | Every word the player reads; the `?` screen |
+| `help.rs` | The `?` screen (the other words are in `nighthawk-api`) |
 | `choose.rs`, `character.rs`, `haul.rs`, `title.rs` | Ingredient choice (D84, D85), `@` screen (D83), move-items `/` (D81), title menu |
 | `editor.rs`, `editor/` | Level editor (`--edit`, or `e` on the title): a third `Screen` editing a `LoadedMap` with the sim's `map_file/edit.rs`; `find.rs`, `draw.rs`, `palette.rs`; saves with `write_map` after checking it reloads identically (`file.rs`, its only file I/O). `T` play-tests, never saved |
 

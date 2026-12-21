@@ -22,9 +22,9 @@ use ratatui::{
     widgets::{Block, Paragraph, Wrap},
 };
 
+use crate::describe::{item_name, made_name, use_text};
 use crate::keys;
 use crate::skin::ActionKeys;
-use crate::ui::{item_name, made_name, use_text};
 
 /// The help screen's tabs, in the order Tab steps through them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

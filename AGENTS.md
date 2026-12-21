@@ -7,7 +7,8 @@ Rules for AI agents. Condenses [CONTRIBUTING.md](CONTRIBUTING.md) and
 
 Turn-based terminal survival/base-building game in Rust: reclaim a dead
 starship one sealed room at a time. Crates: `crates/nighthawk-sim` (pure
-rules, no I/O), `crates/nighthawk-tui` (ratatui front-end, level editor),
+rules, no I/O), `crates/nighthawk-api` (words, saves and data loading every
+front-end shares), `crates/nighthawk-tui` (ratatui front-end, level editor),
 `crates/nighthawk-ship` (ship database CLI). Content: JSON in `data/`.
 Decisions and design history: `docs/`.
 
@@ -106,7 +107,8 @@ lizard -l rust -C 10 -w crates/                   # functions over cyclomatic co
   `World::craft_blocked`, `World::craft` → `Command::Craft`,
   `Event::Crafted`/`CannotCraft` → `keys.rs` (`GAME_KEYS`,
   `crafting_action`) → `app.rs` (`crafting: Option<usize>`, `on_crafting`)
-  → `ui.rs` (`crafting_panel`) → `text.rs` (log lines) → `help.rs`
+  → `ui.rs` (`crafting_panel`) → `text.rs` in
+  `nighthawk-api` (log lines) → `help.rs`
   (`HelpContext`).
 
 ## Agent tools
@@ -267,7 +269,7 @@ tmux -L nhtest send-keys -t nh Q q       # leave without saving, then quit from 
 - **Rust 2024:** clippy wants let-chains (`if let A = x && let B = y { }`),
   not nested `if let`. `std::env::set_var` is `unsafe`: tests pass paths or
   values as parameters instead (`find_data_dir` in
-  `crates/nighthawk-tui/src/content.rs`).
+  `crates/nighthawk-api/src/content.rs`).
 - **Map rows by script:** exact string replacement only; in `sed`/regex `.`
   matches anything and is also the floor glyph.
 - **`set -e` ignores a failure left of `&&`:** each gate in

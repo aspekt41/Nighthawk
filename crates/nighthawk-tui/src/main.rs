@@ -10,11 +10,12 @@
 //! | `keys` | Which key means which action |
 //! | `title` | The title menu's state |
 //! | `ui` | Drawing everything |
-//! | `text` | The log's words |
-//! | `content` | Finding `data/` and loading maps |
+//! | `content` | Loading maps, with the tile set and keys to show them |
 //! | `skin` | The tile set and action keys: how content looks and is used |
-//! | `saves` | Finding the save folder and reading and writing saves |
 //! | `args` | Command-line options |
+//!
+//! The words, the saves and the loading of `data/` are shared with the other
+//! front-ends, in the `nighthawk-api` crate.
 //!
 //! The loop blocks waiting for the next key, so it uses no CPU while idle and
 //! the game never moves on its own (decision D7).
@@ -30,6 +31,9 @@ use ratatui::{DefaultTerminal, Frame};
 
 use app::App;
 use args::{Parsed, USAGE};
+// Shared with the other front-ends. Importing them here, at the crate's
+// root, lets every module still say `crate::text` and `crate::saves`.
+use nighthawk_api::{describe, saves, text};
 use saves::SaveSlot;
 
 mod app;
@@ -41,9 +45,7 @@ mod editor;
 mod haul;
 mod help;
 mod keys;
-mod saves;
 mod skin;
-mod text;
 mod title;
 mod ui;
 

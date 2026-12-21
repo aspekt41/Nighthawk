@@ -9,14 +9,15 @@
 //! The screen decides nothing about the rules: it sends `Command::Take`
 //! and `Command::Store`, and the world says what happened.
 
-use nighthawk_sim::{Command, Dir, Item, ItemAt, ItemPath, Nearby, Place, Pos, World};
+use nighthawk_sim::{Command, Item, ItemAt, ItemPath, Nearby, Place, World};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use crate::{text, ui};
+use crate::describe::{self, stacks, way_to};
+use crate::text;
 
 /// Which side of the screen has the keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,19 +92,6 @@ fn pockets(world: &World) -> Vec<Pocket> {
     found
 }
 
-/// Groups `items` into stacks of items exactly like each other (the same
-/// kind, material and charge), in the order each first appears.
-fn stacks<T: Copy>(items: &[(T, &Item)]) -> Vec<Vec<T>> {
-    let mut groups: Vec<(&Item, Vec<T>)> = Vec::new();
-    for &(at, item) in items {
-        match groups.iter_mut().find(|(first, _)| *first == item) {
-            Some((_, stack)) => stack.push(at),
-            None => groups.push((item, vec![at])),
-        }
-    }
-    groups.into_iter().map(|(_, stack)| stack).collect()
-}
-
 /// The commands that move the highlighted line to the other side: every
 /// item of its stack with `all`, or else one. They're the last of the
 /// stack first, so taking one out never moves the place of the others.
@@ -149,29 +137,6 @@ pub fn clamped(world: &World, view: HaulView) -> HaulView {
     }
 }
 
-/// The eight ways, with their names.
-const WAYS: [(Dir, &str); 8] = [
-    (Dir::North, "north"),
-    (Dir::NorthEast, "north-east"),
-    (Dir::East, "east"),
-    (Dir::SouthEast, "south-east"),
-    (Dir::South, "south"),
-    (Dir::SouthWest, "south-west"),
-    (Dir::West, "west"),
-    (Dir::NorthWest, "north-west"),
-];
-
-/// Which way `p` is from you, in a word: "here", "north", "south-west",
-/// or "nearby" for anywhere further.
-pub fn way_to(world: &World, p: Pos) -> &'static str {
-    let me = world.player();
-    if p == me {
-        return "here";
-    }
-    let way = WAYS.iter().find(|(dir, _)| me.step(*dir) == p);
-    way.map_or("nearby", |&(_, name)| name)
-}
-
 /// A place's heading: "Here", "North", or a container and its way,
 /// "Locker, west".
 fn place_name(world: &World, place: Place) -> String {
@@ -180,11 +145,11 @@ fn place_name(world: &World, place: Place) -> String {
             let kind = world.furniture_kind_at(p);
             let name = kind.map_or("container", |k| k.name.as_str());
             match way_to(world, p) {
-                "here" => format!("{} here", ui::capitalised(name)),
-                way => format!("{}, {way}", ui::capitalised(name)),
+                "here" => format!("{} here", describe::capitalised(name)),
+                way => format!("{}, {way}", describe::capitalised(name)),
             }
         }
-        Place::Floor(p) => ui::capitalised(way_to(world, p)),
+        Place::Floor(p) => describe::capitalised(way_to(world, p)),
         // `World::nearby` lists only floors and containers.
         Place::Pocket { .. } => String::new(),
     }
@@ -282,7 +247,7 @@ fn on_you_lines(world: &World, selected: usize, active: bool) -> (Vec<Line<'stat
     let mut at = 0;
     let mut row = 0;
     for ((worn, pocket), stacks) in pockets(world) {
-        let name = ui::capitalised(&text::pocket_name(world, worn, pocket));
+        let name = describe::capitalised(&text::pocket_name(world, worn, pocket));
         lines.push(Line::styled(name, dim));
         for stack in stacks {
             at = if row == selected { lines.len() } else { at };
@@ -322,7 +287,7 @@ fn destination(world: &World, place: Place) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use nighthawk_sim::parse_map;
+    use nighthawk_sim::{Dir, Pos, parse_map};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 

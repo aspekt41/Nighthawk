@@ -11,7 +11,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
-use crate::{text, ui};
+use crate::{describe, text};
 
 /// What the question is about: craft number `.0`, or construction
 /// number `.0`.
@@ -112,7 +112,7 @@ fn about(world: &World, making: Making) -> (String, &[Use]) {
     match making {
         Making::Craft(n) => {
             let craft = &content.crafts()[usize::from(n)];
-            let name = ui::item_name(world, &craft.makes);
+            let name = describe::item_name(world, &craft.makes);
             (format!("Make {name}"), &craft.uses)
         }
         Making::Build(n) => {
@@ -128,7 +128,10 @@ fn lines(world: &World, choosing: Choosing) -> Vec<Line<'static>> {
     let (doing, uses) = about(world, choosing.making);
     let used = &uses[choosing.row];
     let mut lines = vec![
-        Line::raw(format!("{doing} from which {}?", ui::use_text(world, used))),
+        Line::raw(format!(
+            "{doing} from which {}?",
+            describe::use_text(world, used)
+        )),
         Line::raw(""),
     ];
     for (n, (item, count)) in options(world, choosing).into_iter().enumerate() {

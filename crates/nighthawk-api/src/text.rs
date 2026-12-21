@@ -384,7 +384,7 @@ fn item_event_text(world: &World, event: Event) -> Option<String> {
         Event::DroppedBeside { item, at } => Some(format!(
             "You put the {} down to the {}.",
             item_name(world, item),
-            crate::haul::way_to(world, at)
+            crate::describe::way_to(world, at)
         )),
         Event::Crafted { item, .. } => {
             Some(format!("You make {}.", a_or_an(&item_name(world, item))))
@@ -410,7 +410,7 @@ pub fn pocket_name(world: &World, worn: usize, pocket: usize) -> String {
 /// `name` after "a", or "an" if it starts with a vowel: "a shiv (Bone)",
 /// "an item", "an oxygen scrubber". Shared by every screen that names one
 /// thing.
-pub(crate) fn a_or_an(name: &str) -> String {
+pub fn a_or_an(name: &str) -> String {
     let vowel = name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']);
     format!("{} {name}", if vowel { "an" } else { "a" })
 }

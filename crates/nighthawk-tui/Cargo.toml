@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+nighthawk-api = { version = "0.1.0", path = "../nighthawk-api" }
 nighthawk-sim = { version = "0.1.0", path = "../nighthawk-sim" }
 ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 schemars = "1.2.3"

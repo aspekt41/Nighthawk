@@ -30,7 +30,7 @@ use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
 use super::{Asking, Editor, Mode, Picker, palette};
 use crate::help::{self, HelpView};
 use crate::skin::{Skin, TileSet};
-use crate::ui;
+use crate::{describe, ui};
 
 /// The side panel's width: a little wider than the game's sidebar, for
 /// the names of what's in a locker.
@@ -219,7 +219,7 @@ pub(super) fn tile_lines(map: &LoadedMap, at: Pos) -> Vec<String> {
     };
     let mut lines = vec![format!(
         "{}, {}",
-        ui::capitalised(&named(content.structures(), structure, |s| &s.name)),
+        describe::capitalised(&named(content.structures(), structure, |s| &s.name)),
         named(content.materials(), material, |m| &m.name)
     )];
     if let Some(cable) = tiles.cable_at(at) {
@@ -230,7 +230,7 @@ pub(super) fn tile_lines(map: &LoadedMap, at: Pos) -> Vec<String> {
         let kind = named(content.furniture(), piece.kind, |f| &f.name);
         let made = named(content.materials(), piece.material, |m| &m.name);
         let turned = if piece.turned { ", turned" } else { "" };
-        lines.push(format!("{}, {made}{turned}", ui::capitalised(&kind)));
+        lines.push(format!("{}, {made}{turned}", describe::capitalised(&kind)));
         let held = counted(content, piece.contents.iter());
         lines.extend(held.into_iter().map(|name| format!("  {name}")));
     }

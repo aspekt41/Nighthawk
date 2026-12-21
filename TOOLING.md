@@ -47,7 +47,8 @@ cargo build --workspace
 cargo check --workspace                                 # type-check only, fastest
 ```
 
-- `-p <name>` picks a crate: `nighthawk-sim`, `nighthawk-tui`, `nighthawk-ship`.
+- `-p <name>` picks a crate: `nighthawk-sim`, `nighthawk-api`, `nighthawk-tui`,
+  `nighthawk-ship`.
 - `target/` is git-ignored; `cargo clean` deletes it.
 - Data folder: `$NIGHTHAWK_DATA`, else `./data`, else the build-time path. The
   TUI's tiles and keys are in `data/tui/` (see `data/README.md`).

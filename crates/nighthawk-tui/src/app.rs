@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use nighthawk_api::{describe, log};
 use nighthawk_sim::{
     ActionOption, Blocked, Command, Dress, Gear, ItemAt, ItemPath, LoadedMap, Picks, Place, Pos,
     World, options_at,
@@ -26,9 +27,6 @@ use crate::skin::Skin;
 use crate::text;
 use crate::title::{MenuItem, TitleMenu};
 use crate::ui::{self, BlackoutOption, Cursor, CursorMode, InvEntry, InventoryMode, Overlay};
-
-/// How many log lines to keep. The log panel shows as many as fit.
-pub const LOG_LIMIT: usize = 100;
 
 /// Which screen is showing. Each variant holds that screen's state, so a
 /// game in progress only exists while you're playing it.
@@ -825,7 +823,7 @@ impl App {
         else {
             return;
         };
-        let pockets = ui::pockets_to_move_to(world, path);
+        let pockets = describe::pockets_to_move_to(world, path);
         let last = pockets.len().saturating_sub(1);
         let moving = |chosen| InventoryMode::Moving { item: path, chosen };
         match action {
@@ -1165,31 +1163,8 @@ impl App {
     /// line with a count ("You wait. (×3)"), so picking up four pieces of
     /// scrap doesn't push everything else off the screen.
     pub fn push_log(&mut self, line: String) {
-        if let Some(last) = self.log.last_mut()
-            && let Some(times) = repeats(last, &line)
-        {
-            *last = format!("{line} (×{})", times + 1);
-            return;
-        }
-        self.log.push(line);
-        if self.log.len() > LOG_LIMIT {
-            self.log.remove(0);
-        }
+        log::push(&mut self.log, line);
     }
-}
-
-/// How many times `line` is already said by the log line `last`: 1 if
-/// they're the same, `n` if `last` is `line` followed by " (×n)", and
-/// `None` if `last` is something else.
-fn repeats(last: &str, line: &str) -> Option<u32> {
-    if last == line {
-        return Some(1);
-    }
-    let count = last
-        .strip_prefix(line)?
-        .strip_prefix(" (×")?
-        .strip_suffix(')')?;
-    count.parse().ok()
 }
 
 #[cfg(test)]
@@ -1514,10 +1489,10 @@ mod tests {
     #[test]
     fn log_keeps_only_the_newest_lines() {
         let (mut app, _dir) = new_app(Some(7));
-        for i in 0..LOG_LIMIT + 10 {
+        for i in 0..log::LOG_LIMIT + 10 {
             app.push_log(format!("line {i}"));
         }
-        assert_eq!(app.log.len(), LOG_LIMIT);
+        assert_eq!(app.log.len(), log::LOG_LIMIT);
         assert_eq!(last_log(&app), "line 109");
     }
 
@@ -1999,15 +1974,6 @@ mod tests {
         app.push_log("You open the door.".into());
         app.push_log("You wait.".into());
         assert_eq!(last_log(&app), "You wait.", "only lines in a row count");
-    }
-
-    #[test]
-    fn repeats_reads_its_own_counts() {
-        assert_eq!(repeats("a", "a"), Some(1));
-        assert_eq!(repeats("a (×4)", "a"), Some(4));
-        assert_eq!(repeats("a (×x)", "a"), None);
-        assert_eq!(repeats("b", "a"), None);
-        assert_eq!(repeats("a (×4", "a"), None);
     }
 
     // --- Inventory --------------------------------------------------------------

@@ -685,6 +685,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nighthawk-api"
+version = "0.1.0"
+dependencies = [
+ "nighthawk-sim",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nighthawk-ship"
 version = "0.1.0"
 dependencies = [
@@ -709,6 +719,7 @@ dependencies = [
 name = "nighthawk-tui"
 version = "0.1.0"
 dependencies = [
+ "nighthawk-api",
  "nighthawk-sim",
  "ratatui",
  "schemars",

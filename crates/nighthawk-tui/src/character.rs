@@ -11,7 +11,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
-use crate::{text, ui};
+use crate::{describe, text, ui};
 
 /// The screen, in the map's place.
 pub fn panel(world: &World) -> Paragraph<'static> {
@@ -105,8 +105,8 @@ fn warmth(world: &World, status: &BodyStatus) -> Vec<Line<'static>> {
         meter("  Warmth", world.warmth(), WARMTH_FULL, status.warmth_per_s),
         Line::raw(format!(
             "  It feels {} here; you need {}.",
-            ui::celsius(status.feels_mk),
-            ui::celsius(COMFORT_MK)
+            describe::celsius(status.feels_mk),
+            describe::celsius(COMFORT_MK)
         )),
         Line::raw(format!(
             "  Your body gives off {} W into the air around you.",
