@@ -1,3 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect x="10" y="8" width="12" height="20" rx="5" fill="currentColor" fill-opacity=".6" stroke="currentColor" stroke-width="2"/><path d="M16 8V4M12 4H20" stroke="currentColor" stroke-width="2.6"/>
+<rect x="9.4" y="8.4" width="13.2" height="20.4" rx="5" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<rect x="9.4" y="8.4" width="13.2" height="20.4" rx="5" fill="#6f94d6" fill-opacity="0.75" stroke="#6f94d6" stroke-width="1"/>
+<path d="M12.4 13V24" stroke="#f1f5f9" stroke-width="1.6" stroke-opacity="0.6"/>
+<rect x="9.4" y="17" width="13.2" height="6" fill="#f1f5f9" fill-opacity="0.92"/>
+<ellipse cx="14.6" cy="20" rx="1.5" ry="1.9" stroke="#0b1118" stroke-width="1.1"/>
+<path d="M17.8 20.4C17.8 19.4 19.6 19.4 19.6 20.6C19.6 21.4 17.8 21.8 17.8 22.4H19.8" stroke="#0b1118" stroke-width="0.8"/>
+<rect x="13.4" y="4.6" width="5.2" height="3.4" rx="0.6" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<rect x="13.4" y="4.6" width="5.2" height="3.4" rx="0.6" fill="#c3ced8" fill-opacity="0.9" stroke="#c3ced8" stroke-width="1"/>
+<path d="M11 4H21" stroke="#0b1118" stroke-width="3.6"/>
+<path d="M11 4H21" stroke="#ffb454" stroke-width="1.8"/>
 </svg>

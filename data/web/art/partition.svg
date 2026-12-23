@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect width="32" height="32" fill="#10151c"/><rect x="0" y="0" width="32" height="32" rx="0" fill="currentColor" opacity="0.42"/>
-<path d="M1 31V1H31" stroke="currentColor" stroke-width="1.5"/>
-<path d="M31 2V31H2" stroke="#000" stroke-opacity=".45" stroke-width="2"/><path d="M16 3V29" stroke="currentColor" stroke-width="1.5"/>
+<rect x="0" y="0" width="32" height="32" fill="#10161e"/>
+<rect x="0" y="0" width="32" height="32" fill="currentColor" fill-opacity="0.2"/>
+<rect x="2" y="2" width="12" height="28" rx="1" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<rect x="18" y="2" width="12" height="28" rx="1" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M16 0V32" stroke="currentColor" stroke-width="2.6" stroke-opacity="0.85"/>
+<path d="M16 0V32" stroke="#f1f5f9" stroke-width="0.8" stroke-opacity="0.35"/>
+<path d="M13.5 8H18.5M13.5 24H18.5" stroke="currentColor" stroke-width="2"/>
+<path d="M5 5v.01M5 27v.01M27 5v.01M27 27v.01" stroke="currentColor" stroke-width="1.8"/>
 </svg>

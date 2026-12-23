@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2" y="3" width="60" height="58" rx="2" fill="#0b1118"/>
+<rect x="2" y="3" width="60" height="58" rx="2" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.6"/>
+<path d="M8 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M9.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M15 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M16.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M22 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M23.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M29 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M30.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M36 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M37.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M43 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M44.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M50 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M51.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<path d="M57 5V59" stroke="#05080c" stroke-width="2.6" stroke-opacity="0.4"/>
+<path d="M58.8 5V59" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
+<rect x="8" y="16" width="48" height="14" rx="1" fill="#0b1118" fill-opacity="0.85" stroke="currentColor" stroke-width="1.2"/>
+<rect x="8" y="33" width="48" height="5" fill="#05080c" fill-opacity="0.8"/>
+<path d="M8 38l2 -5h2l-2 5zM12 38l2 -5h2l-2 5zM16 38l2 -5h2l-2 5zM20 38l2 -5h2l-2 5zM24 38l2 -5h2l-2 5zM28 38l2 -5h2l-2 5zM32 38l2 -5h2l-2 5zM36 38l2 -5h2l-2 5zM40 38l2 -5h2l-2 5zM44 38l2 -5h2l-2 5zM48 38l2 -5h2l-2 5zM52 38l2 -5h2l-2 5z" fill="#ffb454" fill-opacity="0.9"/>
+<path d="M13 26V20L18 26V20M22 20V26M27 20V26M22 23H27M31 23H34M38 20H42.5V26H38ZM46.5 20H51L48 26" stroke="currentColor" stroke-width="1.7"/>
+<path d="M32 38V59" stroke="#05080c" stroke-width="2"/>
+<path d="M27 42V56M37 42V56" stroke="#c3ced8" stroke-width="2.4"/>
+<path d="M27 47L30.5 50.5M37 47L34.6 52.5" stroke="#ffb454" stroke-width="1.8" stroke-dasharray=".4 2.4"/>
+<rect x="23.5" y="41" width="3" height="2.4" rx="0.4" fill="#ff5d5d"/>
+<rect x="37.5" y="41" width="3" height="2.4" rx="0.4" fill="#ff5d5d"/>
+<path d="M2 11V3H10M54 3H62V11M62 53V61H54M10 61H2V53" stroke="currentColor" stroke-width="3.4"/>
+</svg>

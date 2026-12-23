@@ -40,8 +40,9 @@ kbd { font: 600 .8em ui-monospace, monospace; background: var(--accent); color: 
 .meter .value { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .meter.low .value, .reading.bad b { color: var(--bad); }
 .readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.2rem, 1fr)); gap: .15rem .9rem; font-size: .93em; }
-.reading { display: flex; justify-content: space-between; gap: .5em; white-space: nowrap; color: var(--dim); }
-.reading b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.reading { display: flex; justify-content: space-between; gap: .5em; color: var(--dim); }
+.reading.long { grid-column: 1 / -1; }
+.reading b { white-space: nowrap; color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 #curtain { position: fixed; inset: 0; background: rgba(5, 7, 11, .88); display: grid; place-items: center; padding: 1rem; z-index: 10; }
 #curtain .box { background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; padding: 1.6rem; width: min(26rem, 100%); display: grid; gap: .8rem; }
@@ -69,7 +70,7 @@ button.small:disabled { cursor: default; background: none; border-style: dashed;
 .what small { display: block; color: var(--dim); }
 .what small.why { color: #e39a94; }
 .picture { flex: none; width: 2rem; height: 2rem; border-radius: 6px; background: #0b0f15; }
-.picture img { display: block; width: 100%; height: 100%; }
+.picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .more { display: grid; gap: .3rem; padding: .3rem 0 .6rem 2.55rem; font-size: .93rem; }
 .more .acts { margin: 0 0 .2rem; }
 .more .choice { width: auto; flex: 1 1 45%; }

@@ -322,7 +322,10 @@ Each key is one character used by one action, and not one the game already uses:
 `web/tiles.json` gives every structure, furniture, item and cable a picture, and every material a colour. It's checked when the server starts, like the terminal's, and by `cargo test`.
 
 ```json
-{ "structures": { "bulkhead": { "art": "wall" }, "door": { "art": "door", "colour": "#e0896b" } },
+{ "you": { "art": "you", "colour": "#ffd166" },
+  "structures": { "bulkhead": { "art": "wall", "joins": true },
+                  "door": { "art": "door", "colour": "#e0896b", "turns": true },
+                  "strip_light": { "art": "light_strip", "colour": "#eef3f7", "on": "wall", "joins": true } },
   "furniture": { "stasis_chamber": { "art": "pod", "colour": "#6fc9dd" } },
   "items": { "scrap": { "art": "scrap" } },
   "cables": { "cable": { "art": "cord", "colour": "#e6c35c" } },
@@ -331,8 +334,14 @@ Each key is one character used by one action, and not one the game already uses:
 
 - `art` is a file in `web/art/` without its `.svg`. Several things may share one.
 - `colour` is optional; without it, a thing is the colour of what it's made of.
+- `you` is your character.
+- `on` (optional) is the picture it's drawn over, in the colour of what the structure is made of: a lamp's wall, an open door's floor. A structure's own picture then leaves the rest of its square clear.
+- `joins` (default false): part of a wall. Neighbours that join look like one wall, edged only where it meets the deck.
+- `turns` (default false): a door. Draw it for a wall running left to right; it's turned a quarter in one running up and down.
 - A cable's picture is for the building list; on the map, the power overlay draws its own lines.
-- Pictures are square, with a `viewBox` of `0 0 32 32`. Whatever is drawn in `currentColor` takes the thing's colour. A structure fills its square; furniture and items are drawn over the floor, so they leave the background clear.
+- A tile is 32 units of `viewBox` and 64 pixels: `viewBox="0 0 32 32" width="64" height="64"`. Furniture covering several tiles has one picture that size (a 2 by 1 bunk is `viewBox="0 0 64 32" width="128" height="64"`), turned with it. The server checks sizes when it starts.
+- At the usual zoom a unit is about a pixel: make the main shape bold (lines of 1.4 or more) and keep finer detail fainter. Put a dark fill (`#0b1118`) under a tinted one, so the floor doesn't show through.
+- Whatever is drawn in `currentColor` takes the thing's colour. A structure fills its square; furniture and items are drawn over the floor, so they leave the background clear.
 
 ## Maps (`maps/*.json`)
 

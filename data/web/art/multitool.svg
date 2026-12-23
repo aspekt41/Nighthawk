@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4.6 16.6L8.4 12.8L18 22.4L14.2 26.2Z" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<path d="M4.6 16.6L8.4 12.8L18 22.4L14.2 26.2Z" fill="currentColor" fill-opacity="0.8" stroke="currentColor" stroke-width="1"/>
+<path d="M27.4 16.6L23.6 12.8L14 22.4L17.8 26.2Z" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<path d="M27.4 16.6L23.6 12.8L14 22.4L17.8 26.2Z" fill="currentColor" fill-opacity="0.6" stroke="currentColor" stroke-width="1"/>
+<path d="M12.4 15.6L15.4 5L16.6 5L19.6 15.6L16 20Z" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<path d="M12.4 15.6L15.4 5L16.6 5L19.6 15.6L16 20Z" fill="#e4eaf0" fill-opacity="0.9" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M16 5V13" stroke="#0b1118" stroke-width="1.1"/>
+<path d="M13.7 11H18.3" stroke="#0b1118" stroke-width="0.9" stroke-opacity="0.7"/>
+<circle cx="16" cy="20.4" r="2.2" fill="#0b1118" stroke="#f1f5f9" stroke-width="1.1"/>
+<path d="M22 13L26.4 6" stroke="#0b1118" stroke-width="3.8"/>
+<path d="M22 13L26.4 6" stroke="#e4eaf0" stroke-width="2"/>
+</svg>

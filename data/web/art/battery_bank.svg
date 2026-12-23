@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2.5" y="4" width="27" height="24" rx="2" fill="#0b1118"/>
+<rect x="2.5" y="4" width="27" height="24" rx="2" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.6"/>
+<rect x="5" y="8" width="4.6" height="13" rx="0.8" fill="#0b1118" stroke="currentColor" stroke-width="1"/>
+<rect x="5.9" y="12" width="2.8" height="8" rx="0.3" fill="currentColor" fill-opacity="0.85"/>
+<rect x="6.3" y="6.4" width="2" height="1.8" rx="0.3" fill="currentColor"/>
+<rect x="10.8" y="8" width="4.6" height="13" rx="0.8" fill="#0b1118" stroke="currentColor" stroke-width="1"/>
+<rect x="11.7" y="11" width="2.8" height="9" rx="0.3" fill="currentColor" fill-opacity="0.85"/>
+<rect x="12.1" y="6.4" width="2" height="1.8" rx="0.3" fill="currentColor"/>
+<rect x="16.6" y="8" width="4.6" height="13" rx="0.8" fill="#0b1118" stroke="currentColor" stroke-width="1"/>
+<rect x="17.5" y="12" width="2.8" height="8" rx="0.3" fill="currentColor" fill-opacity="0.85"/>
+<rect x="17.9" y="6.4" width="2" height="1.8" rx="0.3" fill="currentColor"/>
+<rect x="22.4" y="8" width="4.6" height="13" rx="0.8" fill="#0b1118" stroke="currentColor" stroke-width="1"/>
+<rect x="23.3" y="11" width="2.8" height="9" rx="0.3" fill="currentColor" fill-opacity="0.85"/>
+<rect x="23.7" y="6.4" width="2" height="1.8" rx="0.3" fill="currentColor"/>
+<path d="M7.3 6V4.8H13.1V6M18.9 6V4.8H24.7V6" stroke="#ff5d5d" stroke-width="1.2"/>
+<rect x="5" y="23" width="13" height="3" rx="0.6" fill="#04141b" stroke="currentColor" stroke-width="0.7"/>
+<rect x="6" y="23.8" width="1.6" height="1.4" fill="#6fcf97" fill-opacity="1"/>
+<rect x="8.3" y="23.8" width="1.6" height="1.4" fill="#6fcf97" fill-opacity="1"/>
+<rect x="10.6" y="23.8" width="1.6" height="1.4" fill="#6fcf97" fill-opacity="1"/>
+<rect x="12.9" y="23.8" width="1.6" height="1.4" fill="currentColor" fill-opacity="0.3"/>
+<rect x="15.2" y="23.8" width="1.6" height="1.4" fill="currentColor" fill-opacity="0.3"/>
+<path d="M22 24.6H26C29 24.6 29 28 32 28" stroke="#0b1118" stroke-width="2.4"/>
+<path d="M22 24.6H26C29 24.6 29 28 32 28" stroke="#ffb454" stroke-width="1.5"/>
+</svg>

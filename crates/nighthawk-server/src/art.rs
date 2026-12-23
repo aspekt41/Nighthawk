@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct TileSet {
+    /// Your character.
+    you: Tile,
     structures: BTreeMap<String, Tile>,
     furniture: BTreeMap<String, Tile>,
     items: BTreeMap<String, Tile>,
@@ -36,6 +38,18 @@ struct Tile {
     /// Its colour, like `"#7fd4e8"`. Left out, it takes its material's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     colour: Option<String>,
+    /// The picture this one is drawn over, in the colour of what the
+    /// structure is made of: a lamp's wall, or the floor of a doorway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    on: Option<String>,
+    /// Drawn as one wall with its neighbours that join too, with an edge
+    /// only where it meets the deck.
+    #[serde(default)]
+    joins: bool,
+    /// Drawn for a wall running left to right, and turned a quarter in one
+    /// running up and down.
+    #[serde(default)]
+    turns: bool,
 }
 
 /// The tile set with every picture's text, as the JSON the pages ask for.
@@ -53,15 +67,50 @@ pub fn load(data: &Path, things: &Content) -> Result<String, String> {
     let tiles: TileSet =
         serde_json::from_str(&text).map_err(|e| format!("data/web/tiles.json: {e}"))?;
     check(&tiles, things).map_err(|e| format!("data/web/tiles.json: {e}"))?;
-    let all = tiles.structures.values().chain(tiles.furniture.values());
-    let mut pictures = BTreeMap::new();
-    let all = all.chain(tiles.items.values());
-    for tile in all.chain(tiles.cables.values()) {
-        let path = web.join("art").join(format!("{}.svg", tile.art));
-        let picture = content::read(&path).map_err(|e| e.to_string())?;
-        pictures.insert(tile.art.clone(), picture);
-    }
+    let pictures = pictures(&web.join("art"), &tiles, things)?;
     serde_json::to_string(&Art { tiles, pictures }).map_err(|e| e.to_string())
+}
+
+/// Reads every picture `tiles` names from `folder`, checking each is as many
+/// tiles in size as what it shows.
+fn pictures(
+    folder: &Path,
+    tiles: &TileSet,
+    things: &Content,
+) -> Result<BTreeMap<String, String>, String> {
+    let small = [&tiles.structures, &tiles.items, &tiles.cables];
+    let small = small.into_iter().flat_map(BTreeMap::values);
+    let small = small.chain([&tiles.you]);
+    // Each name with its size: first the one-tile things and what they're
+    // drawn over, then the furniture.
+    let mut wanted: Vec<(&String, [u8; 2])> = small
+        .flat_map(|tile| [Some(&tile.art), tile.on.as_ref()])
+        .flatten()
+        .map(|name| (name, [1, 1]))
+        .collect();
+    let furniture = things.furniture().iter();
+    wanted.extend(furniture.map(|f| (&tiles.furniture[&f.id].art, f.size)));
+    let mut pictures = BTreeMap::new();
+    for (name, [width, height]) in wanted {
+        let path = folder.join(format!("{name}.svg"));
+        let picture = content::read(&path).map_err(|e| e.to_string())?;
+        // A tile is 32 units in the drawing, and 64 pixels unless scaled.
+        let [w, h] = [u32::from(width), u32::from(height)];
+        let size = format!(
+            r#"viewBox="0 0 {} {}" width="{}" height="{}""#,
+            32 * w,
+            32 * h,
+            64 * w,
+            64 * h
+        );
+        if !picture.contains(&size) {
+            return Err(format!(
+                "data/web/art/{name}.svg: should be {width} by {height} tiles: {size}"
+            ));
+        }
+        pictures.insert(name.clone(), picture);
+    }
+    Ok(pictures)
 }
 
 /// Checks every kind of thing has a tile, and nothing else does.
@@ -119,6 +168,36 @@ mod tests {
         let art: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(art["pictures"]["wall"].as_str().unwrap().contains("<svg"));
         assert_eq!(art["tiles"]["structures"]["bulkhead"]["art"], "wall");
+        // What something's drawn over comes too.
+        assert_eq!(art["tiles"]["structures"]["door_open"]["on"], "floor");
+        assert!(art["pictures"]["floor"].is_string());
+    }
+
+    #[test]
+    fn no_picture_is_left_over() {
+        let data = content::data_dir().unwrap();
+        let json = load(&data, &things()).unwrap();
+        let art: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for file in fs::read_dir(data.join("web/art")).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            assert!(art["pictures"][name].is_string(), "nothing uses {name}.svg");
+        }
+    }
+
+    #[test]
+    fn a_picture_must_be_as_big_as_what_it_shows() {
+        let data = content::data_dir().unwrap().join("web");
+        let text = fs::read_to_string(data.join("tiles.json")).unwrap();
+        // A bunk covers two tiles, and a chair's picture is one.
+        let wrong = text.replacen("\"art\": \"bunk\"", "\"art\": \"chair\"", 1);
+        let tiles: TileSet = serde_json::from_str(&wrong).unwrap();
+        let error = pictures(&data.join("art"), &tiles, &things()).unwrap_err();
+        assert_eq!(
+            error,
+            "data/web/art/chair.svg: should be 2 by 1 tiles: \
+             viewBox=\"0 0 64 32\" width=\"128\" height=\"64\""
+        );
     }
 
     #[test]

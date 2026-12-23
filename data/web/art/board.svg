@@ -1,5 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect x="6" y="7" width="20" height="18" rx="1" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="2"/>
-<rect x="12" y="12" width="8" height="8" rx="1" fill="currentColor"/>
-<path d="M12 7V4M20 7V4M12 25V28M20 25V28" stroke="currentColor" stroke-width="2"/>
+<path d="M5 7H27V25H5Z" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<path d="M5 7H27V25H5Z" fill="#3f8f64" fill-opacity="0.75" stroke="#3f8f64" stroke-width="1"/>
+<rect x="11.6" y="11" width="8.8" height="9" rx="0.8" fill="#0b1118" stroke="currentColor" stroke-width="0.9"/>
+<path d="M13.6 14H18.4M13.6 16.6H16.6" stroke="currentColor" stroke-width="0.9"/>
+<path d="M11.6 13H8V9.4M11.6 18H8V22M20.4 13H24V9.4M20.4 18H24V22" stroke="#e6c35c" stroke-width="1.1"/>
+<path d="M8 9.4v.01M8 22v.01M24 9.4v.01M24 22v.01" stroke="#e6c35c" stroke-width="2.2"/>
+<path d="M8.6 25V27.6M12 25V27.6M15.4 25V27.6M18.8 25V27.6" stroke="#e6c35c" stroke-width="1.6"/>
 </svg>

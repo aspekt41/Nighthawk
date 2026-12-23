@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" width="128" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2" y="7" width="60" height="21" rx="2" fill="#0b1118"/>
+<rect x="2" y="7" width="60" height="21" rx="2" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.6"/>
+<rect x="2" y="7" width="60" height="5" rx="1.5" fill="#0b1118" fill-opacity="0.55"/>
+<path d="M6 9.4v.01M9.8 9.4v.01M13.6 9.4v.01M17.4 9.4v.01M21.2 9.4v.01M25 9.4v.01M28.8 9.4v.01M32.6 9.4v.01M36.4 9.4v.01M40.2 9.4v.01M44 9.4v.01M47.8 9.4v.01M51.6 9.4v.01M55.4 9.4v.01" stroke="currentColor" stroke-width="1" stroke-opacity="0.8"/>
+<rect x="6" y="14" width="12" height="10" rx="1" fill="#0b1118"/>
+<rect x="6" y="14" width="12" height="10" rx="1" fill="#8c98a5" fill-opacity="0.8" stroke="#f1f5f9" stroke-width="0.7" stroke-opacity="0.5"/>
+<path d="M6 19H18" stroke="#0b1118" stroke-width="1.6"/>
+<path d="M12 24V29.5M9.5 29.5H14.5" stroke="#c3ced8" stroke-width="1.7"/>
+<path d="M40 8L34 2.8L46 1.8" stroke="currentColor" stroke-width="1.8"/>
+<circle cx="48" cy="5" r="4.4" fill="#fff6cf" fill-opacity="0.35" stroke="currentColor" stroke-width="1.4"/>
+<path d="M24 24L31 17" stroke="#c3ced8" stroke-width="2.4"/>
+<circle cx="31.6" cy="16.4" r="1.8" stroke="#c3ced8" stroke-width="1.6"/>
+<path d="M36 25L41 20" stroke="#ff5d5d" stroke-width="3.4"/>
+<path d="M41 20L45.5 15.5" stroke="#f1f5f9" stroke-width="1.4"/>
+<rect x="49" y="16" width="9" height="8" rx="1" fill="#0b1118" stroke="currentColor" stroke-width="1"/>
+<path d="M51 19H56M51 21.5H54.4" stroke="#ffb454" stroke-width="0.9"/>
+</svg>

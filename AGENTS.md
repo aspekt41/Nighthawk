@@ -225,7 +225,9 @@ Linux and tests on Linux and macOS, this one also in release mode.
   `nighthawk-api` (`making.rs`, `hauling.rs`, `needs.rs`…). No key names in shared words (`key_hint` in the TUI's `app.rs` adds
   them), no rules in JavaScript, nothing your character can't see or remember.
 - **A new structure, furniture, item, cable or material** also needs an entry in
-  `data/web/tiles.json` (an existing picture will do), or tests fail.
+  `data/web/tiles.json` (an existing picture of the same size in tiles will
+  do), or tests fail. How to draw one: `data/README.md`, "The browser game's
+  pictures" (D101).
 - **Pages** are in `crates/nighthawk-server/page/`, embedded by `pages.rs`
   (list a new file there): plain modules, no build step or CDN. Show text with
   `textContent`/`append`, never `innerHTML`. Change both layouts.

@@ -58,6 +58,6 @@ Each ends playable, passes `scripts/check.sh` and changes no rules.
 | **W3: Your things** ✅ | Inventory, wearing, moving items, crafting, building, from the same list-of-choices shape (D100) |
 | **W4: The rest** ✅ | Air, heat and power overlays, character, help (D100). The browser can now do all the terminal can, but the level editor |
 | **W5: The terminal on the API** | `nighthawk-tui` stops asking the world directly (about 225 places), a panel at a time, screens identical |
-| **W6: Art** | Better pictures; state shown on the tile (powered, broken, venting) |
+| **W6: Art** | Better pictures ✅ (D101); state shown on the tile (broken, venting) |
 
 Not in this plan: hexes, a browser level editor, sound, and hosting it for others (M7).

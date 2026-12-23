@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="3" y="38" width="58" height="22" rx="3" fill="#0b1118"/>
+<rect x="3" y="38" width="58" height="22" rx="3" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.6"/>
+<rect x="5" y="54.5" width="54" height="3.6" fill="#05080c" fill-opacity="0.8"/>
+<path d="M5 58.1l2 -3.6h2l-2 3.6zM9 58.1l2 -3.6h2l-2 3.6zM13 58.1l2 -3.6h2l-2 3.6zM17 58.1l2 -3.6h2l-2 3.6zM21 58.1l2 -3.6h2l-2 3.6zM25 58.1l2 -3.6h2l-2 3.6zM29 58.1l2 -3.6h2l-2 3.6zM33 58.1l2 -3.6h2l-2 3.6zM37 58.1l2 -3.6h2l-2 3.6zM41 58.1l2 -3.6h2l-2 3.6zM45 58.1l2 -3.6h2l-2 3.6zM49 58.1l2 -3.6h2l-2 3.6zM53 58.1l2 -3.6h2l-2 3.6z" fill="#ffb454" fill-opacity="0.9"/>
+<circle cx="27" cy="28" r="22" fill="#0b1118"/>
+<circle cx="27" cy="28" r="22" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="2.2"/>
+<circle cx="27" cy="28" r="16.5" fill="#0a1420" stroke="currentColor" stroke-width="1.4"/>
+<path transform="rotate(0 27 28)" d="M27 28L23.4 14.6A14 14 0 0 1 32.6 15.2Z" fill="currentColor" fill-opacity="0.75"/>
+<path transform="rotate(60 27 28)" d="M27 28L23.4 14.6A14 14 0 0 1 32.6 15.2Z" fill="currentColor" fill-opacity="0.75"/>
+<path transform="rotate(120 27 28)" d="M27 28L23.4 14.6A14 14 0 0 1 32.6 15.2Z" fill="currentColor" fill-opacity="0.75"/>
+<path transform="rotate(180 27 28)" d="M27 28L23.4 14.6A14 14 0 0 1 32.6 15.2Z" fill="currentColor" fill-opacity="0.75"/>
+<path transform="rotate(240 27 28)" d="M27 28L23.4 14.6A14 14 0 0 1 32.6 15.2Z" fill="currentColor" fill-opacity="0.75"/>
+<path transform="rotate(300 27 28)" d="M27 28L23.4 14.6A14 14 0 0 1 32.6 15.2Z" fill="currentColor" fill-opacity="0.75"/>
+<circle cx="27" cy="28" r="4.6" fill="#0b1118" stroke="currentColor" stroke-width="1.8"/>
+<circle cx="27" cy="28" r="1.6" fill="currentColor"/>
+<path d="M46 18H64" stroke="#0b1118" stroke-width="9"/>
+<path d="M46 18H64" stroke="currentColor" stroke-width="7" stroke-opacity="0.8"/>
+<path d="M46 15.8H64" stroke="#f1f5f9" stroke-width="1.2" stroke-opacity="0.4"/>
+<path d="M52 12V24" stroke="currentColor" stroke-width="3"/>
+<path d="M27 8V0" stroke="#0b1118" stroke-width="9"/>
+<path d="M27 7V0" stroke="currentColor" stroke-width="7" stroke-opacity="0.8"/>
+<path d="M21 4H33" stroke="currentColor" stroke-width="3"/>
+<circle cx="53" cy="36" r="6" fill="#04141b" stroke="currentColor" stroke-width="1.6"/>
+<path d="M53 36L50 32.6" stroke="#ff5d5d" stroke-width="1.4"/>
+<path d="M49 38.6A5 5 0 0 0 57 38.6" stroke="currentColor" stroke-width="1" stroke-opacity="0.7"/>
+<path d="M27 8.6v.01M43.8 18.3v.01M43.8 37.7v.01M27 47.4v.01M10.2 37.7v.01M10.2 18.3v.01" stroke="currentColor" stroke-width="2.2"/>
+</svg>

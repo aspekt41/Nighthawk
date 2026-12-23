@@ -4,6 +4,8 @@
 const PLAIN = "#9aa7b4";
 const SMALLEST = 14;
 const BIGGEST = 72;
+const ONE_TILE = 64; // the pictures' own pixels for each tile they cover
+const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // up, right, down, left
 
 let tileSet = null; // /art.json, once a map has it
 const PLURAL = { structure: "structures", furniture: "furniture", item: "items", cable: "cables" };
@@ -63,7 +65,9 @@ export class MapView {
     this.art = tileSet = art;
     this.on = on;
     this.images = new Map();
-    this.size = 34; // CSS pixels per tile
+    this.sprites = new Map(); // pictures at the size they're drawn now
+    this.zoomed = 34; // CSS pixels per tile, as asked for
+    this.size = 34; // the same, in whole screen pixels
     this.pan = { x: 0, y: 0 };
     this.covered = { top: 0, right: 0, bottom: 0 }; // CSS pixels hidden by something
     this.game = null;
@@ -86,7 +90,8 @@ export class MapView {
   }
 
   zoom(by) {
-    this.size = Math.min(BIGGEST, Math.max(SMALLEST, this.size * by));
+    this.zoomed = Math.min(BIGGEST, Math.max(SMALLEST, this.zoomed * by));
+    this.resize();
     this.draw();
   }
 
@@ -106,16 +111,27 @@ export class MapView {
     this.canvas.width = Math.round(this.canvas.clientWidth * sharp);
     this.canvas.height = Math.round(this.canvas.clientHeight * sharp);
     this.sharp = sharp;
+    this.resize();
     this.draw();
+  }
+
+  /** Tiles are whole screen pixels wide, so there are no gaps or blurs. */
+  resize() {
+    const pixels = Math.round(this.zoomed * this.sharp);
+    if (pixels === this.pixels) return;
+    this.pixels = pixels;
+    this.size = pixels / this.sharp;
+    this.sprites.clear();
   }
 
   /** Where tile (0, 0)'s corner is, in CSS pixels. */
   origin() {
     const { x, y } = this.game.player;
     const { top, right, bottom } = this.covered;
+    const whole = (v) => Math.round(v * this.sharp) / this.sharp;
     return {
-      x: Math.round((this.canvas.clientWidth - right) / 2 - (x + 0.5) * this.size + this.pan.x),
-      y: Math.round((this.canvas.clientHeight + top - bottom) / 2 - (y + 0.5) * this.size + this.pan.y),
+      x: whole((this.canvas.clientWidth - right) / 2 - (x + 0.5) * this.size + this.pan.x),
+      y: whole((this.canvas.clientHeight + top - bottom) / 2 - (y + 0.5) * this.size + this.pan.y),
     };
   }
 
@@ -144,6 +160,34 @@ export class MapView {
     return image.complete && image.naturalWidth ? image : null;
   }
 
+  /**
+   * The picture `name` in `colour`, ready to draw at this zoom, or null
+   * until it has loaded. Drawing an SVG afresh for every tile is slow, so
+   * each is drawn once and copied. `turned` is a quarter turn clockwise;
+   * `raised` puts a dark edge round it, to stand out from the deck.
+   */
+  sprite(name, colour, { turned = false, raised = false } = {}) {
+    const key = `${name} ${colour} ${turned} ${raised}`;
+    const known = this.sprites.get(key);
+    if (known) return known;
+    const image = this.image(name, colour);
+    if (!image) return null;
+    const width = Math.round(image.naturalWidth / ONE_TILE) * this.pixels;
+    const height = Math.round(image.naturalHeight / ONE_TILE) * this.pixels;
+    const sprite = document.createElement("canvas");
+    [sprite.width, sprite.height] = turned ? [height, width] : [width, height];
+    const pen = sprite.getContext("2d");
+    if (turned) pen.transform(0, 1, -1, 0, height, 0);
+    if (raised) {
+      pen.shadowColor = "#05080c";
+      pen.shadowBlur = this.pixels * 0.09;
+      pen.drawImage(image, 0, 0, width, height);
+    }
+    pen.drawImage(image, 0, 0, width, height);
+    this.sprites.set(key, sprite);
+    return sprite;
+  }
+
   /** Draws once for all the pictures that load together. */
   drawSoon() {
     if (this.waiting) return;
@@ -160,6 +204,9 @@ export class MapView {
     pen.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
     if (!game) return;
     const from = this.origin();
+    const { structures } = this.art.tiles;
+    // Which tiles you know are part of a wall: true or false.
+    this.walls = new Map(game.tiles.map((t) => [`${t.x},${t.y}`, !!structures[t.structure]?.joins]));
     for (const tile of game.tiles) {
       const x = from.x + tile.x * this.size;
       const y = from.y + tile.y * this.size;
@@ -181,27 +228,61 @@ export class MapView {
     const material = this.art.tiles.materials[tile.material];
     const own = (entry, fallback) => entry?.colour ?? fallback ?? PLAIN;
     const structure = structures[tile.structure];
-    this.stamp(structure, own(structure, tile.furniture ? PLAIN : material), x, y);
+    const built = (tile.furniture ? null : material) ?? PLAIN;
+    if (structure?.on) this.stamp({ art: structure.on }, built, x, y);
+    this.stamp(structure, own(structure, built), x, y, { turned: structure?.turns && this.wallRunsDown(tile) });
+    if (structure?.joins) this.drawEdges(tile, built, x, y);
     const piece = furniture[tile.furniture];
-    if (piece) this.stamp(piece, own(piece, material), x, y);
+    if (piece) this.stamp(piece, own(piece, material), x, y, { raised: true, ...tile.part }, tile.part);
     const item = items[tile.item];
-    if (item) this.stamp(item, own(item, "#f1f5f9"), x, y);
+    if (item) this.stamp(item, own(item, "#c3ced8"), x, y, { raised: true });
     if (tile.unpowered) {
-      this.pen.fillStyle = "rgba(4,6,10,.55)";
-      this.pen.fillRect(x, y, this.size + 0.5, this.size + 0.5);
+      this.pen.fillStyle = "rgba(4,6,10,.4)";
+      this.pen.fillRect(x, y, this.size, this.size);
     }
     this.pen.globalAlpha = 1;
   }
 
-  /** Draws one picture on a tile, or a box for something unknown. */
-  stamp(entry, colour, x, y) {
-    const size = this.size + 0.5; // no gaps between tiles
-    const image = entry && this.image(entry.art, colour);
-    if (image) this.pen.drawImage(image, x, y, size, size);
-    else if (!entry) {
-      this.pen.strokeStyle = colour;
-      this.pen.strokeRect(x + 4, y + 4, size - 8, size - 8);
+  /**
+   * Draws one picture on a tile, or a box for something unknown. Of a
+   * picture that covers several tiles, `part` says which to draw.
+   */
+  stamp(entry, colour, x, y, how, part) {
+    const { pen, size, pixels } = this;
+    const sprite = entry && this.sprite(entry.art, colour, how);
+    if (sprite) {
+      pen.drawImage(sprite, (part?.x ?? 0) * pixels, (part?.y ?? 0) * pixels, pixels, pixels, x, y, size, size);
+    } else if (!entry) {
+      pen.strokeStyle = colour;
+      pen.strokeRect(x + 4, y + 4, size - 8, size - 8);
     }
+  }
+
+  /** Whether the wall a door is in runs up and down, as far as you know. */
+  wallRunsDown({ x, y }) {
+    const walls = (sides) => sides.filter(([dx, dy]) => this.walls.get(`${x + dx},${y + dy}`)).length;
+    return walls([SIDES[0], SIDES[2]]) > walls([SIDES[1], SIDES[3]]);
+  }
+
+  /** A bright edge on a wall wherever it meets the deck. */
+  drawEdges({ x, y }, colour, left, top) {
+    const { pen, size } = this;
+    const thick = Math.max(1, Math.round(this.pixels * 0.07)) / this.sharp;
+    const shown = pen.globalAlpha;
+    SIDES.forEach(([dx, dy], side) => {
+      if (this.walls.get(`${x + dx},${y + dy}`) !== false) return;
+      const strip = (inset, wide, fill, alpha) => {
+        pen.globalAlpha = shown * alpha;
+        pen.fillStyle = fill;
+        if (side === 0) pen.fillRect(left, top + inset, size, wide);
+        if (side === 1) pen.fillRect(left + size - inset - wide, top, wide, size);
+        if (side === 2) pen.fillRect(left, top + size - inset - wide, size, wide);
+        if (side === 3) pen.fillRect(left + inset, top, wide, size);
+      };
+      strip(0, thick, colour, 1);
+      strip(thick, thick, "#05080c", 0.6);
+    });
+    pen.globalAlpha = shown;
   }
 
   /** Lays an overlay over the deck: shaded tiles, or the cable runs. */
@@ -247,7 +328,7 @@ export class MapView {
       pen.strokeStyle = pen.fillStyle = colour;
       pen.setLineDash(dash.map((d) => d * size));
       // Half-way to each neighbour, which draws its own half.
-      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      for (const [dx, dy] of SIDES) {
         if (!wired.has(`${tile.x + dx},${tile.y + dy}`)) continue;
         pen.beginPath();
         pen.moveTo(x, y);
@@ -267,10 +348,20 @@ export class MapView {
     this.outline(from, tile, "#6fcf97", 3);
   }
 
-  /** A dot on each tile in reach you could do something to now. */
+  /** A dot on each thing in reach you could do something to now. */
   drawReach(from) {
-    for (const { at, choices } of this.game.reach) {
-      if (sameTile(at, this.game.player) || choices.every((c) => c.blocked)) continue;
+    const can = this.game.reach.filter((r) => !sameTile(r.at, this.game.player) && r.choices.some((c) => !c.blocked));
+    // Furniture covering several tiles gets one dot, as far to its top right
+    // as you can reach.
+    const parts = new Map(this.game.tiles.filter((t) => t.part).map((t) => [`${t.x},${t.y}`, t.part]));
+    const dots = new Map();
+    for (const { at } of can) {
+      const part = parts.get(`${at.x},${at.y}`) ?? { x: 0, y: 0 };
+      const piece = `${at.x - part.x},${at.y - part.y}`;
+      const dot = dots.get(piece);
+      if (!dot || at.y < dot.y || (at.y === dot.y && at.x > dot.x)) dots.set(piece, at);
+    }
+    for (const at of dots.values()) {
       this.pen.fillStyle = "#ffd166";
       this.pen.beginPath();
       const inset = this.size * 0.13;
@@ -281,17 +372,8 @@ export class MapView {
 
   drawPlayer(from) {
     const { x, y } = this.game.player;
-    const pen = this.pen;
-    const s = this.size;
-    const middle = { x: from.x + (x + 0.5) * s, y: from.y + (y + 0.5) * s };
-    pen.fillStyle = "rgba(255,209,102,.18)";
-    disc(pen, middle.x, middle.y, s * 0.48);
-    pen.fillStyle = "#ffd166";
-    disc(pen, middle.x, middle.y, s * 0.32);
-    pen.fillStyle = "#1b2430";
-    pen.beginPath();
-    pen.ellipse(middle.x, middle.y - s * 0.04, s * 0.2, s * 0.13, 0, 0, 7);
-    pen.fill();
+    const { you } = this.art.tiles;
+    this.stamp(you, you.colour, from.x + x * this.size, from.y + y * this.size, { raised: true });
   }
 
   outline(from, tile, colour, width) {

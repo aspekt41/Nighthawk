@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="0" y="0" width="32" height="32" fill="#141b24"/>
+<rect x="0" y="0" width="4" height="32" fill="#1a222c"/>
+<rect x="28" y="0" width="4" height="32" fill="#1a222c"/>
+<path d="M4 0V32M28 0V32" stroke="currentColor" stroke-width="1.2"/>
+<path d="M3 5H15L18 11L14 17L17 22L15 27H3Z" fill="#0b1118"/>
+<path d="M3 5H15L18 11L14 17L17 22L15 27H3Z" fill="currentColor" fill-opacity="0.42" stroke="currentColor" stroke-width="1.8"/>
+<path d="M29 5H18.5L21.5 11L17.5 17L20.5 22L18 27H29Z" fill="#0b1118"/>
+<path d="M29 5H18.5L21.5 11L17.5 17L20.5 22L18 27H29Z" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.8"/>
+<path d="M6 9L11 12L7 16L12 21M25 9L23 14L26 19" stroke="currentColor" stroke-width="1.1" stroke-opacity="0.8"/>
+<path d="M9.5 27.5L16 16.5L22.5 27.5Z" fill="#0b1118" stroke="#ff5d5d" stroke-width="1.6"/>
+<path d="M16 21V23.5" stroke="#ff5d5d" stroke-width="1.6"/>
+<path d="M16 25.7v.01" stroke="#ff5d5d" stroke-width="1.5"/>
+</svg>

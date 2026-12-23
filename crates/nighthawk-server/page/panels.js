@@ -27,7 +27,8 @@ export function meters(list) {
 
 export function readings(list) {
   return [el("div", { class: "readings" }, list.map(({ label, value, bad }) =>
-    el("div", { class: bad ? "reading bad" : "reading" }, el("span", {}, label), el("b", {}, value))))];
+    // A long label, like "Air, venting to space", has a row to itself.
+    el("div", { class: `reading${bad ? " bad" : ""}${label.length > 12 ? " long" : ""}` }, el("span", {}, label), el("b", {}, value))))];
 }
 
 /**

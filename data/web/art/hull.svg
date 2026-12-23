@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect width="32" height="32" fill="#10151c"/><rect x="0" y="0" width="32" height="32" rx="0" fill="currentColor" opacity="0.42"/>
-<path d="M1 31V1H31" stroke="currentColor" stroke-width="1.5"/>
-<path d="M31 2V31H2" stroke="#000" stroke-opacity=".45" stroke-width="2"/><path d="M0 32L32 0M0 16L16 0M16 32L32 16" stroke="currentColor" stroke-width="1.5" opacity=".55"/>
+<rect x="0" y="0" width="32" height="32" fill="#10161e"/>
+<rect x="0" y="0" width="32" height="32" fill="currentColor" fill-opacity="0.36"/>
+<path d="M0 0L32 32M32 0L0 32" stroke="#05080c" stroke-width="5" stroke-opacity="0.4"/>
+<path d="M0 0L32 32M32 0L0 32" stroke="currentColor" stroke-width="2.6" stroke-opacity="0.45"/>
+<path d="M16 9l6.06 3.50v7l-6.06 3.50l-6.06 -3.50v-7z" fill="#1a222c" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.8"/>
+<path d="M16 12.8l2.77 1.60v3.2l-2.77 1.60l-2.77 -1.60v-3.2z" fill="currentColor" fill-opacity="0.5"/>
+<path d="M0 0H32V32H0Z" stroke="#05080c" stroke-width="1.6" stroke-opacity="0.6"/>
+<path d="M16 3v.01M16 29v.01M3 16v.01M29 16v.01" stroke="currentColor" stroke-width="1.8" stroke-opacity="0.8"/>
 </svg>

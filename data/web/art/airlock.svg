@@ -1,6 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect width="32" height="32" fill="#151b23"/><path d="M0 .5H32M.5 0V32" stroke="#1f2732"/><rect x="2" y="2" width="28" height="28" rx="2" fill="currentColor" fill-opacity="0.45" stroke="currentColor" stroke-width="2"/>
-<path d="M16 3V29" stroke="currentColor" stroke-width="2"/>
-<circle cx="16" cy="16" r="6" fill="#10151c" stroke="currentColor" stroke-width="2"/>
-<path d="M16 11V21M11 16H21" stroke="currentColor" stroke-width="1.8"/>
+<rect x="0" y="0" width="32" height="32" fill="#141b24"/>
+<rect x="0" y="0" width="4" height="32" fill="#1a222c"/>
+<rect x="28" y="0" width="4" height="32" fill="#1a222c"/>
+<path d="M4 0V32M28 0V32" stroke="currentColor" stroke-width="1.2"/>
+<rect x="3" y="3" width="26" height="26" rx="2" fill="#0b1118"/>
+<rect x="3" y="3" width="26" height="26" rx="2" fill="currentColor" fill-opacity="0.36" stroke="currentColor" stroke-width="1.8"/>
+<rect x="4.5" y="4" width="23" height="3" fill="#05080c" fill-opacity="0.8"/>
+<path d="M4.5 7l2 -3h2l-2 3zM8.5 7l2 -3h2l-2 3zM12.5 7l2 -3h2l-2 3zM16.5 7l2 -3h2l-2 3zM20.5 7l2 -3h2l-2 3z" fill="#ffb454" fill-opacity="0.9"/>
+<rect x="4.5" y="25" width="23" height="3" fill="#05080c" fill-opacity="0.8"/>
+<path d="M4.5 28l2 -3h2l-2 3zM8.5 28l2 -3h2l-2 3zM12.5 28l2 -3h2l-2 3zM16.5 28l2 -3h2l-2 3zM20.5 28l2 -3h2l-2 3z" fill="#ffb454" fill-opacity="0.9"/>
+<circle cx="16" cy="16" r="7.5" fill="#0b1118" stroke="currentColor" stroke-width="1.8"/>
+<circle cx="16" cy="16" r="4.6" fill="#0a2333" stroke="currentColor" stroke-width="1"/>
+<path d="M16 8.5V11.5M16 20.5V23.5M8.5 16H11.5M20.5 16H23.5M10.7 10.7L12.8 12.8M21.3 21.3L19.2 19.2M21.3 10.7L19.2 12.8M10.7 21.3L12.8 19.2" stroke="currentColor" stroke-width="1.5"/>
+<path d="M13.8 16.8L16.8 13.8" stroke="#f1f5f9" stroke-width="1" stroke-opacity="0.8"/>
+<circle cx="6.4" cy="16" r="1.7" fill="#0b1118" stroke="#6fcf97" stroke-width="1"/>
+<circle cx="25.6" cy="16" r="1.7" fill="#0b1118" stroke="#ffb454" stroke-width="1"/>
 </svg>

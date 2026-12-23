@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2.5" y="3.5" width="27" height="23" rx="2" fill="#1a222c" stroke="currentColor" stroke-width="1.4"/>
+<rect x="4.5" y="5.5" width="23" height="17" rx="1" fill="#04141b" stroke="currentColor" stroke-width="0.8" stroke-opacity="0.6"/>
+<path d="M16 10.6l2.94 1.70v3.4l-2.94 1.70l-2.94 -1.70v-3.4z" fill="#ff5d5d" fill-opacity="0.55" stroke="#ff5d5d" stroke-width="1"/>
+<path d="M9.8 10.9l2.68 1.55v3.1l-2.68 1.55l-2.68 -1.55v-3.1z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="0.9"/>
+<path d="M22.2 10.9l2.68 1.55v3.1l-2.68 1.55l-2.68 -1.55v-3.1z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="0.9"/>
+<path d="M12.9 5.6l2.68 1.55v3.1l-2.68 1.55l-2.68 -1.55v-3.1z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="0.9"/>
+<path d="M19.1 5.6l2.68 1.55v3.1l-2.68 1.55l-2.68 -1.55v-3.1z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="0.9"/>
+<path d="M12.9 16.2l2.68 1.55v3.1l-2.68 1.55l-2.68 -1.55v-3.1z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="0.9"/>
+<path d="M19.1 16.2l2.68 1.55v3.1l-2.68 1.55l-2.68 -1.55v-3.1z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="0.9"/>
+<path d="M16 12.6V14.4" stroke="#f1f5f9" stroke-width="1.1"/>
+<path d="M16 15.8v.01" stroke="#f1f5f9" stroke-width="1"/>
+<path d="M6 24.6H16" stroke="currentColor" stroke-width="1.1" stroke-opacity="0.6"/>
+<circle cx="26" cy="24.6" r="1.4" fill="#6fcf97" fill-opacity="0.25"/>
+<circle cx="26" cy="24.6" r="0.7" fill="#6fcf97"/>
+<path d="M8 26.5V29H24V26.5" stroke="currentColor" stroke-width="1.4" stroke-opacity="0.7"/>
+</svg>

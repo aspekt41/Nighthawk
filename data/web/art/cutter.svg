@@ -1,5 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect x="5" y="12" width="14" height="8" rx="2" fill="currentColor" fill-opacity="0.7" stroke="currentColor" stroke-width="2"/>
-<path d="M9 20V26M19 16H27" stroke="currentColor" stroke-width="3"/>
-<path d="M29 13V19" stroke="currentColor" stroke-width="1.6"/>
+<path d="M5 11H20V18H12.6L11 26H6L7.4 18H5Z" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<path d="M5 11H20V18H12.6L11 26H6L7.4 18H5Z" fill="currentColor" fill-opacity="0.75" stroke="currentColor" stroke-width="1"/>
+<rect x="7.6" y="12.8" width="6" height="3" rx="0.5" fill="#0b1118"/>
+<rect x="8.2" y="13.4" width="3" height="1.8" rx="0.2" fill="#6fcf97"/>
+<rect x="20" y="12.6" width="4" height="3.8" rx="0.5" fill="#0b1118" stroke="#0b1118" stroke-width="2.6"/>
+<rect x="20" y="12.6" width="4" height="3.8" rx="0.5" fill="#c3ced8" fill-opacity="0.9" stroke="#c3ced8" stroke-width="1"/>
+<path d="M25.6 14.5H31" stroke="#ff5d5d" stroke-width="2.6" stroke-opacity="0.35"/>
+<path d="M25.4 14.5H31" stroke="#ff5d5d" stroke-width="1.1"/>
+<path d="M13 19.4L15.6 21.6V18" stroke="currentColor" stroke-width="1.2"/>
 </svg>

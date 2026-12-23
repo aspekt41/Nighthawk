@@ -1,5 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
-<rect x="3" y="10" width="26" height="16" rx="4" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="2"/>
-<rect x="3" y="6" width="26" height="6" rx="3" fill="currentColor"/>
-<path d="M16 13V25" stroke="currentColor" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32" width="128" height="64" color="#9aa7b4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2" y="3" width="60" height="26" rx="5" fill="#0b1118"/>
+<rect x="2" y="3" width="60" height="26" rx="5" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.6"/>
+<rect x="2" y="3" width="60" height="8" rx="4" fill="#0b1118"/>
+<rect x="2" y="3" width="60" height="8" rx="4" fill="currentColor" fill-opacity="0.75" stroke="currentColor" stroke-width="1"/>
+<rect x="7" y="12.5" width="24.5" height="14" rx="3" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1"/>
+<rect x="32.5" y="12.5" width="24.5" height="14" rx="3" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1"/>
+<rect x="8" y="12" width="11" height="8.5" rx="3" fill="#f1f5f9" fill-opacity="0.85" stroke="#0b1118" stroke-width="0.7"/>
+<path d="M38 14L56 12L57 24L49 27L41 24Z" fill="#c98a6b" fill-opacity="0.9" stroke="#0b1118" stroke-width="0.8"/>
+<path d="M43 14L45 24.5M50 13L51 25.5" stroke="#0b1118" stroke-width="0.9" stroke-opacity="0.5"/>
+<rect x="1.5" y="10" width="5" height="17" rx="2.4" fill="currentColor" fill-opacity="0.85"/>
+<rect x="57.5" y="10" width="5" height="17" rx="2.4" fill="currentColor" fill-opacity="0.85"/>
 </svg>

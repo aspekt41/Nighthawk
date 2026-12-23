@@ -127,6 +127,9 @@ pub struct Seen {
     pub material: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub furniture: Option<String>,
+    /// Which tile of the furniture this is, if it covers several.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<Part>,
     /// The top item lying there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -136,6 +139,17 @@ pub struct Seen {
     /// A light or machine that has no power.
     #[serde(skip_serializing_if = "is_false")]
     pub unpowered: bool,
+}
+
+/// One tile of a piece of furniture that covers several, so it can be drawn
+/// as one thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Part {
+    /// Columns and rows from the piece's top-left tile.
+    pub x: i32,
+    pub y: i32,
+    /// The piece is turned a quarter, so its width and height are swapped.
+    pub turned: bool,
 }
 
 /// Serde's `skip_serializing_if` passes the field by reference.
@@ -251,6 +265,19 @@ pub fn playing(world: &World, log: &[String]) -> Playing {
     }
 }
 
+/// Which tile of a piece of furniture of kind `kind` is at `at`, or `None`
+/// if it covers only one. You may remember something that's gone since;
+/// then there's no piece of that kind there to ask, and it's `None` too.
+fn part(world: &World, kind: u16, at: Pos) -> Option<Part> {
+    let piece = world.furniture_at(at).filter(|p| p.kind == kind)?;
+    let size = world.furniture_kind_at(at)?.size;
+    (size != [1, 1]).then_some(Part {
+        x: at.x - piece.at.x,
+        y: at.y - piece.at.y,
+        turned: piece.turned,
+    })
+}
+
 /// The tile at `at` as you see or remember it, or `None` if you never have.
 fn seen(world: &World, grid: &PowerGrid, at: Pos) -> Option<Seen> {
     let memory = world.remembered(at)?;
@@ -273,6 +300,7 @@ fn seen(world: &World, grid: &PowerGrid, at: Pos) -> Option<Seen> {
         structure: structure.id.clone(),
         material: material.map(|m| m.id.clone()),
         furniture: furniture.map(|f| f.id.clone()),
+        part: memory.furniture.and_then(|kind| part(world, kind, at)),
         item: item.map(|i| i.id.clone()),
         remembered: !visible,
         unpowered,
@@ -533,7 +561,10 @@ mod tests {
             r##"{{ "id": "t", "name": "T",
                  "legend": {{ "#": "bulkhead", ".": "deck_plating", "@": "deck_plating",
                              "E": "emergency_light", "+": "door", "x": "hull_crack",
-                             "P": "airlock_door", "^": "ladder_up" }},
+                             "P": "airlock_door", "^": "ladder_up",
+                             "b": {{ "structure": "deck_plating", "furniture": "bunk" }},
+                             "c": {{ "structure": "deck_plating", "furniture": "cargo_crate" }},
+                             "t": {{ "structure": "deck_plating", "furniture": "bunk", "turned": true }} }},
                  {extra} "decks": [ {{ "rows": {rows:?} }} ] }}"##
         );
         let content = load_content(&crate::content::data_dir().unwrap()).unwrap();
@@ -580,6 +611,19 @@ mod tests {
         let json = serde_json::to_value(door).unwrap();
         // What doesn't apply is left out.
         assert!(json.get("furniture").is_none() && json.get("remembered").is_none());
+    }
+
+    #[test]
+    fn furniture_covering_several_tiles_says_which_one_each_is() {
+        let world = world(&["##EE##", "#.@bb#", "#.t..#", "#.t.c#", "######"], "");
+        let scene = playing(&world, &[]);
+        let part = |x, y| scene.tiles.iter().find(|t| (t.x, t.y) == (x, y))?.part;
+        let is = |x, y, turned| Some(Part { x, y, turned });
+        assert_eq!([part(3, 1), part(4, 1)], [is(0, 0, false), is(1, 0, false)]);
+        assert_eq!([part(2, 2), part(2, 3)], [is(0, 0, true), is(0, 1, true)]);
+        assert_eq!(part(4, 3), None, "a crate covers one tile");
+        // The kind you remember isn't what's there now.
+        assert_eq!(super::part(&world, u16::MAX, Pos::new(3, 1, 0)), None);
     }
 
     #[test]
