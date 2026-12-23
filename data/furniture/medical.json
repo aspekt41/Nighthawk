@@ -4,7 +4,7 @@
     {
       "id": "med_bed",
       "name": "medical bed",
-      "description": "A padded medical bed on a hydraulic column, its restraint straps hanging loose. The mattress is stained brown in a long streak. Lying down on it is as good as a bunk.",
+      "description": "A padded steel medical bed, stained and strapped, as good as a bunk to sleep on.",
       "material": "steel",
       "size": [2, 1],
       "bed": true
@@ -12,21 +12,21 @@
     {
       "id": "wall_cabinet",
       "name": "wall cabinet",
-      "description": "A shallow aluminium cabinet bolted at chest height, its door ajar. Shelves for the small things a compartment runs on.",
+      "description": "A shallow aluminium cabinet bolted at chest height, its door ajar.",
       "material": "aluminium_alloy",
       "holds_ml": 20000
     },
     {
       "id": "surgical_table",
       "name": "surgical table",
-      "description": "A steel operating table with drainage channels down both sides and a jointed arm of instruments folded above it, every one of them dull.",
+      "description": "A steel operating table with drainage channels and a folded arm of dull instruments.",
       "material": "steel",
       "size": [2, 1]
     },
     {
       "id": "diagnostic_scanner",
       "name": "diagnostic scanner",
-      "description": "A body scanner on a gantry, its screen black. It draws 80 W when power reaches it and does nothing useful with it now but warm the room.",
+      "description": "A steel body scanner on a gantry that draws 80 W and now does little but warm the room.",
       "material": "steel",
       "blocks_sight": true,
       "draws_w": 80,
@@ -35,7 +35,7 @@
     {
       "id": "oxygen_station",
       "name": "oxygen station",
-      "description": "An emergency oxygen point: a reserve bottle behind a grille and a hose on a reel. Its gauge still reads half full. It tops up a suit's canister while you stand beside it, or one hung on its hook.",
+      "description": "A steel emergency oxygen point that refills a suit's canister beside it or hung on its hook.",
       "material": "steel",
       "holds_ml": 1000,
       "refills_ml_per_s": 15

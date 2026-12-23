@@ -4,26 +4,26 @@
     {
       "id": "door",
       "name": "door",
-      "description": "A sliding pressure door, shut. It holds air.",
+      "description": "A sliding pressure door, shut and holding air.",
       "material": "aluminium_alloy"
     },
     {
       "id": "jammed_door",
       "name": "jammed door",
-      "description": "A sliding pressure door, buckled in its frame. It won't slide open on its own; something would have to lever it.",
+      "description": "A sliding pressure door, buckled in its frame and needing to be levered open.",
       "material": "aluminium_alloy"
     },
     {
       "id": "door_open",
       "name": "open door",
-      "description": "A sliding pressure door, open. Air passes through it.",
+      "description": "A sliding pressure door, open and letting air through.",
       "material": "aluminium_alloy",
       "walkable": true
     },
     {
       "id": "airlock_door",
       "name": "airlock door",
-      "description": "A heavy pressure hatch with a thick viewport and a gauge on each side. Its breach interlock won't open it onto a compartment venting to space unless the other side is a sealed airlock. Once the far side is sealed, open both doors to let air in.",
+      "description": "A heavy pressure hatch with a gauge on each side, interlocked so it won't vent a sealed room into space.",
       "material": "steel",
       "see_through": true,
       "interlock_tiles": 4
@@ -31,14 +31,14 @@
     {
       "id": "airlock_door_open",
       "name": "open airlock door",
-      "description": "A heavy pressure hatch, swung open. Air passes through it.",
+      "description": "A heavy pressure hatch, swung open and letting air through.",
       "material": "steel",
       "walkable": true
     },
     {
       "id": "damaged_door",
       "name": "damaged door",
-      "description": "A door frame with the door cut out of it, the edges still bright from the laser. Air passes freely, and it won't shut again until it's repaired.",
+      "description": "A door frame with the door cut out of it, letting air through until it's repaired.",
       "material": "aluminium_alloy",
       "walkable": true
     }

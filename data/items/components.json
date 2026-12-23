@@ -4,7 +4,7 @@
     {
       "id": "cordage",
       "name": "cordage",
-      "description": "Strips of rag twisted into a short, strong cord. Good for lashing one thing to another.",
+      "description": "Strips of rag twisted into a short, strong cord for lashing things together.",
       "material": "polyester",
       "volume_ml": 60,
       "solid_percent": 50
@@ -12,7 +12,7 @@
     {
       "id": "wire",
       "name": "wire",
-      "description": "A coil of soft wire, hammered and drawn out of scrap. It ties things down, and one day it will carry current.",
+      "description": "A coil of soft wire, hammered and drawn out of scrap.",
       "material": "copper",
       "volume_ml": 20,
       "solid_percent": 40
@@ -20,7 +20,7 @@
     {
       "id": "metal_plate",
       "name": "metal plate",
-      "description": "Scrap hammered flat and folded over on itself into a rough plate. Heavy, and far more use than a handful of scrap.",
+      "description": "Scrap hammered flat and folded over into a rough, heavy plate.",
       "material": "steel",
       "volume_ml": 200,
       "solid_percent": 100
@@ -28,7 +28,7 @@
     {
       "id": "hull_patch_kit",
       "name": "hull patch kit",
-      "description": "A hammered plate with a rag gasket round its edge and wire to lash it in place: enough to stop a hole in the hull you could put your fist through.",
+      "description": "A gasketed plate with wire to lash it over a fist-sized hole in the hull.",
       "material": "steel",
       "volume_ml": 400,
       "solid_percent": 50
@@ -52,7 +52,7 @@
     {
       "id": "sealant_tape",
       "name": "sealant tape",
-      "description": "Strips of polyester coated in softened plastic: a sticky, airtight tape.",
+      "description": "Strips of cloth coated in softened plastic to make a sticky, airtight tape.",
       "material": "polyester",
       "volume_ml": 50,
       "solid_percent": 50
@@ -60,7 +60,7 @@
     {
       "id": "insulated_cable",
       "name": "insulated cable",
-      "description": "Wire twisted together and wrapped in sealant tape, so it can carry current safely.",
+      "description": "Twisted wire wrapped in sealant tape, so it can carry current safely.",
       "material": "copper",
       "volume_ml": 80,
       "solid_percent": 50
@@ -68,7 +68,7 @@
     {
       "id": "circuit_board",
       "name": "circuit board",
-      "description": "Salvaged chips soldered onto a cut-down board with fresh wire: enough logic to drive a simple machine.",
+      "description": "Salvaged chips soldered onto a cut-down board, enough logic to drive a simple machine.",
       "material": "copper",
       "volume_ml": 60,
       "solid_percent": 50

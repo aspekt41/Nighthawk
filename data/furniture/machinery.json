@@ -4,7 +4,7 @@
     {
       "id": "lathe",
       "name": "lathe",
-      "description": "A machine lathe on a cast bed, a half-turned shaft still in its chuck. Its motor draws 750 W the moment power reaches it.",
+      "description": "A steel machine lathe with a half-turned shaft still in its chuck, drawing 750 W.",
       "material": "steel",
       "size": [2, 1],
       "draws_w": 750,
@@ -13,13 +13,13 @@
     {
       "id": "drill_press",
       "name": "drill press",
-      "description": "A pillar drill bolted to the deck, its chuck key still on a chain.",
+      "description": "A steel pillar drill bolted to the deck, its chuck key still on a chain.",
       "material": "steel"
     },
     {
       "id": "coolant_pump",
       "name": "coolant pump",
-      "description": "A coolant circulation pump the size of a bunk, lagged in foil, its motor housing frosted. It draws 600 W when it has power, to move coolant nobody needs while the reactor is cold.",
+      "description": "A steel pump the size of a bunk, drawing 600 W to move coolant nobody needs while the reactor is cold.",
       "material": "steel",
       "size": [2, 2],
       "blocks_sight": true,
@@ -29,7 +29,7 @@
     {
       "id": "server_rack",
       "name": "server rack",
-      "description": "A rack of ship's computers behind a mesh door, status lamps all dark. It draws 200 W once it has power.",
+      "description": "A steel rack of ship's computers behind a mesh door, drawing 200 W.",
       "material": "steel",
       "size": [1, 2],
       "blocks_sight": true,
@@ -39,7 +39,7 @@
     {
       "id": "console",
       "name": "console",
-      "description": "A sloped control console of switches and a dead screen. It draws 40 W when power reaches it.",
+      "description": "A sloped steel control console of switches around a small screen, drawing 40 W.",
       "material": "steel",
       "draws_w": 40,
       "priority": 6
@@ -47,7 +47,7 @@
     {
       "id": "command_chair",
       "name": "command chair",
-      "description": "A padded swivel seat on a steel post, with harness straps. Easy enough to step past.",
+      "description": "A padded swivel seat with harness straps on a steel post, easy enough to step past.",
       "material": "steel",
       "walkable": true
     }

@@ -4,14 +4,14 @@
     {
       "id": "footlocker",
       "name": "footlocker",
-      "description": "A dented steel footlocker with a crewman's number stencilled on the lid.",
+      "description": "A dented steel footlocker with a crew number stencilled on the lid.",
       "material": "steel",
       "holds_ml": 40000
     },
     {
       "id": "desk",
       "name": "desk",
-      "description": "A fold-down aluminium desk with a drawer that sticks. Someone scratched a tally of days into its edge and stopped at 211.",
+      "description": "A fold-down aluminium desk with a tally of days scratched into its edge, stopping at 211.",
       "material": "aluminium_alloy",
       "size": [2, 1],
       "holds_ml": 15000
@@ -19,7 +19,7 @@
     {
       "id": "couch",
       "name": "couch",
-      "description": "A lounge couch in sagging blue polyester, long enough to sleep on, and someone has: there's a pillow and a balled-up blanket at one end.",
+      "description": "A sagging blue lounge couch with a pillow and a balled-up blanket at one end.",
       "material": "polyester",
       "size": [2, 1],
       "bed": true
@@ -27,7 +27,7 @@
     {
       "id": "galley_stove",
       "name": "galley stove",
-      "description": "A four-ring induction range with an oven beneath. It draws 1500 W while it heats, more than most networks can give, and every watt of it goes into the air. A thermostat cuts it out at 40 °C. It's first to go dark in a brown-out.",
+      "description": "A four-ring steel galley range that draws 1500 W and heats the room to 40 °C.",
       "material": "steel",
       "size": [2, 1],
       "draws_w": 1500,
@@ -37,7 +37,7 @@
     {
       "id": "refrigerator",
       "name": "refrigerator",
-      "description": "A tall galley fridge, its door sealed shut by its own gasket. Whatever was inside went off long ago. It draws 120 W when it has power.",
+      "description": "A tall steel galley fridge, its door sealed shut over food long gone off, that draws 120 W.",
       "material": "steel",
       "blocks_sight": true,
       "holds_ml": 60000,
@@ -47,7 +47,7 @@
     {
       "id": "galley_counter",
       "name": "galley counter",
-      "description": "A steel counter with cupboards beneath, a rim to stop things sliding off under thrust.",
+      "description": "A steel counter with cupboards beneath and a rim to stop things sliding off under thrust.",
       "material": "steel",
       "size": [2, 1],
       "holds_ml": 30000
@@ -55,7 +55,7 @@
     {
       "id": "washing_machine",
       "name": "washing machine",
-      "description": "A front-loading crew laundry machine with a drum of grey water still in it. It pulls 400 W when it's on the grid.",
+      "description": "A front-loading steel laundry machine, grey water still in its drum, that draws 400 W.",
       "material": "steel",
       "holds_ml": 8000,
       "draws_w": 400,
@@ -64,26 +64,26 @@
     {
       "id": "toilet",
       "name": "toilet",
-      "description": "A vacuum toilet in white ceramic with a steel flush ring. It doesn't bear thinking about.",
+      "description": "A white ceramic vacuum toilet that doesn't bear thinking about.",
       "material": "ceramic"
     },
     {
       "id": "sink",
       "name": "washbasin",
-      "description": "A ceramic washbasin with a push tap. A ring of dried scale shows where the water stood when it stopped.",
+      "description": "A white ceramic washbasin with a push tap and a ring of dried scale.",
       "material": "ceramic"
     },
     {
       "id": "shower",
       "name": "shower stall",
-      "description": "A cramped shower stall with a misting head and a drain grille. You can step into it.",
+      "description": "A cramped steel shower stall with a misting head and a drain grille, big enough to step into.",
       "material": "steel",
       "walkable": true
     },
     {
       "id": "vending_machine",
       "name": "vending machine",
-      "description": "A snack and drink dispenser behind a starred glass front, three rows of its spirals emptied by hand. It lights up and draws 150 W when it has power.",
+      "description": "A steel snack dispenser with a starred glass front, picked over by hand, that draws 150 W.",
       "material": "steel",
       "blocks_sight": true,
       "holds_ml": 20000,
@@ -93,21 +93,21 @@
     {
       "id": "exercise_bike",
       "name": "exercise bike",
-      "description": "A stationary bike whose flywheel drives a generator wired into the deck, so a crewman's workout fed the grid. Pedal it (crank) and it puts about 120 W into its network.",
+      "description": "A steel exercise bike whose flywheel puts about 120 W into its network while you pedal.",
       "material": "steel",
       "crank_w": 120
     },
     {
       "id": "games_table",
       "name": "games table",
-      "description": "A low table with a chessboard etched into it. The pieces are magnetic; two are missing, and a third is a bolt.",
+      "description": "A low aluminium table etched with a chessboard, a bolt standing in for a missing piece.",
       "material": "aluminium_alloy",
       "size": [2, 1]
     },
     {
       "id": "potted_plant",
       "name": "dead plant",
-      "description": "A pot of dry compost holding the brown skeleton of a shrub. Somebody kept it going a long time.",
+      "description": "A pot of dry compost holding the brown skeleton of a shrub.",
       "material": "plant_matter"
     }
   ]

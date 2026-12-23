@@ -80,14 +80,13 @@ fn at_the_start_the_fault_is_readable_and_the_passage_is_venting() {
     let world = common::start_world(1);
     let readout = world.structure_description(READOUT).unwrap();
     assert!(readout.contains("MAIN FUSE BLOWN"), "{readout}");
-    assert!(readout.contains("screwdriver"), "names the tool it takes");
+    assert!(readout.contains("SCREWDRIVER"), "names the tool it takes");
     assert!(world.is_visible(READOUT), "in view of where you wake");
     assert!(world.is_unpowered(CIRCUIT_LIGHT));
     let generator = world.structure_description(GENERATOR).unwrap();
-    assert!(generator.contains("fuse has blown"), "{generator}");
     assert!(
-        generator.contains("Repair it with a new fuse"),
-        "{generator}"
+        generator.contains("a screwdriver and a new fuse replace the blown one"),
+        "says what's wrong and what mends it: {generator}"
     );
     let survey = world.map().survey();
     assert!(survey.is_venting(PASSAGE));

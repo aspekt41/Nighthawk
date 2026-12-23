@@ -5,65 +5,65 @@
       "id": "blast_door",
       "name": "blast door",
       "material": "steel",
-      "description": "A heavy steel blast door on a rack drive, shut. It holds air, and it would take a laser that cuts steel to get through it."
+      "description": "A heavy steel blast door, shut and airtight, that only a laser able to cut steel would get through."
     },
     {
       "id": "blast_door_open",
       "name": "open blast door",
       "material": "steel",
       "walkable": true,
-      "description": "A heavy steel blast door, run back into its housing. Air passes through it."
+      "description": "A heavy steel blast door, run back into its housing and letting air through."
     },
     {
       "id": "jammed_blast_door",
       "name": "jammed blast door",
       "material": "steel",
-      "description": "A blast door stopped a hand's width open, its rack drive stripped. Something long and strong in that gap could lever it the rest of the way: a crowbar, not a pry bar."
+      "description": "A steel blast door stuck a hand's width open, needing a crowbar to lever it the rest of the way."
     },
     {
       "id": "hull_viewport",
       "name": "hull viewport",
       "material": "nanocarbon_alloy",
       "see_through": true,
-      "description": "A small round viewport in the hull, a hand thick. Stars crawl past outside, very slowly."
+      "description": "A small round viewport in the hull, stars crawling slowly past outside."
     },
     {
       "id": "auxiliary_generator_seized",
       "name": "auxiliary generator",
       "material": "steel",
-      "description": "The auxiliary generator's access panel. The turbine behind it has seized: its bearings ran dry and welded themselves. A wrench, a new length of pipe for the shaft sleeve and a handful of fasteners would free it."
+      "description": "The auxiliary generator, its bearings seized until a wrench, a metal pipe and fasteners free them."
     },
     {
       "id": "auxiliary_generator",
       "name": "auxiliary generator",
       "material": "steel",
       "supplies_w": 1200,
-      "description": "The auxiliary generator, turning over with a deep hum and putting 1200 W into its network."
+      "description": "The auxiliary generator, humming deeply and putting 1200 W into its network."
     },
     {
       "id": "fuel_cell_stack_dry",
       "name": "fuel cell stack",
       "material": "steel",
-      "description": "A stack of fuel cell plates in a frame, its electrolyte dried to a crust. Fresh battery paste in the cells and the seals taped would bring it back, with a screwdriver to open the plates."
+      "description": "A dried-out fuel cell stack that battery paste, sealant tape and a screwdriver would bring back."
     },
     {
       "id": "fuel_cell_stack",
       "name": "fuel cell stack",
       "material": "steel",
       "supplies_w": 600,
-      "description": "A fuel cell stack, warm to the touch and ticking, putting 600 W into its network."
+      "description": "A fuel cell stack, warm and ticking, putting 600 W into its network."
     },
     {
       "id": "reactor_casing",
       "name": "reactor shielding",
       "material": "ceramic",
-      "description": "Layered ceramic shielding around the fusion reactor, cold as the deck. Warning chevrons run around it at head height."
+      "description": "Layered ceramic shielding around the fusion reactor, cold as the deck."
     },
     {
       "id": "reactor_core",
       "name": "reactor core",
       "material": "ceramic",
-      "description": "The reactor's core access port, locked down. The readouts on its rim say the plasma vessel is at hard vacuum and −200 °C. Starting it is a job for another day."
+      "description": "The reactor's core access port, locked down and far too cold to start."
     }
   ]
 }

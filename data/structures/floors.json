@@ -4,7 +4,7 @@
     {
       "id": "deck_plating",
       "name": "deck plating",
-      "description": "Ribbed deck plates bolted over the ship's frame. Cold underfoot.",
+      "description": "Ribbed deck plates bolted over the ship's frame, cold underfoot.",
       "material": "steel",
       "walkable": true
     }

@@ -4,26 +4,26 @@
     {
       "id": "cable",
       "name": "power cable",
-      "description": "Insulated copper cable run behind the panels, the way the yard laid it.",
+      "description": "Insulated cable carrying the ship's power behind the panels.",
       "material": "copper"
     },
     {
       "id": "burnt_cable",
       "name": "burnt-out cable",
-      "description": "A run of cable with its insulation charred black and the copper fused where something shorted. It carries nothing. Splice in new insulated cable with a soldering iron to mend it.",
+      "description": "A charred run of cable that carries nothing until new insulated cable is spliced in.",
       "material": "copper",
       "conducts": false
     },
     {
       "id": "switch_on",
       "name": "power switch (on)",
-      "description": "A heavy isolator switch, thrown on: power passes through it. Flip it to cut everything beyond it off.",
+      "description": "A heavy isolator switch, thrown on to let power through.",
       "material": "steel"
     },
     {
       "id": "switch_off",
       "name": "power switch (off)",
-      "description": "A heavy isolator switch, thrown off: nothing passes it. Flip it to let power through.",
+      "description": "A heavy isolator switch, thrown off to cut the power beyond it.",
       "material": "steel",
       "conducts": false
     }

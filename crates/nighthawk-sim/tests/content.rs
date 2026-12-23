@@ -52,6 +52,58 @@ fn every_shipped_map_loads() {
     );
 }
 
+/// How `text` breaks the rule for descriptions, if it does: one sentence,
+/// and a short one (D102). "Currently empty." may follow, as it does for
+/// anything that can hold things.
+fn too_wordy(text: &str) -> Option<&'static str> {
+    let text = text.strip_suffix(" Currently empty.").unwrap_or(text);
+    // A sentence ends at a full stop with a space or nothing after it, so
+    // the one in "2.5" doesn't count. A quoted screen ends in `."`.
+    let mut words = text.trim_end_matches('"').split_whitespace();
+    let ends = words.by_ref().filter(|w| w.ends_with(['.', '!', '?']));
+    match (ends.count(), text.chars().count()) {
+        (1, ..=130) if text.trim_end_matches('"').ends_with('.') => None,
+        (1, ..=130) => Some("doesn't end with its sentence"),
+        (1, _) => Some("is over 130 characters"),
+        _ => Some("isn't one sentence"),
+    }
+}
+
+#[test]
+fn every_description_is_one_short_sentence() {
+    let content = common::content();
+    let structures = content.structures().iter().flat_map(|s| {
+        let unpowered = s.unpowered_description.as_ref();
+        [Some(&s.description), unpowered]
+            .into_iter()
+            .flatten()
+            .map(|d| (&s.id, d))
+    });
+    let furniture = content.furniture().iter().map(|f| (&f.id, &f.description));
+    let items = content.item_types().iter().map(|i| (&i.id, &i.description));
+    let cables = content.cables().iter().map(|c| (&c.id, &c.description));
+    let all = structures.chain(furniture).chain(items).chain(cables);
+    let wordy: Vec<String> = all
+        .filter_map(|(id, text)| Some(format!("{id} {}: {text}", too_wordy(text)?)))
+        .collect();
+    assert!(wordy.is_empty(), "{wordy:#?}");
+}
+
+#[test]
+fn a_wordy_description_is_caught() {
+    assert_eq!(too_wordy("A 2.5 m pod."), None);
+    assert_eq!(too_wordy("A pod. Currently empty."), None);
+    assert_eq!(too_wordy("A screen: \"ALL WELL.\""), None);
+    assert_eq!(too_wordy("A pod. It hums."), Some("isn't one sentence"));
+    assert_eq!(too_wordy("A pod"), Some("isn't one sentence"));
+    assert_eq!(
+        too_wordy("A pod. It hums"),
+        Some("doesn't end with its sentence")
+    );
+    let long = format!("A {}pod.", "very ".repeat(30));
+    assert_eq!(too_wordy(&long), Some("is over 130 characters"));
+}
+
 #[test]
 fn every_shipped_map_id_matches_its_file_name() {
     for entry in fs::read_dir(maps_dir()).expect("data/maps exists") {

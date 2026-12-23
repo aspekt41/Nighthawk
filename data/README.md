@@ -73,7 +73,7 @@ Real physical properties, whole numbers.
 
 | Field | Meaning |
 |---|---|
-| `id`, `name`, `description` | `name` and `description` shown in look mode (`V`). |
+| `id`, `name`, `description` | The `name` is shown on things made of it. The `description` is for whoever edits this file: no screen adds it to things made of the material (D102). |
 | `density` | kg/m³, at most 30,000. With `specific_heat`, sets how much heat a tile of it holds (D96). |
 | `melting_point` | °C. Optional: omit for things that don't melt. |
 | `specific_heat` | J/(kg·K), at most 15,000. |
@@ -96,7 +96,7 @@ What each tile is. A shut door and an open one are two structures, joined by rec
 
 | Field | Meaning |
 |---|---|
-| `id`, `name`, `description` | `name`/`description` in look mode and messages. |
+| `id`, `name`, `description` | `name`/`description` in look mode and messages. `description` is one short sentence, at most 130 characters (D102, tests check): what it is and, if it matters, what it does or needs. |
 | `material` | Its material, unless a map says otherwise. |
 | `walkable` | Optional. You can walk on it and air fills and passes through it (floor, ladder, open door). Default: solid and airtight. |
 | `leak_cm2` | Optional, solid only. A hole to space of this many cm² (crack 4, breach 400); the space beside it leaks faster the bigger it is. |
@@ -108,7 +108,7 @@ What each tile is. A shut door and an open one are two structures, joined by rec
 | `supplies_w` | Optional. Watts put into the network of the cable through its tile while standing (a power source). |
 | `draws_w` | Optional. Watts drawn from that network. Its `light` shines only while powered (drawn dark grey otherwise). Can't also supply. |
 | `priority` | Optional, for drawers: lowest priority switches off first in a brown-out. Default 5; the power readout is 9. |
-| `unpowered_description` | Optional, with `draws_w`. Look-mode text while unpowered, replacing `description`. |
+| `unpowered_description` | Optional, with `draws_w`. Look-mode text while unpowered, replacing `description`; one sentence too. |
 
 ## Furniture (`furniture/*.json`)
 
@@ -116,7 +116,7 @@ Things standing on the floor, on a layer above the structure (the deck plating s
 
 ```json
 { "furniture": [ { "id": "stasis_chamber", "name": "stasis chamber",
-    "description": "A coffin-sized pod...", "material": "steel", "size": [2, 1] } ] }
+    "description": "A coffin-sized pod made of steel and glass.", "material": "steel", "size": [2, 1] } ] }
 ```
 
 | Field | Meaning |
@@ -246,7 +246,7 @@ Kinds of hidden wiring (D76): one per tile, under floors and inside walls, laid 
 
 | Field | Meaning |
 |---|---|
-| `id`, `name`, `description`, `material` | `name`/`description` shown in look mode. `id` unique across cable files. |
+| `id`, `name`, `description`, `material` | `name` shown in look mode; `description` one short sentence, as for structures. `id` unique across cable files. |
 | `conducts` | Optional, default `true`. A burnt cable or a switch that's off doesn't, splitting the network. |
 
 A **network** is a connected run of conducting cable (four neighbours, same deck). Each second (D78) its `supplies_w` (plus `crank_w` while worked) is set against its machines' `draws_w`: surplus charges battery banks, shortfall is drawn from them (each up to `battery_w`), and if still short the lowest `priority` machines switch off ("Not enough power"). Furniture is on the network of the first of its tiles with cable. Drawn watts warm the tile's air (D79; for wall-set machines, the air beside). Mending, switching and removing cable are recipes with `cable` (`recipes/wiring.json`); laying it and building a switch are constructions with `cable`.
@@ -271,7 +271,7 @@ Things you can pick up, carry and wear (`clothing.json`, `tools.json`, `salvage.
 
 | Field | Meaning |
 |---|---|
-| `id`, `name`, `description` | Shown with the material: "scrap (Steel)". |
+| `id`, `name`, `description` | `name` shown with the material: "scrap (Steel)"; `description` one short sentence, as for structures. |
 | `material` | Its material, unless a map says otherwise. |
 | `volume_ml` | Above 0. |
 | `solid_percent` | 1 to 100: 100 for scrap, 50 for a tool full of air and wiring. |

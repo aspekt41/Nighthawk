@@ -465,7 +465,7 @@ pub fn look(world: &World, at: Pos) -> Look {
         material: material.map(|m| m.name.clone()),
         made_of: material.map_or_else(Vec::new, |m| material_facts(world, m)),
         readings: air_readings(world, at),
-        about: describe::seen_description(world, at).trim().to_string(),
+        about: describe::seen_description(world, at),
         choices: tile_choices(world, at),
         ..blank
     }

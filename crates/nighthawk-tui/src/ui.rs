@@ -1411,7 +1411,7 @@ fn made_lines(world: &World, number: u16) -> Vec<Line<'static>> {
 }
 
 /// The bottom panel in look mode: what's lying there, what the structure
-/// is, then what it's made of, wrapped. Out of sight, only what's
+/// is, then how it's doing, wrapped. Out of sight, only what's
 /// remembered.
 fn description(world: &World, at: Pos) -> Paragraph<'static> {
     let text = if world.is_visible(at) {
@@ -1947,7 +1947,9 @@ mod tests {
             (lines[2].as_str(), lines[3].as_str()),
             ("Stasis chamber", "Steel")
         );
-        assert!(seen_description(&world, chamber).starts_with("Your own: the pod you woke in"));
+        assert!(
+            seen_description(&world, chamber).starts_with("The steel and glass pod you woke in")
+        );
         let options = interact_texts(&world, chamber);
         assert_eq!(options[1], "Stasis chamber");
         let locker = Pos::new(7, 4, 0);
@@ -1965,9 +1967,13 @@ mod tests {
         assert!(
             about.contains(
                 "Inside: basic laser cutter (Aluminium Alloy), hand lamp (Aluminium Alloy), \
-                 screwdriver (Steel). Steel:"
+                 screwdriver (Steel)."
             ),
             "{about}"
+        );
+        assert!(
+            !about.contains("Structural steel"),
+            "steel isn't described on every steel thing: {about}"
         );
         world.apply(Command::Move(Dir::NorthWest));
         world.apply(Command::Move(Dir::NorthWest));
@@ -1975,10 +1981,10 @@ mod tests {
             at: locker,
             action: number(&world, "take_out"),
         });
-        assert!(seen_description(&world, locker).contains("It's empty. "));
+        assert!(seen_description(&world, locker).ends_with("Currently empty."));
         assert_eq!(
             inside_here(&world, Pos::new(11, 6, 0)),
-            "It's empty. ",
+            "Currently empty. ",
             "your own chamber holds what it charges"
         );
         assert_eq!(
@@ -1996,7 +2002,7 @@ mod tests {
         let chamber = Pos::new(11, 6, 0);
         assert_eq!(glyph_at(&world, chamber, None), ("0".into(), REMEMBERED));
         assert_eq!(look_texts(&world, chamber)[2], "Stasis chamber");
-        assert!(remembered_description(&world, chamber).starts_with("Your own: the pod"));
+        assert!(remembered_description(&world, chamber).starts_with("The steel and glass pod"));
     }
 
     #[test]
@@ -2038,7 +2044,7 @@ mod tests {
                 .map(|y| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>())
                 .collect::<String>()
         };
-        assert!(about(hull).contains("The outer hull."));
+        assert!(about(hull).contains("The outer hull"));
         assert!(!about(hull).contains("Nanocarbon"));
         let never = Pos::new(5, 7, 0);
         assert_eq!(look_texts(&world, never)[2], "You haven't seen this.");
@@ -2553,11 +2559,9 @@ mod tests {
         });
         assert!(screen.contains("[looking]"));
         assert!(screen.contains(" About "));
-        assert!(screen.contains("The outer hull."), "the structure");
-        assert!(
-            screen.contains("Nanocarbon Alloy: Layered carbon"),
-            "and its material"
-        );
+        assert!(screen.contains("The outer hull"), "the structure");
+        assert!(screen.contains("Nanocarbon Alloy"), "its material's name");
+        assert!(!screen.contains("Layered carbon"), "but not all about it");
         assert!(!screen.contains(" Status "), "the look panel replaces it");
     }
 
@@ -2695,7 +2699,7 @@ mod tests {
         assert!(!world.is_visible(readout) && world.remembered(readout).is_some());
         assert_eq!(
             remembered_description(&world, readout),
-            "The power readout. You can't read it from here."
+            "The power readout, out of sight, so you can't tell how it's doing."
         );
     }
 
@@ -2956,7 +2960,7 @@ mod tests {
         let cutter = inventory_entries(&world)[1];
         let texts = examine_texts(&world, cutter);
         assert_eq!(texts[0], "Basic laser cutter (Aluminium Alloy)");
-        assert!(texts[1].starts_with("A handheld fibre-laser cutter"));
+        assert!(texts[1].starts_with("A handheld laser cutter"));
         assert_eq!(texts[3], "It weighs 1.4 kg and takes up 0.8 L.");
         assert_eq!(texts[4], "It has LASER 1.");
         assert_eq!(
@@ -3297,7 +3301,7 @@ mod tests {
         let wall = building_texts(&world, 0);
         let builds = line_of(&wall, "Builds a partition wall, of the material used.").unwrap();
         assert!(
-            wall[builds + 3].starts_with("Metal plates bolted"),
+            wall[builds + 3].starts_with("Plates bolted"),
             "its description"
         );
     }

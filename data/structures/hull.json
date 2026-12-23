@@ -4,27 +4,27 @@
     {
       "id": "hull_plating",
       "name": "hull plating",
-      "description": "The outer hull. Beyond it is nothing at all.",
+      "description": "The outer hull, with nothing at all beyond it.",
       "material": "nanocarbon_alloy"
     },
     {
       "id": "hull_crack",
       "name": "cracked hull",
-      "description": "A hairline crack in the hull. Air whistles through it, slowly.",
+      "description": "A hairline crack in the hull, air whistling slowly out through it.",
       "material": "nanocarbon_alloy",
       "leak_cm2": 4
     },
     {
       "id": "hull_breach",
       "name": "hull breach",
-      "description": "A hole torn through the hull. Air pours out of it into space.",
+      "description": "A hole torn through the hull, air pouring out of it into space.",
       "material": "nanocarbon_alloy",
       "leak_cm2": 400
     },
     {
       "id": "space",
       "name": "open space",
-      "description": "Nothing at all: stars, and the cold between them. The hull beside it loses heat to it.",
+      "description": "Nothing at all but stars, and the cold between them.",
       "material": "nanocarbon_alloy",
       "see_through": true,
       "outside": true

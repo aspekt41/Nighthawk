@@ -74,7 +74,7 @@ export function look(tile, { keys = false, ...how } = {}) {
     tile.about && el("p", { class: "about" }, tile.about),
     byPossible(tile.choices).map((c, i) =>
       choice(c, { ...how, revision: tile.revision, key: keys && !c.blocked && i < 9 ? `${i + 1}` : null })),
-    tile.made_of.length > 0 && el("details", {}, el("summary", {}, `What ${tile.material} is like`), readings(tile.made_of)),
+    tile.made_of.length > 0 && el("details", {}, el("summary", {}, `${tile.material} Material Properties`), readings(tile.made_of)),
   ].flat().filter(Boolean);
 }
 

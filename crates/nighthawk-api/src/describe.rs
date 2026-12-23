@@ -176,29 +176,25 @@ pub fn side_letter(dir: Dir) -> &'static str {
 }
 
 /// The About text for a tile in sight: what lies there, then what stands
-/// there (furniture, or else the structure) and what that's made of.
+/// there (furniture, or else the structure), in a sentence, and how it's
+/// doing. What it's made of is only named, elsewhere on the panel: a
+/// sentence about steel on every steel thing is noise (D102).
 pub fn seen_description(world: &World, at: Pos) -> String {
     let furniture = world.furniture_kind_at(at).map(|k| k.description.as_str());
     // A lamp or readout on a dead circuit says so (D66).
     let structure = world.structure_description(at);
     let standing = furniture.or(structure).unwrap_or("");
-    let material = material_here(world, at)
-        .map_or(String::new(), |m| format!("{}: {}", m.name, m.description));
     let items = items_here(world, at);
     let inside = inside_here(world, at);
-    // What matters most comes first: the About panel has only a few
-    // lines, so the network's budget goes before the cable's description.
     let budget = budget_here(world, at);
     let wiring = cable_here(world, at).map_or(String::new(), |(kind, state)| {
-        format!(
-            "Wiring: {} ({state}). {budget}{} ",
-            kind.name, kind.description
-        )
+        format!("Wiring: {} ({state}). {budget}", kind.name)
     });
     let charge = charge_here(world, at);
     let machine = machine_here(world, at);
     let condition = condition_here(world, at);
-    format!("{items}{condition}{machine}{standing} {inside}{charge}{wiring}{material}")
+    let said = format!("{items}{condition}{machine}{standing} {inside}{charge}{wiring}");
+    said.trim().to_string()
 }
 
 /// For each thing at `at` that wears (D89), how worn it is: "Emergency
@@ -297,14 +293,14 @@ pub fn cable_here(world: &World, at: Pos) -> Option<(&CableType, &'static str)> 
 }
 
 /// For a container standing at `at`: "Inside: basic laser cutter
-/// (Aluminium Alloy), hand lamp (Aluminium Alloy). ", or "It's empty. ".
+/// (Aluminium Alloy), hand lamp (Aluminium Alloy). ", or "Currently empty. ".
 /// Nothing for anything else.
 pub fn inside_here(world: &World, at: Pos) -> String {
     let container = world.furniture_kind_at(at).is_some_and(|k| k.holds_ml > 0);
     let contents = world.furniture_at(at).map_or(&[][..], |p| &p.contents[..]);
     match (container, contents) {
         (false, _) => String::new(),
-        (true, []) => "It's empty. ".into(),
+        (true, []) => "Currently empty. ".into(),
         (true, items) => format!(
             "Inside: {}. ",
             counted_names(world, items.iter()).join(", ")
@@ -362,7 +358,10 @@ pub fn remembered_description(world: &World, at: Pos) -> String {
     if furniture.is_none()
         && let Some(s) = structure.filter(|s| s.unpowered_description.is_some())
     {
-        return format!("The {}. You can't read it from here.", s.name);
+        return format!(
+            "The {}, out of sight, so you can't tell how it's doing.",
+            s.name
+        );
     }
     let structure = structure.map(|s| s.description.as_str());
     furniture.or(structure).unwrap_or("").to_string()

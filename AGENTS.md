@@ -180,6 +180,8 @@ Linux and tests on Linux and macOS, this one also in release mode.
   of a ship that isn't a box. Content tests (`tests/content.rs`,
   `tests/reachable.rs`) cover every shipped map, so new content need only be
   on *some* ship (or made).
+- **Descriptions are one short sentence** (D102; `tests/content.rs`), at
+  most 130 characters, naming a material only if it never varies.
 - **New furniture** needs a smash and a dismantle recipe; a dismantling tool
   other than SCREW goes in `dismantling_tool` in `tests/content.rs`.
 - **Shipped maps are ids only (D94):** deck `tiles` rows are runs like

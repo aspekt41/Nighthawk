@@ -4,7 +4,7 @@
     {
       "id": "basic_laser_cutter",
       "name": "basic laser cutter",
-      "description": "A handheld fibre-laser cutter with a slot for a power cell. It draws about a kilowatt while it cuts: enough to slice through thin aluminium; steel will laugh at it.",
+      "description": "A handheld laser cutter that slices thin aluminium but not steel.",
       "material": "aluminium_alloy",
       "volume_ml": 800,
       "solid_percent": 50,
@@ -17,7 +17,7 @@
     {
       "id": "hand_lamp",
       "name": "hand lamp",
-      "description": "A hand lamp on a wrist loop: a lens at one end of its tube and a slot for a power cell at the other. Switched on, it lights a few metres around you, drawing 20 watts.",
+      "description": "A tube-shaped hand lamp on a wrist loop, with a slot for a power cell.",
       "material": "aluminium_alloy",
       "volume_ml": 400,
       "solid_percent": 40,
@@ -30,7 +30,7 @@
     {
       "id": "screwdriver",
       "name": "screwdriver",
-      "description": "A ratcheting screwdriver with a fistful of bits in the handle. It will take most of the ship apart, given time.",
+      "description": "A ratcheting screwdriver that will take most of the ship apart, given time.",
       "material": "steel",
       "volume_ml": 120,
       "solid_percent": 50,
@@ -39,7 +39,7 @@
     {
       "id": "shiv",
       "name": "shiv",
-      "description": "A shard of scrap ground to an edge against the deck, its grip wrapped tight. It cuts, after a fashion.",
+      "description": "A shard of scrap ground to an edge, its grip wrapped tight.",
       "material": "steel",
       "volume_ml": 80,
       "solid_percent": 100,
@@ -48,7 +48,7 @@
     {
       "id": "makeshift_hammer",
       "name": "makeshift hammer",
-      "description": "A fist of scrap lashed to a scrap handle with cord. It hits things hard, which is all a hammer has to do.",
+      "description": "A fist of scrap lashed to a handle with cord.",
       "material": "steel",
       "volume_ml": 250,
       "solid_percent": 60,
@@ -57,7 +57,7 @@
     {
       "id": "pry_bar",
       "name": "pry bar",
-      "description": "A bar of plate hammered round and bent to a claw at one end. Long enough to lever a buckled door out of its frame.",
+      "description": "A hammered bar with a claw at one end, long enough to lever a buckled door open.",
       "material": "steel",
       "volume_ml": 250,
       "solid_percent": 80,
@@ -66,7 +66,7 @@
     {
       "id": "wrench",
       "name": "wrench",
-      "description": "A heavy open-ended wrench beaten out of plate. The jaw is rough, but it fits the bolts that hold the bunks and lockers to the deck.",
+      "description": "A heavy, rough-jawed wrench that fits the bolts holding things to the deck.",
       "material": "steel",
       "volume_ml": 150,
       "solid_percent": 70,
@@ -75,7 +75,7 @@
     {
       "id": "knife",
       "name": "knife",
-      "description": "A blade ground from hammered plate, its tang lashed with cord. It holds an edge far better than a shiv.",
+      "description": "A blade ground from hammered plate that holds an edge far better than a shiv.",
       "material": "steel",
       "volume_ml": 150,
       "solid_percent": 60,
@@ -84,7 +84,7 @@
     {
       "id": "hacksaw",
       "name": "hacksaw",
-      "description": "A bow of bent pipe holding a toothed strip of scrap, tensioned with bolts. Slow, but it cuts metal without a watt of power.",
+      "description": "A bow of bent pipe and toothed scrap that cuts metal slowly, without a watt of power.",
       "material": "steel",
       "volume_ml": 600,
       "solid_percent": 30,
@@ -93,7 +93,7 @@
     {
       "id": "soldering_iron",
       "name": "soldering iron",
-      "description": "A scrap-metal tip wound with a heating coil, on a rag-wrapped grip. It runs on a power cell.",
+      "description": "A scrap-metal tip wound with a heating coil, on a rag-wrapped grip.",
       "material": "steel",
       "volume_ml": 200,
       "solid_percent": 40,
@@ -106,7 +106,7 @@
     {
       "id": "welding_torch",
       "name": "welding torch",
-      "description": "A hand-built arc welder: a pipe nozzle, a lens for a visor and a salvaged circuit board to drive the arc. It drinks a power cell fast.",
+      "description": "A hand-built arc welder that joins metal for good and drains a power cell fast.",
       "material": "steel",
       "volume_ml": 900,
       "solid_percent": 40,
@@ -119,7 +119,7 @@
     {
       "id": "work_lamp",
       "name": "work lamp",
-      "description": "A lens, a coil of cable and a bolted frame: a lamp to set down and light a room by. It runs on a power cell, and sips it.",
+      "description": "A lens and a coil of cable on a bolted frame, bright enough to light a room.",
       "material": "steel",
       "volume_ml": 900,
       "solid_percent": 30,

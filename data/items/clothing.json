@@ -4,7 +4,7 @@
     {
       "id": "jumpsuit",
       "name": "jumpsuit",
-      "description": "A crew jumpsuit, faded and patched, with four deep pockets: two at the hips, two on the thighs.",
+      "description": "A faded, patched crew jumpsuit with four deep pockets.",
       "material": "cotton_fabric",
       "volume_ml": 2000,
       "solid_percent": 30,
@@ -37,7 +37,7 @@
     {
       "id": "deck_shoes",
       "name": "deck shoes",
-      "description": "Soft-soled ship shoes with grip strips, the kind the crew wore on watch. Quiet on the plating, and not much else.",
+      "description": "Soft-soled ship shoes with grip strips, quiet on the plating.",
       "material": "polyester",
       "volume_ml": 600,
       "solid_percent": 30,
@@ -49,7 +49,7 @@
     {
       "id": "work_boots",
       "name": "work boots",
-      "description": "Heavy maintenance boots with sealed seams and a slim sheath stitched inside the right one, just big enough for a blade.",
+      "description": "Heavy maintenance boots with a slim sheath in the right one, just big enough for a blade.",
       "material": "polyester",
       "volume_ml": 1600,
       "solid_percent": 40,
@@ -67,7 +67,7 @@
     {
       "id": "sling_pack",
       "name": "sling pack",
-      "description": "Fabric scrap sewn into a deep bag and hung from one shoulder on a twisted cord. It holds far more than your pockets, if you don't mind it swinging.",
+      "description": "A deep fabric bag slung from one shoulder on a twisted cord, holding far more than your pockets.",
       "material": "polyester",
       "volume_ml": 1200,
       "solid_percent": 20,
@@ -85,7 +85,7 @@
     {
       "id": "rescue_suit",
       "name": "rescue suit",
-      "description": "A crumpled orange emergency pressure suit, with a hood and visor, gloves and a zip seal: made to get someone across a depressurised compartment and back. Its open-loop regulator wastes oxygen, so a canister lasts it only minutes; stand beside your stasis chamber to refill it. It does next to nothing against the cold.",
+      "description": "A crumpled orange emergency pressure suit that gives you minutes of air and no warmth.",
       "material": "polyester",
       "volume_ml": 4000,
       "solid_percent": 15,

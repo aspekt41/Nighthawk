@@ -21,9 +21,9 @@ mod common;
 use nighthawk_sim::{Command, Dir, Event, Pos, World, load_from_str, save_to_string};
 
 /// The stored fingerprints. See above before changing them.
-const EXPECTED_BENCH: u64 = 0x6132_be98_9b98_7ea7;
-const EXPECTED_TODAY: u64 = 0xfbcb_baee_79c2_c80f;
-const EXPECTED_WORN: u64 = 0x57e8_9080_7e37_9728;
+const EXPECTED_BENCH: u64 = 0x20cb_7106_233a_983a;
+const EXPECTED_TODAY: u64 = 0x4bd0_3144_60a1_8ef7;
+const EXPECTED_WORN: u64 = 0x8992_b0e3_1baa_836d;
 
 /// One step of a script.
 #[derive(Clone, Copy)]

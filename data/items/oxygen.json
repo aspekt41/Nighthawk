@@ -4,7 +4,7 @@
     {
       "id": "oxygen_canister",
       "name": "oxygen canister",
-      "description": "A squat steel canister of compressed oxygen, 8 L of it when full, with a bayonet valve that fits rescue and EVA suits alike. It isn't used up: your stasis chamber's oxygen line refills it.",
+      "description": "A squat canister of compressed oxygen that fits any suit and can be refilled.",
       "material": "steel",
       "volume_ml": 600,
       "solid_percent": 40,

@@ -4,7 +4,7 @@
     {
       "id": "bunk",
       "name": "bunk",
-      "description": "A narrow crew bunk: a steel frame and a thin polyester mattress, the blanket kicked off in a hurry.",
+      "description": "A narrow steel crew bunk with a thin mattress, its blanket kicked off in a hurry.",
       "material": "steel",
       "size": [2, 1],
       "bed": true
@@ -19,14 +19,14 @@
     {
       "id": "chair",
       "name": "chair",
-      "description": "A light aluminium chair with a cracked seat. Easy enough to step past.",
+      "description": "A light aluminium chair with a cracked seat, easy enough to step past.",
       "material": "aluminium_alloy",
       "walkable": true
     },
     {
       "id": "locker",
       "name": "locker",
-      "description": "A tall steel locker with a vented door, taller than you are.",
+      "description": "A tall locker with a vented door, taller than you are.",
       "material": "steel",
       "blocks_sight": true,
       "holds_ml": 60000
