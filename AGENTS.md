@@ -219,10 +219,12 @@ Linux and tests on Linux and macOS, this one also in release mode.
 ## The browser version (D98, D99)
 
 - **The API says what, never how it looks:** `nighthawk-api`'s `Scene` holds
-  ids, words, readings, and `Choice`s that carry their `command` or the reason
-  why not. No key names in shared words (`key_hint` in the TUI's `app.rs` adds
+  ids, words, readings, and `Choice`s that carry their `commands`, the next
+  `Panel` to open, or the reason why not (D100). A new screen is a `Show`
+  variant in `panel.rs`, never page logic. Logic a TUI screen shares goes in
+  `nighthawk-api` (`making.rs`, `hauling.rs`, `needs.rs`…). No key names in shared words (`key_hint` in the TUI's `app.rs` adds
   them), no rules in JavaScript, nothing your character can't see or remember.
-- **A new structure, furniture, item or material** also needs an entry in
+- **A new structure, furniture, item, cable or material** also needs an entry in
   `data/web/tiles.json` (an existing picture will do), or tests fail.
 - **Pages** are in `crates/nighthawk-server/page/`, embedded by `pages.rs`
   (list a new file there): plain modules, no build step or CDN. Show text with
@@ -231,7 +233,8 @@ Linux and tests on Linux and macOS, this one also in release mode.
   it with Playwright, at desktop size and as a phone (`devices['iPhone 14']`);
   the server is only stopped by its own process id, never by name.
 - Commands arrive from outside: `World::apply` must never panic, whatever it's
-  sent (`no_command_however_wild_can_stop_the_game` in `session.rs`).
+  sent (`no_command_however_wild_can_stop_the_game` in `session.rs`); nor may
+  `panel()` (`no_panel_however_wild_can_stop_the_game`).
 
 ## Running the TUI headlessly (tmux)
 

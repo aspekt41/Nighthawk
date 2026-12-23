@@ -198,6 +198,8 @@ Never `tmux kill-server`.
 ```sh
 NIGHTHAWK_SAVE_DIR=/tmp/nh-saves cargo run -p nighthawk-server -- --seed 42 --port 8123
 curl -s localhost:8123/api/scene                       # what you can see and do, as JSON
+curl -s localhost:8123/api/panel -H 'Content-Type: application/json' -d '"inventory"'
+curl -s localhost:8123/api/overlay/heat                # or air, or power
 ```
 
 - `--help` lists the options. `/desktop` and `/phone` choose a page and

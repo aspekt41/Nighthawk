@@ -63,9 +63,9 @@ cargo run --release -p nighthawk-server -- --listen "$(tailscale ip -4)"   # for
 With the second, open `http://<this machine's name>:8080` on any of your
 Tailscale devices, this one included. It picks a desktop or phone page; a link
 on each switches. There's no password: whoever can reach the port can play. The
-browser and the terminal share one saved game, but not both at once. So far you
-can look around, move and act on what's beside you; the inventory, crafting and
-building come next ([plan](docs/scoping/07-web-plan.md#steps)).
+browser and the terminal share one saved game, but not both at once. Everything
+but the level editor is there: inventory, crafting, building, the air, heat and
+power overlays, and help (`?`, or Menu on a phone).
 
 New to the game? [New players](docs/new-players.md) walks you from waking up
 to a sealed, lit, powered room with air that lasts.

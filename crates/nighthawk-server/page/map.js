@@ -5,6 +5,53 @@ const PLAIN = "#9aa7b4";
 const SMALLEST = 14;
 const BIGGEST = 72;
 
+let tileSet = null; // /art.json, once a map has it
+const PLURAL = { structure: "structures", furniture: "furniture", item: "items", cable: "cables" };
+
+/** The address of a picture in one colour. */
+function pictureUrl(name, colour) {
+  return "data:image/svg+xml," + encodeURIComponent(tileSet.pictures[name].replaceAll("currentColor", colour));
+}
+
+/** The address of a picture of something in a panel, or null. */
+export function pictureOf({ kind, id, material }) {
+  const entry = tileSet?.tiles[PLURAL[kind]]?.[id];
+  return entry ? pictureUrl(entry.art, entry.colour ?? tileSet.tiles.materials[material] ?? PLAIN) : null;
+}
+
+// --- Overlays: what colour each measurement is ---
+
+/** Coldest first: the first band that's warm enough at the top end wins. */
+const HEAT = [
+  { below: -15, colour: "#3b5bdb", text: "under −15 °C" },
+  { below: 0, colour: "#4dabf7", text: "under 0" },
+  { below: 10, colour: "#99e9f2", text: "under 10" },
+  { below: 30, colour: "#69db7c", text: "10 to 30" },
+  { below: Infinity, colour: "#ff922b", text: "hot" },
+];
+const NOTHING = { colour: "#495057", text: "vacuum" };
+const VENTING = { colour: "#ff5d5d", text: "venting to space" };
+const AIR = [
+  { below: 5, ...NOTHING },
+  { below: 40, colour: "#9c36b5", text: "far too thin" },
+  { below: 85, colour: "#748ffc", text: "thin" },
+  { below: Infinity, colour: "#63e6be", text: "good" },
+];
+const WIRES = {
+  live: { colour: "#51cf66", text: "live" },
+  on_batteries: { colour: "#ffd43b", text: "on batteries" },
+  dead: { colour: "#748ffc", text: "no power", dash: [0.2, 0.12] },
+  broken: { colour: "#ff6b6b", text: "conducts nothing", dash: [0.06, 0.12] },
+};
+const UNPOWERED = { colour: "#f783ac", text: "machine without power" };
+
+/** What each overlay's colours mean, for a legend. */
+export const LEGENDS = {
+  air: [...AIR, VENTING],
+  heat: [NOTHING, ...HEAT],
+  power: [...Object.values(WIRES), UNPOWERED],
+};
+
 export class MapView {
   /**
    * `art` is /art.json; `on.point(tile)` is called as the mouse moves
@@ -13,7 +60,7 @@ export class MapView {
   constructor(canvas, art, on) {
     this.canvas = canvas;
     this.pen = canvas.getContext("2d");
-    this.art = art;
+    this.art = tileSet = art;
     this.on = on;
     this.images = new Map();
     this.size = 34; // CSS pixels per tile
@@ -22,6 +69,8 @@ export class MapView {
     this.game = null;
     this.picked = null;
     this.pointed = null;
+    this.marked = []; // tiles that answer a question, like where to build
+    this.shading = null; // an overlay from the server
     this.fingers = new Map();
     new ResizeObserver(() => this.fit()).observe(canvas);
     this.listen();
@@ -89,8 +138,7 @@ export class MapView {
     if (!image) {
       image = new Image();
       image.onload = () => this.drawSoon();
-      const svg = this.art.pictures[name].replaceAll("currentColor", colour);
-      image.src = "data:image/svg+xml," + encodeURIComponent(svg);
+      image.src = pictureUrl(name, colour);
       this.images.set(key, image);
     }
     return image.complete && image.naturalWidth ? image : null;
@@ -118,8 +166,10 @@ export class MapView {
       const seen = x > -this.size && y > -this.size && x < canvas.clientWidth && y < canvas.clientHeight;
       if (seen) this.drawTile(tile, x, y);
     }
+    if (this.shading) this.drawShading(from);
     this.drawReach(from);
     this.drawPlayer(from);
+    for (const tile of this.marked) this.mark(from, tile);
     this.outline(from, this.pointed, "rgba(255,255,255,.45)", 1);
     this.outline(from, this.picked, "#ffd166", 2);
   }
@@ -152,6 +202,69 @@ export class MapView {
       this.pen.strokeStyle = colour;
       this.pen.strokeRect(x + 4, y + 4, size - 8, size - 8);
     }
+  }
+
+  /** Lays an overlay over the deck: shaded tiles, or the cable runs. */
+  drawShading(from) {
+    const { of, tiles } = this.shading;
+    if (of === "power") return this.drawPower(from, tiles);
+    for (const tile of tiles) {
+      const [band, value] = of === "air" ? airOf(tile) : heatOf(tile);
+      this.shade(from, tile, band.colour, value);
+    }
+  }
+
+  /** One shaded tile, with its number if there's room. */
+  shade(from, { x, y }, colour, value) {
+    const { pen, size } = this;
+    pen.globalAlpha = 0.45;
+    pen.fillStyle = colour;
+    pen.fillRect(from.x + x * size, from.y + y * size, size, size);
+    pen.globalAlpha = 1;
+    if (size < 26 || value == null) return;
+    pen.font = `600 ${Math.round(size * 0.32)}px system-ui, sans-serif`;
+    pen.textAlign = "center";
+    pen.textBaseline = "middle";
+    pen.lineWidth = 3;
+    pen.strokeStyle = "rgba(7,9,13,.85)";
+    pen.fillStyle = "#fff";
+    const at = [`${value}`, from.x + (x + 0.5) * size, from.y + (y + 0.52) * size];
+    pen.strokeText(...at);
+    pen.fillText(...at);
+  }
+
+  drawPower(from, tiles) {
+    const { pen, size } = this;
+    const wired = new Map(tiles.filter((t) => t.cable).map((t) => [`${t.x},${t.y}`, t]));
+    const middle = (t) => [from.x + (t.x + 0.5) * size, from.y + (t.y + 0.5) * size];
+    // Dim the deck, so the runs stand out.
+    pen.fillStyle = "rgba(7,9,13,.5)";
+    pen.fillRect(0, 0, this.canvas.clientWidth, this.canvas.clientHeight);
+    pen.lineWidth = Math.max(2, size * 0.11);
+    for (const tile of wired.values()) {
+      const { colour, dash = [] } = WIRES[tile.cable];
+      const [x, y] = middle(tile);
+      pen.strokeStyle = pen.fillStyle = colour;
+      pen.setLineDash(dash.map((d) => d * size));
+      // Half-way to each neighbour, which draws its own half.
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        if (!wired.has(`${tile.x + dx},${tile.y + dy}`)) continue;
+        pen.beginPath();
+        pen.moveTo(x, y);
+        pen.lineTo(x + (dx * size) / 2, y + (dy * size) / 2);
+        pen.stroke();
+      }
+      pen.setLineDash([]);
+      disc(pen, x, y, size * 0.1);
+    }
+    for (const tile of tiles) if (tile.unpowered) this.outline(from, { ...tile, z: this.game.player.z }, UNPOWERED.colour, 2);
+  }
+
+  /** A tile that answers a question: tap it to choose it. */
+  mark(from, tile) {
+    this.pen.fillStyle = "rgba(111,207,151,.3)";
+    this.pen.fillRect(from.x + tile.x * this.size, from.y + tile.y * this.size, this.size, this.size);
+    this.outline(from, tile, "#6fcf97", 3);
   }
 
   /** A dot on each tile in reach you could do something to now. */
@@ -240,6 +353,16 @@ export class MapView {
     this.pan.y += now.y - last.y;
     this.draw();
   }
+}
+
+/** The band a tile's air is in, and the number to write on it. */
+function airOf({ percent, venting }) {
+  return [venting ? VENTING : AIR.find((band) => percent < band.below), percent];
+}
+
+function heatOf({ celsius }) {
+  if (celsius == null) return [NOTHING, null];
+  return [HEAT.find((band) => celsius < band.below), Math.round(celsius)];
 }
 
 function disc(pen, x, y, r) {

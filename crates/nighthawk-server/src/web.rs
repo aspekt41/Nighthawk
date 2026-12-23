@@ -8,6 +8,8 @@
 //! | `GET /art.json` | The browser's tile set and pictures |
 //! | `GET /api/scene` | The [`Scene`]: what you can see and do |
 //! | `GET /api/look?x=1&y=2&z=0` | A closer [`Look`] at a tile |
+//! | `POST /api/panel` | The [`Panel`] a [`Show`] asks for: your pockets, crafting… |
+//! | `GET /api/overlay/air`, `/heat`, `/power` | That, tile by tile: a [`Shading`] |
 //! | `POST /api/request` | Does a [`Request`], and answers with the scene |
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,8 +20,10 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use nighthawk_api::overlay::{Overlay, Shading};
+use nighthawk_api::panel::{Panel, Show};
 use nighthawk_api::scene::{Look, Scene};
-use nighthawk_api::session::{Request, Session};
+use nighthawk_api::session::{Answer, Request, Session};
 use nighthawk_sim::Pos;
 use tower_http::compression::CompressionLayer;
 
@@ -73,6 +77,8 @@ pub fn routes(shared: Shared) -> Router {
         .route("/art.json", get(art))
         .route("/api/scene", get(scene))
         .route("/api/look", get(look))
+        .route("/api/panel", post(panel))
+        .route("/api/overlay/{of}", get(overlay))
         .route("/api/request", post(request))
         .layer(middleware::from_fn(guarded))
         .layer(CompressionLayer::new())
@@ -117,12 +123,24 @@ async fn scene(State(shared): State<Shared>) -> Result<Json<Scene>, StatusCode> 
     shared.with(|session| session.scene()).await.map(Json)
 }
 
-async fn look(
-    State(shared): State<Shared>,
-    Query(at): Query<Pos>,
-) -> Result<Json<Look>, StatusCode> {
+/// An answer about the game, or "not found" on the title menu.
+type About<T> = Result<Json<Answer<T>>, StatusCode>;
+
+async fn look(State(shared): State<Shared>, Query(at): Query<Pos>) -> About<Look> {
     let look = shared.with(move |session| session.look(at)).await?;
     look.map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+/// A `POST`, though it changes nothing: what to show is JSON, as in the
+/// choice that opens it.
+async fn panel(State(shared): State<Shared>, Json(show): Json<Show>) -> About<Panel> {
+    let panel = shared.with(move |session| session.panel(show)).await?;
+    panel.map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn overlay(State(shared): State<Shared>, Path(of): Path<Overlay>) -> About<Shading> {
+    let shading = shared.with(move |session| session.overlay(of)).await?;
+    shading.map(Json).ok_or(StatusCode::NOT_FOUND)
 }
 
 async fn request(
@@ -194,8 +212,8 @@ mod tests {
         assert_eq!(game["revision"], 1);
 
         // A choice's command goes back just as it came.
-        let wait = &game["screen"]["choices"][0]["command"];
-        let go = json!({ "revision": 1, "act": { "command": wait } });
+        let wait = &game["screen"]["choices"][0]["does"]["commands"];
+        let go = json!({ "revision": 1, "act": { "commands": wait } });
         let after = json_of(ask(&server, "POST", "/api/request", Some(go)).await).await;
         let log = after["screen"]["log"].as_array().unwrap();
         assert!(log.contains(&json!("You wait.")));
@@ -206,6 +224,32 @@ mod tests {
         let path = format!("/api/look?x={}&y={}&z={}", at["x"], at["y"], at["z"]);
         let look = json_of(ask(&server, "GET", &path, None).await).await;
         assert_eq!(look["way"], "here");
+    }
+
+    #[tokio::test]
+    async fn panels_and_overlays_are_answered_while_playing() {
+        let server = server();
+        let around = json!({ "around": { "into": null } });
+        for path in ["/api/overlay/air", "/api/overlay/smell"] {
+            let answer = ask(&server, "GET", path, None).await;
+            assert!(answer.status().is_client_error(), "{path}");
+        }
+        let early = ask(&server, "POST", "/api/panel", Some(around.clone())).await;
+        assert_eq!(early.status(), StatusCode::NOT_FOUND);
+
+        let new = json!({ "revision": 0, "act": { "new_game": { "replace": false } } });
+        ask(&server, "POST", "/api/request", Some(new)).await;
+        for (show, title) in [(json!("inventory"), "Inventory"), (around, "Move things")] {
+            let panel = json_of(ask(&server, "POST", "/api/panel", Some(show)).await).await;
+            assert_eq!(panel["title"], title);
+            assert_eq!(panel["revision"], 1);
+        }
+        for of in ["air", "heat", "power"] {
+            let path = format!("/api/overlay/{of}");
+            let shading = json_of(ask(&server, "GET", &path, None).await).await;
+            assert_eq!(shading["of"], of);
+            assert!(shading["tiles"].is_array());
+        }
     }
 
     #[tokio::test]

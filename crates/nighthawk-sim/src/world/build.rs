@@ -75,7 +75,7 @@ impl World {
     }
 
     /// The same, building it from `picks`.
-    fn build_blocked_at_picked(
+    pub fn build_blocked_at_picked(
         &self,
         construction: u16,
         at: Pos,

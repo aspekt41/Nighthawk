@@ -10,14 +10,15 @@
 //! them. A Rust front-end can use them as they are.
 
 use nighthawk_sim::{
-    BREATH_FULL, Command, HOUR_AWAKE, MOST_UNEASE, Mix, Pos, PowerGrid, Vertical, WAIT_SECONDS,
-    WARMTH_FULL, World, options_at,
+    BREATH_FULL, Command, HOUR_AWAKE, MOST_UNEASE, Material, Mix, Pos, PowerGrid, Vertical,
+    WAIT_SECONDS, WARMTH_FULL, World, options_at,
 };
 use serde::Serialize;
 
 use crate::describe::{
     self, capitalised, celsius, duration, kilopascals, percent, side_letter, tile_name,
 };
+use crate::panel::Show;
 use crate::text;
 
 /// What to show right now, whichever screen the game is on.
@@ -152,6 +153,8 @@ pub struct Look {
     pub material: Option<String>,
     pub visible: bool,
     pub readings: Vec<Reading>,
+    /// What its material is like: how heavy, how hard, what cuts it.
+    pub made_of: Vec<Reading>,
     /// A few sentences: what lies there, what it is, how it's doing.
     pub about: String,
     pub choices: Vec<Choice>,
@@ -175,12 +178,24 @@ pub struct Choice {
     pub note: Option<String>,
     /// Why it can't be done now. Without one, it can.
     pub blocked: Option<String>,
-    pub command: Command,
+    pub does: Does,
+}
+
+/// What choosing something does. In JSON, `{ "commands": ["wait"] }` or
+/// `{ "opens": "crafting" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Does {
+    /// Send these, together (`Act::Commands`). Usually it's one; moving a
+    /// whole stack is one for each thing in it.
+    Commands(Vec<Command>),
+    /// Show this panel, which asks something more first.
+    Opens(Show),
 }
 
 impl Choice {
     /// Something that can always be done.
-    fn free(label: impl Into<String>, takes: Option<u64>, command: Command) -> Choice {
+    pub(crate) fn free(label: impl Into<String>, takes: Option<u64>, command: Command) -> Choice {
         let short = |s: u64| duration(u32::try_from(s).unwrap_or(u32::MAX));
         Choice {
             action: None,
@@ -189,7 +204,15 @@ impl Choice {
             takes: takes.map(short),
             note: None,
             blocked: None,
-            command,
+            does: Does::Commands(vec![command]),
+        }
+    }
+
+    /// Something that leads to another panel.
+    pub(crate) fn opens(label: impl Into<String>, show: Show) -> Choice {
+        Choice {
+            does: Does::Opens(show),
+            ..Choice::free(label, None, Command::Wait)
         }
     }
 }
@@ -257,7 +280,7 @@ fn seen(world: &World, grid: &PowerGrid, at: Pos) -> Option<Seen> {
 }
 
 /// Your needs, and your suit's air while you wear a sealed one.
-fn meters(world: &World) -> Vec<Meter> {
+pub(crate) fn meters(world: &World) -> Vec<Meter> {
     let share = |value: u64, full: u64| value.min(full) * 100 / full.max(1);
     let meter = |id, label, percent| Meter {
         id,
@@ -311,9 +334,10 @@ fn air_readings(world: &World, at: Pos) -> Vec<Reading> {
     let mix = map.air(at).unwrap_or(Mix::VACUUM);
     let mut readings = vec![pressure(mix, map.survey().is_venting(at))];
     // Under 50 Pa is as good as nothing: a mix of so little reads oddly.
-    if let Some([o2, _, co2]) = mix.per_mille().filter(|_| mix.total() >= 50) {
+    if let Some([o2, n2, co2]) = mix.per_mille().filter(|_| mix.total() >= 50) {
         readings.push(Reading::new("O₂", percent(o2)));
         readings.push(Reading::new("CO₂", percent(co2)));
+        readings.push(Reading::new("N₂", percent(n2)));
     }
     readings.extend(temperature(map.temperature(at)));
     readings
@@ -392,6 +416,7 @@ pub fn look(world: &World, at: Pos) -> Look {
         material: None,
         visible,
         readings: Vec::new(),
+        made_of: Vec::new(),
         about: String::new(),
         choices: Vec::new(),
     };
@@ -406,14 +431,37 @@ pub fn look(world: &World, at: Pos) -> Look {
         };
     }
     let tile = world.map().get(at).unwrap_or_default();
+    let material = describe::material_here(world, at);
     Look {
         name: tile_name(world, at, tile),
-        material: describe::material_here(world, at).map(|m| m.name.clone()),
+        material: material.map(|m| m.name.clone()),
+        made_of: material.map_or_else(Vec::new, |m| material_facts(world, m)),
         readings: air_readings(world, at),
         about: describe::seen_description(world, at).trim().to_string(),
         choices: tile_choices(world, at),
         ..blank
     }
+}
+
+/// What a material is like, and what works it: "Cut by: LASER 2".
+fn material_facts(world: &World, m: &Material) -> Vec<Reading> {
+    let mut facts = vec![
+        Reading::new("Density", format!("{} kg/m³", m.density)),
+        Reading::new("Melts at", describe::melts(m.melting_point)),
+        Reading::new("Hardness", format!("{} HV", m.hardness)),
+        Reading::new("Heat capacity", format!("{} J/kg·K", m.specific_heat)),
+        Reading::new(
+            "Conducts heat",
+            format!("{} W/m·K", describe::watts(m.thermal_conductivity)),
+        ),
+    ];
+    let actions = world.content().actions().iter();
+    let by_material = actions.filter(|a| a.tool_from_material);
+    facts.extend(by_material.map(|action| {
+        let label = format!("{} by", action.name);
+        Reading::new(label, describe::worked_by(m, &action.id))
+    }));
+    facts
 }
 
 /// The name of what you remember at `at`: the furniture, or the structure.
@@ -448,10 +496,10 @@ fn tile_choices(world: &World, at: Pos) -> Vec<Choice> {
                 blocked: option
                     .blocked
                     .map(|b| text::blocked_reason(b, option.action, Some(world))),
-                command: Command::Interact {
+                does: Does::Commands(vec![Command::Interact {
                     at,
                     action: option.action,
-                },
+                }]),
             }
         })
         .collect()
@@ -490,6 +538,14 @@ mod tests {
         );
         let content = load_content(&crate::content::data_dir().unwrap()).unwrap();
         World::new(parse_map(&json, &content).unwrap(), 1)
+    }
+
+    /// The one command `choice` sends.
+    fn command(choice: &Choice) -> Command {
+        match &choice.does {
+            Does::Commands(commands) => commands[0],
+            Does::Opens(show) => panic!("opens {show:?}"),
+        }
     }
 
     fn room() -> World {
@@ -571,7 +627,7 @@ mod tests {
             .find(|c| c.action.as_deref() == Some("open"))
             .unwrap();
         assert_eq!((open.blocked.as_ref(), open.label.as_str()), (None, "Open"));
-        world.apply(open.command);
+        world.apply(command(open));
         assert_eq!(
             world.structure_at(Pos::new(4, 2, 0)).unwrap().id,
             "door_open"
@@ -617,6 +673,7 @@ mod tests {
             ("Air", false),
             ("O₂", false),
             ("CO₂", false),
+            ("N₂", false),
             ("Temperature", false),
         ]);
         assert_eq!(labels(&sealed, Pos::new(1, 1, 0)), air);
@@ -674,14 +731,14 @@ mod tests {
             "decks": [ { "rows": ["@"] }, { "rows": ["v"] } ] }"##;
         let mut world = World::new(parse_map(decks, &content).unwrap(), 1);
         assert_eq!(labels(&world), ["Climb up", "Wait", "Sleep"]);
-        world.apply(own_choices(&world)[0].command);
+        world.apply(command(&own_choices(&world)[0]));
         assert_eq!(labels(&world), ["Climb down", "Wait", "Sleep"]);
     }
 
     #[test]
     fn sleep_says_why_it_would_not_come() {
         let sleep = own_choices(&room()).pop().unwrap();
-        assert_eq!(sleep.command, Command::Sleep);
+        assert_eq!(command(&sleep), Command::Sleep);
         assert_eq!(
             sleep.blocked.as_deref(),
             Some("You're not tired enough to sleep.")

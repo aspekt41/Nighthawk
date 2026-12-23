@@ -20,6 +20,9 @@ struct TileSet {
     structures: BTreeMap<String, Tile>,
     furniture: BTreeMap<String, Tile>,
     items: BTreeMap<String, Tile>,
+    /// For the list of what you can build; on the map, the power overlay
+    /// draws its own lines.
+    cables: BTreeMap<String, Tile>,
     /// The colour of each material, for whatever has none of its own.
     materials: BTreeMap<String, String>,
 }
@@ -52,7 +55,8 @@ pub fn load(data: &Path, things: &Content) -> Result<String, String> {
     check(&tiles, things).map_err(|e| format!("data/web/tiles.json: {e}"))?;
     let all = tiles.structures.values().chain(tiles.furniture.values());
     let mut pictures = BTreeMap::new();
-    for tile in all.chain(tiles.items.values()) {
+    let all = all.chain(tiles.items.values());
+    for tile in all.chain(tiles.cables.values()) {
         let path = web.join("art").join(format!("{}.svg", tile.art));
         let picture = content::read(&path).map_err(|e| e.to_string())?;
         pictures.insert(tile.art.clone(), picture);
@@ -68,6 +72,8 @@ fn check(tiles: &TileSet, things: &Content) -> Result<(), String> {
     same("furniture", tiles.furniture.keys(), &furniture)?;
     let items: Vec<_> = things.item_types().iter().map(|i| &i.id).collect();
     same("item", tiles.items.keys(), &items)?;
+    let cables: Vec<_> = things.cables().iter().map(|c| &c.id).collect();
+    same("cable", tiles.cables.keys(), &cables)?;
     let materials: Vec<_> = things.materials().iter().map(|m| &m.id).collect();
     same("material", tiles.materials.keys(), &materials)
 }

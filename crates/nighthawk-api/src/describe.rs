@@ -5,8 +5,8 @@
 //! words are laid out or coloured: that's each front-end's own business.
 
 use nighthawk_sim::{
-    CableState, CableType, Dir, Item, ItemAt, ItemPath, ItemRef, Levels, Material, Pos, Tile, Use,
-    Wear, World, mk_to_tenths_celsius,
+    CableState, CableType, Dir, Item, ItemAt, ItemPath, ItemRef, Levels, Material, PocketType, Pos,
+    Tile, Use, Wear, World, mk_to_tenths_celsius,
 };
 
 use crate::text::{self, a_or_an};
@@ -514,6 +514,20 @@ pub fn slot_of(world: &World, item: &Item) -> String {
     let kind = world.item_types().get(usize::from(item.kind));
     kind.and_then(|k| k.wear.as_ref())
         .map_or_else(String::new, |w| w.slot.clone())
+}
+
+/// How full a pocket is, by volume and weight: "0.3/2.0 L  0.4/5.0 kg".
+pub fn pocket_fill(world: &World, pocket: &PocketType, held: &[Item]) -> String {
+    let ctx = world.item_context();
+    let volume: u64 = held.iter().map(|i| ctx.volume_ml(i)).sum();
+    let mass: u64 = held.iter().map(|i| ctx.mass_g(i)).sum();
+    format!(
+        "{}/{} L  {}/{}",
+        litres(volume),
+        litres(u64::from(pocket.volume_ml)),
+        kilograms(mass).trim_end_matches(" kg"),
+        kilograms(u64::from(pocket.max_mass_g)),
+    )
 }
 
 /// Every pocket you could move the item at `from` to: all your pockets but

@@ -47,3 +47,35 @@ kbd { font: 600 .8em ui-monospace, monospace; background: var(--accent); color: 
 #curtain .box { background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; padding: 1.6rem; width: min(26rem, 100%); display: grid; gap: .8rem; }
 .logo { letter-spacing: .2em; text-transform: uppercase; color: var(--accent); }
 #notice { position: absolute; top: .8rem; left: 50%; transform: translateX(-50%); background: #2a3444; border: 1px solid var(--edge); border-radius: 99px; padding: .3em 1em; z-index: 5; }
+
+/* Panels: sections of entries, each with its picture, name and buttons. */
+.on { color: var(--accent); border-color: var(--accent); }
+button.small { padding: .2em .6em; font-size: .87rem; white-space: nowrap; }
+button.small:disabled { cursor: default; background: none; border-style: dashed; color: var(--dim); }
+.part { display: grid; gap: .35rem; align-content: start; }
+.part > h3 { margin-top: .4rem; padding-bottom: .2rem; border-bottom: 1px solid var(--edge); align-items: center; flex-wrap: wrap; }
+.part > h3 small { font-weight: 400; }
+.part > p { font-size: .93rem; }
+.acts { display: flex; gap: .35rem; flex-wrap: wrap; margin-left: auto; }
+.entry { display: flex; gap: .5rem; align-items: flex-start; }
+.entry > details { flex: 1; min-width: 0; }
+.entry > .acts { padding-top: .25rem; flex-wrap: nowrap; }
+.entry summary { display: flex; gap: .55rem; align-items: center; color: var(--text); padding: .15em 0; list-style: none; }
+.entry summary::-webkit-details-marker { display: none; }
+.entry summary:hover b { color: var(--accent); }
+.entry.off .what b, .entry.off .picture { opacity: .65; }
+.what { min-width: 0; overflow-wrap: anywhere; }
+.what b { font-weight: 600; }
+.what small { display: block; color: var(--dim); }
+.what small.why { color: #e39a94; }
+.picture { flex: none; width: 2rem; height: 2rem; border-radius: 6px; background: #0b0f15; }
+.picture img { display: block; width: 100%; height: 100%; }
+.more { display: grid; gap: .3rem; padding: .3rem 0 .6rem 2.55rem; font-size: .93rem; }
+.more .acts { margin: 0 0 .2rem; }
+.more .choice { width: auto; flex: 1 1 45%; }
+#legend { position: absolute; z-index: 1; display: flex; flex-wrap: wrap; gap: .2rem .8rem; padding: .35rem .7rem; background: rgba(11, 15, 21, .85); border: 1px solid var(--edge); border-radius: 8px; font-size: .82rem; }
+.swatch i { display: inline-block; width: .8em; height: .8em; border-radius: 2px; margin-right: .35em; vertical-align: -.05em; }
+dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: .3rem .8rem; font-size: .93rem; }
+dt { text-align: right; }
+dd { margin: 0; }
+dt kbd { margin: 0; }

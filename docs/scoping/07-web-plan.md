@@ -23,6 +23,7 @@ The bigger aim is **being able to tell what's going on and what you can do**: po
 - **The terminal needs no server.** It uses the API inside its own program. An option to join a running game (`--connect`) can come later.
 - **It says what things are, never how they look** (D94 taken further): content ids, names, descriptions and readings. No glyphs, colours, keys or layout.
 - **Every choice comes with the command that does it,** or the reason you can't. A front-end sends the command back unread, and decides no rules.
+- **A panel is a list of choices too** (D100). Your pockets, crafting, building and the rest are all one shape: headed sections of entries, each with its choices. A choice either sends commands or opens the next question, so front-ends draw one kind of thing and the order of questions is decided once.
 - **It holds only what your character can see or remembers,** so no front-end can give anything away.
 - **It carries a number that goes up with every change.** A command sent from an out-of-date screen is refused and answered with the present state, so two devices can share a game without surprises.
 
@@ -54,8 +55,8 @@ Each ends playable, passes `scripts/check.sh` and changes no rules.
 |---|---|
 | **W1: Shared crate** ✅ | Words, saves, data loading in `nighthawk-api`; every terminal screen identical (D98) |
 | **W2: API, server, pages** ✅ | Look around, move, act on tiles, saving, both pages (D99). **Playtest here** |
-| **W3: Your things** | Inventory, wearing, moving items, crafting, building, from the same list-of-choices shape |
-| **W4: The rest** | Air, heat and power overlays, character, help |
+| **W3: Your things** ✅ | Inventory, wearing, moving items, crafting, building, from the same list-of-choices shape (D100) |
+| **W4: The rest** ✅ | Air, heat and power overlays, character, help (D100). The browser can now do all the terminal can, but the level editor |
 | **W5: The terminal on the API** | `nighthawk-tui` stops asking the world directly (about 225 places), a panel at a time, screens identical |
 | **W6: Art** | Better pictures; state shown on the tile (powered, broken, venting) |
 

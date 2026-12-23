@@ -9,6 +9,7 @@
 //! The screen decides nothing about the rules: it sends `Command::Take`
 //! and `Command::Store`, and the world says what happened.
 
+use nighthawk_api::hauling::{destination, last_first, place_name, pockets, stack_name};
 use nighthawk_sim::{Command, Item, ItemAt, ItemPath, Nearby, Place, World};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -16,7 +17,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use crate::describe::{self, stacks, way_to};
+use crate::describe::{self, stacks};
 use crate::text;
 
 /// Which side of the screen has the keys.
@@ -70,28 +71,6 @@ pub fn on_you_rows(world: &World) -> Vec<Vec<ItemPath>> {
         .collect()
 }
 
-/// Each of your pockets, as its worn item's number and the pocket's,
-/// with the stacks in it.
-type Pocket = ((usize, usize), Vec<Vec<ItemPath>>);
-
-fn pockets(world: &World) -> Vec<Pocket> {
-    let mut found = Vec::new();
-    for (worn, wearing) in world.worn().iter().enumerate() {
-        for (pocket, held) in wearing.pockets.iter().enumerate() {
-            let items: Vec<_> = (0..held.len())
-                .map(|index| ItemPath {
-                    worn,
-                    pocket,
-                    index,
-                })
-                .zip(held)
-                .collect();
-            found.push(((worn, pocket), stacks(&items)));
-        }
-    }
-    found
-}
-
 /// The commands that move the highlighted line to the other side: every
 /// item of its stack with `all`, or else one. They're the last of the
 /// stack first, so taking one out never moves the place of the others.
@@ -113,12 +92,6 @@ pub fn moves(world: &World, view: HaulView, all: bool) -> Vec<Command> {
     }
 }
 
-/// The last item of `stack`, or all of it from the last, with `all`.
-fn last_first<T: Copy>(stack: &[T], all: bool) -> impl Iterator<Item = T> + '_ {
-    let take = if all { stack.len() } else { 1 };
-    stack.iter().rev().take(take).copied()
-}
-
 /// Where things from your pockets go: the place of line `row` on the
 /// left, or your own floor.
 fn target(world: &World, around: &[AroundRow], row: usize) -> Place {
@@ -134,24 +107,6 @@ pub fn clamped(world: &World, view: HaulView) -> HaulView {
         around: view.around.min(last(around_rows(world).len())),
         on_you: view.on_you.min(last(on_you_rows(world).len())),
         ..view
-    }
-}
-
-/// A place's heading: "Here", "North", or a container and its way,
-/// "Locker, west".
-fn place_name(world: &World, place: Place) -> String {
-    match place {
-        Place::Furniture(p) => {
-            let kind = world.furniture_kind_at(p);
-            let name = kind.map_or("container", |k| k.name.as_str());
-            match way_to(world, p) {
-                "here" => format!("{} here", describe::capitalised(name)),
-                way => format!("{}, {way}", describe::capitalised(name)),
-            }
-        }
-        Place::Floor(p) => describe::capitalised(way_to(world, p)),
-        // `World::nearby` lists only floors and containers.
-        Place::Pocket { .. } => String::new(),
     }
 }
 
@@ -197,15 +152,6 @@ fn highlight(on: bool, active: bool) -> Style {
     }
 }
 
-/// A stack's line: "  scrap (steel)", or "  3× scrap (steel)".
-fn stack_line(world: &World, item: &Item, count: usize) -> String {
-    let name = text::item_name(world, item.id());
-    match count {
-        1 => format!("  {name}"),
-        n => format!("  {n}× {name}"),
-    }
-}
-
 /// The left side's lines, and which one is highlighted.
 fn around_lines(world: &World, selected: usize, active: bool) -> (Vec<Line<'static>>, usize) {
     let dim = Style::new().fg(Color::DarkGray);
@@ -225,7 +171,7 @@ fn around_lines(world: &World, selected: usize, active: bool) -> (Vec<Line<'stat
         for stack in stacks(&place.items) {
             at = if row == selected { lines.len() } else { at };
             let item = first_item(place, stack[0]);
-            let text = stack_line(world, item, stack.len());
+            let text = format!("  {}", stack_name(world, item, stack.len()));
             lines.push(Line::styled(text, highlight(row == selected, active)));
             row += 1;
         }
@@ -252,7 +198,7 @@ fn on_you_lines(world: &World, selected: usize, active: bool) -> (Vec<Line<'stat
         for stack in stacks {
             at = if row == selected { lines.len() } else { at };
             let held = &world.worn()[worn].pockets[pocket][stack[0].index];
-            let text = stack_line(world, held, stack.len());
+            let text = format!("  {}", stack_name(world, held, stack.len()));
             lines.push(Line::styled(text, highlight(row == selected, active)));
             row += 1;
         }
@@ -275,18 +221,10 @@ fn keys_line(world: &World, view: HaulView) -> String {
     format!("Enter one  , all  → {to}  Tab side  Esc")
 }
 
-/// Where things put in `place` go, in words: "the floor here", "the
-/// floor north", "the locker, west".
-fn destination(world: &World, place: Place) -> String {
-    match place {
-        Place::Floor(p) => format!("the floor {}", way_to(world, p)),
-        _ => format!("the {}", place_name(world, place).to_lowercase()),
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::describe::way_to;
     use nighthawk_sim::{Dir, Pos, parse_map};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;

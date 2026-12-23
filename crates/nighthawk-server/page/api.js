@@ -38,7 +38,7 @@ async function exchange(path, options) {
   tell("busy", true);
   try {
     scene = await ask(path, options);
-    tell("trouble", null);
+    tell("trouble", scene.stale ? "Things had changed, so nothing was done." : null);
     tell("scene", scene);
   } catch {
     // The request may or may not have been carried out, so it's never
@@ -55,20 +55,32 @@ export function refresh() {
   return exchange("/api/scene");
 }
 
-/** Asks for something: a command, a new game, and so on. */
-export function request(act) {
+const json = (body) => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+/**
+ * Asks for something: commands, a new game, and so on. `revision` is that
+ * of the answer it was chosen from, so the server can refuse a choice
+ * made from something out of date.
+ */
+export function request(act, revision = scene?.revision) {
   if (!scene) return refresh();
-  return exchange("/api/request", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ revision: scene.revision, act }),
-  });
+  return exchange("/api/request", json({ revision, act }));
 }
 
-export const command = (command) => request({ command });
+export const commands = (commands, revision) => request({ commands }, revision);
 
 /** Steps one tile: "north", "south_east" and so on. */
-export const move = (way) => command({ move: way });
+export const move = (way) => commands([{ move: way }]);
+
+/** A panel, by the name (or question) a choice opens; null if it can't be had. */
+export const panel = (show) => ask("/api/panel", json(show)).catch(() => null);
+
+/** The deck's "air", "heat" or "power", tile by tile; null if it can't be had. */
+export const overlay = (of) => ask(`/api/overlay/${of}`).catch(() => null);
 
 let looking = null;
 

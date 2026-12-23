@@ -1815,10 +1815,20 @@ impl World {
             .ok_or(Blocked::NotPossible)
     }
 
-    /// Loads the fullest carried cell (or canister) that `gear` takes into
-    /// it, if it's fuller than the one there; the old one goes into a
-    /// pocket, or falls at your feet. Returns the events and the time.
-    fn reload(&mut self, mut gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
+    /// Why doing `act` to `gear` would be refused, if it would: it has no
+    /// slot or switch (`NotPossible`), you carry no fuller cell, there's
+    /// no cell in it, or it's flat. Front-ends ask before offering it.
+    pub fn power_blocked(&self, gear: Gear, act: PowerAct) -> Option<Blocked> {
+        match act {
+            PowerAct::Reload => self.fuller_cell(gear).err(),
+            PowerAct::Unload => self.has_cell(gear).err(),
+            PowerAct::Switch => self.can_switch(gear).err(),
+        }
+    }
+
+    /// The fullest carried cell (or canister) that `gear` takes, if it's
+    /// fuller than the one in it.
+    fn fuller_cell(&self, gear: Gear) -> Result<ItemPath, Blocked> {
         let (item, kind) = self.powered_at(gear)?;
         let types = self.content.item_types();
         let now = item.cell.as_ref().map(|c| c.fill(types));
@@ -1832,7 +1842,37 @@ impl World {
             .max_by_key(|(_, c)| c.fill(types))
             .filter(|(_, c)| now.is_none_or(|was| c.fill(types) > was))
             .map(|(cell_path, _)| cell_path);
-        let cell_path = fullest.ok_or(Blocked::NoFullerCell)?;
+        fullest.ok_or(Blocked::NoFullerCell)
+    }
+
+    /// Checks `gear` has a cell (or canister) in it.
+    fn has_cell(&self, gear: Gear) -> Result<(), Blocked> {
+        let (item, _) = self.powered_at(gear)?;
+        item.cell.as_ref().map(|_| ()).ok_or(Blocked::NoCell)
+    }
+
+    /// Checks `gear` is a light that can be switched: off, or on if its
+    /// cell has charge.
+    fn can_switch(&self, gear: Gear) -> Result<(), Blocked> {
+        let types = self.content.item_types();
+        let item = self.gear(gear).ok_or(Blocked::NotPossible)?;
+        if !power::is_switchable(item, types) {
+            return Err(Blocked::NotPossible);
+        }
+        if !item.on {
+            let (charge, _) = power::charge(item, types).ok_or(Blocked::NoCell)?;
+            if charge == 0 {
+                return Err(Blocked::Flat);
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads the fullest carried cell (or canister) that `gear` takes into
+    /// it, if it's fuller than the one there; the old one goes into a
+    /// pocket, or falls at your feet. Returns the events and the time.
+    fn reload(&mut self, mut gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
+        let cell_path = self.fuller_cell(gear)?;
         let cell = item::take(&mut self.worn, cell_path).ok_or(Blocked::NotPossible)?;
         // Taking the cell out of the same pocket, before the item, moves
         // the item up one.
@@ -1862,7 +1902,7 @@ impl World {
     /// Takes the cell (or canister) out of `gear` into a pocket, or at
     /// your feet if there's no room, switching it off.
     fn unload(&mut self, gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
-        self.powered_at(gear)?;
+        self.has_cell(gear)?;
         let item = self.gear_mut(gear).ok_or(Blocked::NotPossible)?;
         let cell = item.cell.take().ok_or(Blocked::NoCell)?;
         item.on = false;
@@ -1873,21 +1913,8 @@ impl World {
 
     /// Switches the light `gear` off, or on if its cell has charge.
     fn switch(&mut self, gear: Gear) -> Result<(Vec<Event>, u64), Blocked> {
-        let types = self.content.item_types();
-        let item = match gear {
-            Gear::Worn(i) => self.worn.get_mut(i),
-            Gear::Carried(path) => item::get_mut(&mut self.worn, path),
-        };
-        let item = item.ok_or(Blocked::NotPossible)?;
-        if !power::is_switchable(item, types) {
-            return Err(Blocked::NotPossible);
-        }
-        if !item.on {
-            let (charge, _) = power::charge(item, types).ok_or(Blocked::NoCell)?;
-            if charge == 0 {
-                return Err(Blocked::Flat);
-            }
-        }
+        self.can_switch(gear)?;
+        let item = self.gear_mut(gear).ok_or(Blocked::NotPossible)?;
         item.on = !item.on;
         let events = vec![Event::Switched {
             item: item.id(),
@@ -5314,11 +5341,16 @@ mod tests {
     }
 
     fn power(world: &mut World, index: usize, act: PowerAct) -> Vec<Event> {
-        let item = pocket_path(index);
-        without_ambient(world.apply(Command::Power {
-            item: Gear::Carried(item),
-            act,
-        }))
+        let item = Gear::Carried(pocket_path(index));
+        // Asking first always says what trying then does.
+        let blocked = world.power_blocked(item, act);
+        let events = without_ambient(world.apply(Command::Power { item, act }));
+        let refused = events.iter().find_map(|e| match e {
+            Event::CannotPower(why) => Some(*why),
+            _ => None,
+        });
+        assert_eq!(blocked, refused);
+        events
     }
 
     #[test]

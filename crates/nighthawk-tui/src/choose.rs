@@ -6,20 +6,15 @@
 //! from what you chose. With only one way to fill every row, it doesn't
 //! ask.
 
-use nighthawk_sim::{ItemRef, PICK_ROWS, Picks, Use, World};
+use nighthawk_api::making::{self, Question};
+use nighthawk_sim::{ItemRef, Picks, World};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
-use crate::{describe, text};
+pub use nighthawk_api::making::Making;
 
-/// What the question is about: craft number `.0`, or construction
-/// number `.0`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Making {
-    Craft(u16),
-    Build(u16),
-}
+use crate::text;
 
 /// Where the question is: what it's about, which of its rows is being
 /// asked about, what's been chosen so far, and which answer is
@@ -32,6 +27,17 @@ pub struct Choosing {
     pub selected: usize,
 }
 
+impl Choosing {
+    /// The same question without the highlight, as the API asks it.
+    fn question(self) -> Question {
+        Question {
+            making: self.making,
+            row: self.row,
+            picks: self.picks,
+        }
+    }
+}
+
 /// What happens after an answer: ask about the next row, or go ahead
 /// with everything chosen (rows with no choice are `None`, the world's
 /// pick).
@@ -41,59 +47,40 @@ pub enum Next {
     Done(Making, Picks),
 }
 
-/// What could fill each row of what `making` uses, from the world.
-fn choices(world: &World, making: Making) -> Vec<Vec<(ItemRef, u32)>> {
-    match making {
-        Making::Craft(craft) => world.craft_choices(craft),
-        Making::Build(construction) => world.build_choices(construction),
-    }
-}
-
-/// The first row from `from` on that has a choice to make, if any: two
-/// or more things at hand could fill it.
-fn next_row(world: &World, making: Making, from: usize) -> Option<usize> {
-    let choices = choices(world, making);
-    (from..choices.len().min(PICK_ROWS)).find(|&row| choices[row].len() >= 2)
-}
-
-/// Asks about the first row from `from` with a choice, or, with none
-/// left, goes ahead with `picks`.
-fn ask_from(world: &World, making: Making, from: usize, picks: Picks) -> Next {
-    match next_row(world, making, from) {
-        Some(row) => Next::Ask(Choosing {
-            making,
-            row,
-            picks,
-            selected: 0,
-        }),
-        None => Next::Done(making, picks),
+/// `From` lets `.into()` turn the API's next question into this screen's,
+/// with the first answer highlighted.
+impl From<making::Next> for Next {
+    fn from(next: making::Next) -> Next {
+        match next {
+            making::Next::Ask(Question { making, row, picks }) => Next::Ask(Choosing {
+                making,
+                row,
+                picks,
+                selected: 0,
+            }),
+            making::Next::Done(making, picks) => Next::Done(making, picks),
+        }
     }
 }
 
 /// What choosing `making` does: ask about its first row with a choice,
 /// or, with none, go ahead as it is.
 pub fn start(world: &World, making: Making) -> Next {
-    ask_from(world, making, 0, [None; PICK_ROWS])
+    making::start(world, making).into()
 }
 
 /// The answers to the question, as the items they'd use and how many of
 /// each are at hand.
 pub fn options(world: &World, choosing: Choosing) -> Vec<(ItemRef, u32)> {
-    let mut choices = choices(world, choosing.making);
-    if choosing.row < choices.len() {
-        choices.swap_remove(choosing.row)
-    } else {
-        Vec::new()
-    }
+    making::options(world, choosing.question())
 }
 
 /// Answers with the highlighted option: then the next question, or go
 /// ahead with everything chosen.
 pub fn answer(world: &World, choosing: Choosing) -> Next {
-    let mut picks = choosing.picks;
     let options = options(world, choosing);
-    picks[choosing.row] = options.get(choosing.selected).map(|&(item, _)| item);
-    ask_from(world, choosing.making, choosing.row + 1, picks)
+    let item = options.get(choosing.selected).map(|&(item, _)| item);
+    making::answer(world, choosing.question(), item).into()
 }
 
 /// The question in the crafting or build screen's place: what it's for,
@@ -106,34 +93,10 @@ pub fn panel(world: &World, choosing: Choosing) -> Paragraph<'static> {
     Paragraph::new(lines(world, choosing)).block(Block::bordered().title(title))
 }
 
-/// What the question is about, as words, and what it uses.
-fn about(world: &World, making: Making) -> (String, &[Use]) {
-    let content = world.content();
-    match making {
-        Making::Craft(n) => {
-            let craft = &content.crafts()[usize::from(n)];
-            let name = describe::item_name(world, &craft.makes);
-            (format!("Make {name}"), &craft.uses)
-        }
-        Making::Build(n) => {
-            let c = &content.constructions()[usize::from(n)];
-            let name = text::construction_name(world, n);
-            (format!("Build the {name}"), &c.uses)
-        }
-    }
-}
-
 fn lines(world: &World, choosing: Choosing) -> Vec<Line<'static>> {
     let dim = Style::new().fg(Color::DarkGray);
-    let (doing, uses) = about(world, choosing.making);
-    let used = &uses[choosing.row];
-    let mut lines = vec![
-        Line::raw(format!(
-            "{doing} from which {}?",
-            describe::use_text(world, used)
-        )),
-        Line::raw(""),
-    ];
+    let asks = making::asks(world, choosing.question()).unwrap_or_default();
+    let mut lines = vec![Line::raw(asks), Line::raw("")];
     for (n, (item, count)) in options(world, choosing).into_iter().enumerate() {
         let style = if n == choosing.selected {
             Style::new().add_modifier(Modifier::REVERSED)
@@ -153,6 +116,7 @@ fn lines(world: &World, choosing: Choosing) -> Vec<Line<'static>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use nighthawk_sim::PICK_ROWS;
     use nighthawk_sim::{Command, parse_map};
 
     /// A lit room on the real content: you in a jumpsuit, carrying two

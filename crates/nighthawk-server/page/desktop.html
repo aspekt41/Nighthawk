@@ -14,13 +14,18 @@
   <strong id="deck">Nighthawk</strong>
   <span id="clock" class="dim"></span>
   <span class="grow"></span>
-  <span class="dim">Move: arrows, numpad or hjkl yubn · Wait: . · Click a tile to act on it</span>
   <button type="button" id="leave">Save and menu</button>
   <a href="/phone">Phone view</a>
 </header>
+<nav id="tools" aria-label="Panels and overlays"></nav>
 <main>
   <canvas id="map" aria-label="Map of the deck"></canvas>
   <div id="notice" role="status" hidden></div>
+  <div id="legend" aria-label="What the colours mean" hidden></div>
+  <section id="drawer" aria-label="Panel" hidden>
+    <button type="button" id="close" aria-label="Close">✕</button>
+    <div id="panel"></div>
+  </section>
   <section id="log" aria-live="polite" aria-label="Messages"></section>
 </main>
 <aside>

@@ -136,6 +136,12 @@
     "welding_torch": { "art": "torch" },
     "work_lamp": { "art": "lamp" }
   },
+  "cables": {
+    "cable": { "art": "cord", "colour": "#e6c35c" },
+    "burnt_cable": { "art": "cord", "colour": "#e0605a" },
+    "switch_on": { "art": "junction", "colour": "#6fcf97" },
+    "switch_off": { "art": "junction", "colour": "#93a1b1" }
+  },
   "materials": {
     "cotton_fabric": "#d9b56a",
     "polyester": "#6f94d6",

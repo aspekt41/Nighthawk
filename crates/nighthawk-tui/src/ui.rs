@@ -13,10 +13,11 @@
 //! └───────────────────────────────────────────────────────┘
 //! ```
 
+use nighthawk_api::making::{self, Facts};
 use nighthawk_sim::{
-    ActionOption, BREATH_FULL, Builds, CableState, CraftMaterial, Dress, FurnitureType, HOUR_AWAKE,
-    Item, ItemPath, ItemType, MOST_UNEASE, Material, Mix, Piece, PocketType, Pos, PowerGrid,
-    Survey, Tile, WARMTH_FULL, World, celsius_to_mk, cycles_first, options_at,
+    ActionOption, BREATH_FULL, CableState, Dress, FurnitureType, HOUR_AWAKE, Item, ItemPath,
+    ItemType, MOST_UNEASE, Material, Mix, Piece, PocketType, Pos, PowerGrid, Survey, Tile,
+    WARMTH_FULL, World, celsius_to_mk, cycles_first, options_at,
 };
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -28,15 +29,14 @@ use ratatui::widgets::{Block, Clear, Paragraph, Widget, Wrap};
 use crate::app::{App, Screen};
 use crate::choose::Choosing;
 use crate::describe::{
-    capitalised, celsius, duration, item_facts, kilograms, kilopascals, levels_text, litres,
-    made_name, material_here, melts, percent, place, pockets_to_move_to, power_text,
-    remembered_description, seen_description, side_letter, slot_of, tile_name, use_text, uses,
-    watts, worked_by,
+    capitalised, celsius, duration, item_facts, kilograms, kilopascals, made_name, material_here,
+    melts, percent, place, pocket_fill, pockets_to_move_to, power_text, remembered_description,
+    seen_description, side_letter, slot_of, tile_name, uses, watts, worked_by,
 };
 use crate::haul::{self, HaulView};
 use crate::help::{self, HelpView};
 use crate::skin::{Colour, Skin, TileSet};
-use crate::text::{self, a_or_an};
+use crate::text;
 use crate::title::{MenuItem, TitleMenu};
 
 const SIDEBAR_WIDTH: u16 = 24;
@@ -1268,15 +1268,10 @@ fn construction_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'sta
         true => style.add_modifier(Modifier::REVERSED),
         false => style,
     };
-    let uses: Vec<String> = construction
-        .uses
-        .iter()
-        .map(|u| use_text(world, u))
-        .collect();
     let label = format!(
         "{}  {}  {}",
         text::construction_name(world, number),
-        uses.join(", "),
+        making::uses_text(world, &construction.uses),
         duration(construction.seconds)
     );
     let mut lines = vec![Line::styled(label, style)];
@@ -1287,60 +1282,16 @@ fn construction_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'sta
     lines
 }
 
-/// What construction number `number` builds, for under the list: what
-/// and of what, what it goes on, the tools it needs, and the built
-/// thing's description.
+/// What construction number `number` builds, for under the list.
 fn built_lines(world: &World, number: u16) -> Vec<Line<'static>> {
-    let content = world.content();
-    let construction = &content.constructions()[usize::from(number)];
-    let of = match construction.material {
-        CraftMaterial::FromUsed => ", of the material used",
-        CraftMaterial::Own => "",
-    };
-    let name = text::construction_name(world, number);
-    let on: Vec<&str> = construction
-        .on
-        .iter()
-        .filter_map(|id| content.structures().iter().find(|s| &s.id == id))
-        .map(|s| s.name.as_str())
-        .collect();
-    // Cable runs through what's there; anything else is built on it.
-    let goes = match construction.builds() {
-        Builds::Cable(_) => "Runs through",
-        _ => "Goes on",
-    };
-    let mut lines = vec![
-        Line::raw(format!("Builds {}{of}.", a_or_an(&name))),
-        Line::raw(format!("{goes} {}, beside you.", on.join(" or "))),
-    ];
-    if !construction.needs.is_empty() {
-        lines.push(Line::raw(format!(
-            "Needs a tool with {}.",
-            levels_text(&construction.needs)
-        )));
-    }
-    let description = match construction.builds() {
-        Builds::Structure(id) => content
-            .structures()
-            .iter()
-            .find(|s| s.id == id)
-            .map(|s| &s.description),
-        Builds::Furniture(id) => content
-            .furniture()
-            .iter()
-            .find(|f| f.id == id)
-            .map(|f| &f.description),
-        Builds::Cable(id) => content
-            .cables()
-            .iter()
-            .find(|k| k.id == id)
-            .map(|k| &k.description),
-    };
-    if let Some(description) = description {
-        lines.push(Line::styled(
-            description.clone(),
-            Style::new().fg(Color::Gray),
-        ));
+    fact_lines(making::build_facts(world, number))
+}
+
+/// Facts, a line each, then the description in grey.
+fn fact_lines(facts: Facts) -> Vec<Line<'static>> {
+    let mut lines: Vec<_> = facts.facts.into_iter().map(Line::raw).collect();
+    if !facts.about.is_empty() {
+        lines.push(Line::styled(facts.about, Style::new().fg(Color::Gray)));
     }
     lines
 }
@@ -1439,11 +1390,10 @@ fn craft_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'static>> {
         true => style.add_modifier(Modifier::REVERSED),
         false => style,
     };
-    let uses: Vec<String> = craft.uses.iter().map(|u| use_text(world, u)).collect();
     let label = format!(
         "{}  {}  {}",
         made_name(world, &craft.makes, craft.count),
-        uses.join(", "),
+        making::uses_text(world, &craft.uses),
         duration(world.craft_seconds(craft))
     );
     let mut lines = vec![Line::styled(label, style)];
@@ -1455,50 +1405,9 @@ fn craft_lines(world: &World, number: u16, chosen: bool) -> Vec<Line<'static>> {
     lines
 }
 
-/// What craft number `number` makes, for under the list: how many and of
-/// what, the tools it needs, the qualities the made item has, and its
-/// description.
+/// What craft number `number` makes, for under the list.
 fn made_lines(world: &World, number: u16) -> Vec<Line<'static>> {
-    let craft = &world.content().crafts()[usize::from(number)];
-    let of = match craft.material {
-        CraftMaterial::FromUsed => ", of the material used",
-        CraftMaterial::Own => "",
-    };
-    let made = made_name(world, &craft.makes, craft.count);
-    let mut lines = vec![Line::raw(format!("Makes {made}{of}."))];
-    if !craft.needs.is_empty() {
-        lines.push(Line::raw(format!(
-            "Needs a tool with {}.",
-            levels_text(&craft.needs)
-        )));
-    }
-    let here = world.craft_seconds(craft);
-    if let Some(bench) = world.workbench()
-        && here < craft.seconds
-    {
-        lines.push(Line::raw(format!(
-            "At the {} it takes {}, not {}.",
-            bench.name,
-            duration(here),
-            duration(craft.seconds)
-        )));
-    }
-    let kind = world
-        .item_type_index(&craft.makes)
-        .and_then(|k| world.item_types().get(usize::from(k)));
-    if let Some(kind) = kind {
-        if !kind.qualities.is_empty() {
-            lines.push(Line::raw(format!(
-                "It has {}.",
-                levels_text(&kind.qualities)
-            )));
-        }
-        lines.push(Line::styled(
-            kind.description.clone(),
-            Style::new().fg(Color::Gray),
-        ));
-    }
-    lines
+    fact_lines(making::craft_facts(world, number))
 }
 
 /// The bottom panel in look mode: what's lying there, what the structure
@@ -1725,18 +1634,9 @@ fn move_lines(world: &World, path: ItemPath, chosen: usize) -> Vec<Line<'static>
 
 /// A pocket's heading: its name and how full it is, by volume and weight.
 fn pocket_line(world: &World, pocket: &PocketType, held: &[Item]) -> String {
-    let ctx = world.item_context();
-    let volume: u64 = held.iter().map(|i| ctx.volume_ml(i)).sum();
-    let mass: u64 = held.iter().map(|i| ctx.mass_g(i)).sum();
     let empty = if held.is_empty() { "  (empty)" } else { "" };
-    format!(
-        "  {}  {}/{} L  {}/{}{empty}",
-        capitalised(&pocket.name),
-        litres(volume),
-        litres(u64::from(pocket.volume_ml)),
-        kilograms(mass).trim_end_matches(" kg"),
-        kilograms(u64::from(pocket.max_mass_g)),
-    )
+    let fill = pocket_fill(world, pocket, held);
+    format!("  {}  {fill}{empty}", capitalised(&pocket.name))
 }
 
 /// One carried item, highlighted in reverse if it's the chosen one.
@@ -1765,8 +1665,8 @@ fn log(entries: &[String], lines: u16) -> Paragraph<'static> {
 mod tests {
     use super::*;
     use crate::describe::{
-        cable_here, charge_here, inside_here, items_here, machine_here, refill_fact, solid_or_open,
-        wear_fact,
+        cable_here, charge_here, inside_here, items_here, litres, machine_here, refill_fact,
+        solid_or_open, wear_fact,
     };
     use nighthawk_sim::{Command, Dir, Gear, ItemAt, parse_map};
 

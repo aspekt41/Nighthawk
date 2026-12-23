@@ -10,25 +10,41 @@ use nighthawk_sim::{Command, LoadedMap, Pos, World};
 use serde::{Deserialize, Serialize};
 
 use crate::log;
+use crate::overlay::{self, Overlay, Shading};
+use crate::panel::{self, Panel, Show};
 use crate::saves::SaveSlot;
 use crate::scene::{self, Look, Scene, Screen, Title};
 use crate::text;
 
-/// Something a front-end asks for, made from the scene with `revision`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// An answer about the game as it was at `revision`. A choice in it is sent
+/// back with that revision, so one from an answer that's out of date (the
+/// second of two quick clicks, say) is refused instead of being done to
+/// whatever has taken that place in your pocket since.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Answer<T> {
+    pub revision: u64,
+    /// `flatten` writes the answer's own fields beside `revision`.
+    #[serde(flatten)]
+    pub about: T,
+}
+
+/// Something a front-end asks for, made from the scene (or other answer)
+/// with `revision`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub revision: u64,
     pub act: Act,
 }
 
-/// What it asks for. In JSON: `"continue"`, `{ "command": "wait" }`,
+/// What it asks for. In JSON: `"continue"`, `{ "commands": ["wait"] }`,
 /// `{ "new_game": { "replace": true } }`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
-    /// Do something in the game: a [`scene::Choice`]'s command, or a step.
-    Command(Command),
+    /// Do something in the game: a [`scene::Choice`]'s commands, or a step.
+    /// Several are done in turn, up to the first that can't be.
+    Commands(Vec<Command>),
     /// Start a new game. If there's a saved one, `replace` must say it may
     /// go, since the new game will be saved over it.
     NewGame { replace: bool },
@@ -96,10 +112,29 @@ impl Session {
 
     /// A closer look at the tile at `at`, or `None` on the title menu or
     /// off the map.
-    pub fn look(&self, at: Pos) -> Option<Look> {
+    pub fn look(&self, at: Pos) -> Option<Answer<Look>> {
         let world = self.world.as_ref()?;
         let on_map = world.map().in_bounds(at);
-        on_map.then(|| scene::look(world, at))
+        on_map.then(|| self.answer(scene::look(world, at)))
+    }
+
+    /// The panel `show` asks for, or `None` on the title menu.
+    pub fn panel(&self, show: Show) -> Option<Answer<Panel>> {
+        let world = self.world.as_ref()?;
+        Some(self.answer(panel::panel(world, show)))
+    }
+
+    /// The deck's air, heat or wiring, or `None` on the title menu.
+    pub fn overlay(&self, overlay: Overlay) -> Option<Answer<Shading>> {
+        let world = self.world.as_ref()?;
+        Some(self.answer(overlay::shading(world, overlay)))
+    }
+
+    fn answer<T>(&self, about: T) -> Answer<T> {
+        Answer {
+            revision: self.revision,
+            about,
+        }
     }
 
     /// Does what `request` asks and answers with the scene after it. A
@@ -113,7 +148,7 @@ impl Session {
             };
         }
         match request.act {
-            Act::Command(command) => self.command(command),
+            Act::Commands(commands) => self.commands(&commands),
             Act::NewGame { replace } => self.new_game(replace),
             Act::Continue => self.go_on(),
             Act::Leave => self.leave(),
@@ -126,16 +161,29 @@ impl Session {
         self.slot.as_ref().is_some_and(SaveSlot::exists)
     }
 
-    fn command(&mut self, command: Command) {
+    /// Does each command, stopping at one that took no time (it was
+    /// refused, so the rest would be too) or once you've blacked out.
+    fn commands(&mut self, commands: &[Command]) {
+        for &command in commands {
+            if !self.command(command) {
+                break;
+            }
+        }
+    }
+
+    /// Does one command, and returns whether to go on to the next.
+    fn command(&mut self, command: Command) -> bool {
         let Some(world) = &mut self.world else {
-            return;
+            return false;
         };
+        let before = world.seconds();
         for event in world.apply(command) {
             if let Some(line) = text::describe_in(world, event) {
                 log::push(&mut self.log, line);
             }
         }
         self.unsaved = true;
+        world.seconds() > before && world.is_conscious()
     }
 
     fn new_game(&mut self, replace: bool) {
@@ -268,11 +316,34 @@ mod tests {
     #[test]
     fn commands_change_the_game_and_the_log() {
         let (mut session, _dir) = session();
-        let nothing = send(&mut session, Act::Command(Command::Wait));
+        let nothing = send(&mut session, Act::Commands(vec![Command::Wait]));
         title(&nothing);
         send(&mut session, NEW);
-        let scene = send(&mut session, Act::Command(Command::Wait));
+        let scene = send(&mut session, Act::Commands(vec![Command::Wait]));
         assert!(game(&scene).log.contains(&"You wait.".into()));
+    }
+
+    #[test]
+    fn several_commands_stop_at_the_first_that_is_refused() {
+        let (mut session, _dir) = session();
+        send(&mut session, NEW);
+        let nothing = Command::Dress(Dress::TakeOff(99));
+        let seconds = |s: &Session| s.world.as_ref().unwrap().seconds();
+        let list = vec![Command::Wait, Command::Wait, nothing, Command::Wait];
+        send(&mut session, Act::Commands(list));
+        assert_eq!(seconds(&session), 2 * nighthawk_sim::WAIT_SECONDS);
+    }
+
+    #[test]
+    fn panels_and_overlays_carry_the_revision_they_were_made_at() {
+        let (mut session, _dir) = session();
+        assert_eq!(session.panel(Show::Inventory), None);
+        assert_eq!(session.overlay(Overlay::Air), None);
+        let revision = send(&mut session, NEW).revision;
+        assert_eq!(session.panel(Show::You).unwrap().revision, revision);
+        assert_eq!(session.overlay(Overlay::Air).unwrap().revision, revision);
+        let here = session.world.as_ref().unwrap().player();
+        assert_eq!(session.look(here).unwrap().revision, revision);
     }
 
     #[test]
@@ -281,9 +352,9 @@ mod tests {
         let start = send(&mut session, NEW);
         let go = Request {
             revision: start.revision,
-            act: Act::Command(Command::Wait),
+            act: Act::Commands(vec![Command::Wait]),
         };
-        let after = session.request(go);
+        let after = session.request(go.clone());
         let again = session.request(go);
         assert!(!after.stale && again.stale);
         assert_eq!(again.screen, after.screen, "the second changed nothing");
@@ -318,7 +389,7 @@ mod tests {
     fn a_game_in_progress_is_not_swapped_for_another() {
         let (mut session, _dir) = session();
         send(&mut session, NEW);
-        send(&mut session, Act::Command(Command::Wait));
+        send(&mut session, Act::Commands(vec![Command::Wait]));
         for act in [Act::NewGame { replace: true }, Act::Continue] {
             let scene = send(&mut session, act);
             assert!(game(&scene).log.contains(&"You wait.".into()));
@@ -396,8 +467,8 @@ mod tests {
             Act::Continue
         );
         assert_eq!(
-            read(r#"{ "revision": 1, "act": { "command": { "move": "north_east" } } }"#),
-            Act::Command(Command::Move(Dir::NorthEast))
+            read(r#"{ "revision": 1, "act": { "commands": [{ "move": "north_east" }] } }"#),
+            Act::Commands(vec![Command::Move(Dir::NorthEast)])
         );
         assert!(serde_json::from_str::<Request>(r#"{ "revision": 1 }"#).is_err());
     }

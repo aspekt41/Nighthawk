@@ -319,17 +319,19 @@ Each key is one character used by one action, and not one the game already uses:
 
 ## The browser game's pictures (`web/`)
 
-`web/tiles.json` gives every structure, furniture and item a picture, and every material a colour. It's checked when the server starts, like the terminal's, and by `cargo test`.
+`web/tiles.json` gives every structure, furniture, item and cable a picture, and every material a colour. It's checked when the server starts, like the terminal's, and by `cargo test`.
 
 ```json
 { "structures": { "bulkhead": { "art": "wall" }, "door": { "art": "door", "colour": "#e0896b" } },
   "furniture": { "stasis_chamber": { "art": "pod", "colour": "#6fc9dd" } },
   "items": { "scrap": { "art": "scrap" } },
+  "cables": { "cable": { "art": "cord", "colour": "#e6c35c" } },
   "materials": { "steel": "#8c98a5" } }
 ```
 
 - `art` is a file in `web/art/` without its `.svg`. Several things may share one.
 - `colour` is optional; without it, a thing is the colour of what it's made of.
+- A cable's picture is for the building list; on the map, the power overlay draws its own lines.
 - Pictures are square, with a `viewBox` of `0 0 32 32`. Whatever is drawn in `currentColor` takes the thing's colour. A structure fills its square; furniture and items are drawn over the floor, so they leave the background clear.
 
 ## Maps (`maps/*.json`)

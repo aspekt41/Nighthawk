@@ -363,7 +363,7 @@ fn rewired_text(world: &World, at: Pos, action: u16, was: u16) -> String {
 }
 
 /// Why you couldn't load, unload or switch something.
-fn cannot_power_text(blocked: Blocked) -> &'static str {
+pub fn cannot_power_text(blocked: Blocked) -> &'static str {
     match blocked {
         Blocked::NoFullerCell => "You carry no fuller cell that fits it.",
         Blocked::NoCell => "There's no cell in it.",
@@ -423,7 +423,7 @@ fn stored_text(world: &World, item: ItemRef, into: u16) -> String {
 }
 
 /// Why you couldn't put something away.
-fn cannot_store_text(blocked: Blocked) -> String {
+pub fn cannot_store_text(blocked: Blocked) -> String {
     match blocked {
         Blocked::NotPossible => "There's nothing there to put things in.".into(),
         _ => blocked_text_fixed(blocked),

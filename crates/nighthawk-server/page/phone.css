@@ -17,16 +17,26 @@ main { position: relative; min-height: 0; overflow: hidden; }
 #pad { position: absolute; right: calc(.6rem + env(safe-area-inset-right)); bottom: .6rem; display: grid; grid-template-columns: repeat(3, 3.3rem); gap: .3rem; }
 #pad button { height: 3.3rem; padding: 0; font-size: 1.3rem; background: rgba(26, 35, 48, .72); touch-action: none; }
 #pad button:active { background: var(--accent); color: #1b2430; }
+#overlays { position: absolute; left: calc(.6rem + env(safe-area-inset-left)); bottom: .6rem; display: grid; gap: .4rem; }
+#overlays button { min-height: 2.75rem; min-width: 4.2rem; background: rgba(26, 35, 48, .8); }
+#legend { left: .5rem; right: .5rem; top: 4.1rem; font-size: .75rem; }
+.switcher { display: flex; gap: .4rem; padding-right: 3.2rem; }
+.switcher button { flex: 1; min-height: 2.75rem; padding: 0 .3rem; font-size: .9rem; }
+button.small { min-height: 2.75rem; padding: 0 .8em; }
+.entry summary { min-height: 2.75rem; }
 #sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; display: flex; background: var(--panel); border-top: 1px solid var(--edge); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .5); }
 #close { position: absolute; top: .5rem; right: .5rem; width: 2.75rem; height: 2.75rem; }
 #body { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: .9rem; display: grid; gap: .5rem; align-content: start; }
+/* A button with a least height would otherwise be cut to it when it's tall. */
+#body, .near, .part { grid-auto-rows: max-content; }
 #body > h2 { padding-right: 3rem; }
 .near { display: grid; gap: .4rem; margin-bottom: .5rem; }
 .choice { min-height: 2.75rem; padding: .55em .8em; }
-nav { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--panel); border-top: 1px solid var(--edge); padding-bottom: env(safe-area-inset-bottom); }
-nav button { background: none; border: 0; border-radius: 0; min-height: 3rem; color: var(--dim); }
+nav { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--panel); border-top: 1px solid var(--edge); padding-bottom: env(safe-area-inset-bottom); }
+nav button { padding: 0; font-size: .87rem; background: none; border: 0; border-radius: 0; min-height: 3rem; color: var(--dim); }
 nav button.on { color: var(--accent); box-shadow: inset 0 2px var(--accent); }
 @media (orientation: landscape) {
   #sheet { left: auto; top: 0; width: 46%; max-height: none; border-top: 0; border-left: 1px solid var(--edge); border-radius: 0; }
   #last { right: auto; max-width: 46%; }
+  #legend { right: auto; max-width: 50%; }
 }
